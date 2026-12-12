@@ -4,6 +4,7 @@
 pub mod clipboard;
 pub mod default_fm;
 pub mod mft;
+pub mod preview_host;
 pub mod props;
 pub mod search_index;
 pub mod shell;

@@ -26,7 +26,43 @@ enum Content {
     Text(String, bool),
     Folder(Vec<String>, usize),
     Audio,
+    /// Hosted Windows preview handler (Office...), drawn in a child window.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Native,
     Info,
+}
+
+/// Types shown with the system's preview handler (Windows) when one is
+/// installed. Images, text, PDF and audio keep Swift's own previews.
+#[cfg(windows)]
+fn native_preview(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "doc"
+            | "docx"
+            | "docm"
+            | "dot"
+            | "dotx"
+            | "rtf"
+            | "odt"
+            | "xls"
+            | "xlsx"
+            | "xlsm"
+            | "xlsb"
+            | "ods"
+            | "ppt"
+            | "pptx"
+            | "pptm"
+            | "pps"
+            | "ppsx"
+            | "odp"
+            | "msg"
+            | "eml"
+            | "vsd"
+            | "vsdx"
+            | "pub"
+            | "one"
+    )
 }
 
 pub struct QuickLook {
@@ -36,6 +72,10 @@ pub struct QuickLook {
     job: JobSlot,
     opened_at: Instant,
     loaded_at: Instant,
+    #[cfg(windows)]
+    native: Option<crate::platform::windows::preview_host::Host>,
+    #[cfg(windows)]
+    native_clsid: Option<windows::core::GUID>,
 }
 
 impl Default for QuickLook {
@@ -47,6 +87,10 @@ impl Default for QuickLook {
             job: JobSlot::default(),
             opened_at: Instant::now(),
             loaded_at: Instant::now(),
+            #[cfg(windows)]
+            native: None,
+            #[cfg(windows)]
+            native_clsid: None,
         }
     }
 }
@@ -111,6 +155,10 @@ impl App {
         self.quicklook.job.stop();
         self.quicklook.content = Content::Loading;
         self.audio.stop();
+        #[cfg(windows)]
+        {
+            self.quicklook.native = None;
+        }
     }
 
     /// Keys while Quick Look is open. Returns true when handled.
@@ -189,8 +237,26 @@ impl App {
         if self.quicklook.key.as_ref() != Some(&key) {
             self.quicklook.key = Some(key);
             self.audio.stop();
+            #[cfg(windows)]
+            {
+                self.quicklook.native = None;
+                self.quicklook.native_clsid = None;
+            }
             let cloud = e.flags & crate::model::flags::CLOUD != 0;
-            if cloud || in_archive {
+            #[cfg(windows)]
+            let native = (!cloud && !in_archive && !e.is_dir() && native_preview(e.ext()))
+                .then(|| crate::platform::windows::preview_host::handler_for(e.ext()))
+                .flatten();
+            #[cfg(not(windows))]
+            let native: Option<()> = None;
+            if let Some(_clsid) = native {
+                self.quicklook.job.stop();
+                #[cfg(windows)]
+                {
+                    self.quicklook.native_clsid = Some(_clsid);
+                }
+                self.quicklook.content = Content::Native;
+            } else if cloud || in_archive {
                 self.quicklook.job.stop();
                 self.quicklook.content = Content::Info;
             } else if !e.is_dir() && crate::audio::can_play(e.ext()) {
@@ -224,6 +290,7 @@ impl App {
         );
         let mut close = false;
         let mut open = false;
+        let mut native_rect: Option<egui::Rect> = None;
         egui::Area::new(egui::Id::unique("quicklook"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
@@ -435,6 +502,14 @@ impl App {
                             }
                         });
                     }
+                    Content::Native => {
+                        // The preview handler's window covers this area.
+                        native_rect = Some(body);
+                        ui.put(
+                            egui::Rect::from_center_size(body.center(), vec2(32.0, 32.0)),
+                            egui::Spinner::new(),
+                        );
+                    }
                     Content::Info => {
                         let r = egui::Rect::from_center_size(body.center(), vec2(320.0, 220.0));
                         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r));
@@ -473,11 +548,60 @@ impl App {
                     pal.text3,
                 );
             });
+        #[cfg(windows)]
+        self.native_tick(ctx, native_rect, &path, appear);
+        #[cfg(not(windows))]
+        let _ = native_rect;
         if open {
             self.close_quicklook();
             self.open_selection();
         } else if close {
             self.close_quicklook();
+        }
+    }
+
+    /// Create or move the hosted preview once the open animation settles.
+    #[cfg(windows)]
+    fn native_tick(
+        &mut self,
+        ctx: &egui::Context,
+        rect: Option<egui::Rect>,
+        path: &Path,
+        appear: f32,
+    ) {
+        use crate::platform::windows::preview_host::Host;
+        let Some(r) = rect else {
+            self.quicklook.native = None;
+            return;
+        };
+        if appear < 1.0 {
+            ctx.request_repaint();
+            return;
+        }
+        let ppp = ctx.pixels_per_point();
+        let px = [
+            (r.left() * ppp).round() as i32,
+            (r.top() * ppp).round() as i32,
+            (r.width() * ppp).round() as i32,
+            (r.height() * ppp).round() as i32,
+        ];
+        match &mut self.quicklook.native {
+            Some(h) => h.set_rect(px),
+            None => {
+                let host = self
+                    .quicklook
+                    .native_clsid
+                    .and_then(|c| Host::open(self.hwnd, &c, path, px));
+                match host {
+                    Some(h) => self.quicklook.native = Some(h),
+                    None => {
+                        // Handler failed (not installed properly, protected
+                        // file...): fall back to the info card.
+                        self.quicklook.native_clsid = None;
+                        self.quicklook.content = Content::Info;
+                    }
+                }
+            }
         }
     }
 }

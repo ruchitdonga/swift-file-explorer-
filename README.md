@@ -212,6 +212,16 @@ cargo test
   live in a `SwiftData` folder beside it.
 - **Taskbar progress** (Windows): the taskbar button fills up during copies
   and moves.
+- **Office previews** (Windows): Quick Look (Space) shows Word, Excel,
+  PowerPoint, Outlook, Visio and OpenDocument files with the same preview
+  handlers Explorer's preview pane uses (installed by Office and other apps).
+- **Ctrl+1 … Ctrl+9** jump to the first nine Quick access folders.
+- **Workspaces**: the grid button next to + in the tab bar saves your open
+  tabs under a name ("Work", "Photos") and switches between saved sets.
+  Pinned tabs stay put. Also in the command palette.
+- **Win+E and "Open in Swift"** (Windows, Settings, both off by default):
+  make Win+E open Swift, and/or add "Open in Swift" to Explorer's
+  right-click menu. See [Registry keys](#registry-keys).
 
 **Look and feel**
 - Workbench theme with rounded panels, dark and light.
