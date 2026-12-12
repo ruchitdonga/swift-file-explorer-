@@ -120,6 +120,8 @@ pub struct Pane {
     /// Visible row range from the last frame (lazy metadata).
     pub visible: std::ops::Range<usize>,
     pub vs: super::view::ViewState,
+    /// Entries already checked for fallback-font scripts.
+    pub scripts_scanned: usize,
 }
 
 impl Pane {
@@ -157,6 +159,7 @@ impl Pane {
             grid_cols: 1,
             visible: 0..0,
             vs: Default::default(),
+            scripts_scanned: 0,
         }
     }
 
@@ -291,6 +294,7 @@ impl Pane {
             return;
         };
         self.list = Listing::for_folder(path);
+        self.scripts_scanned = 0;
         let (generation, cancel) = self.list_job.start();
         self.loading = true;
         self.load_started = Instant::now();
