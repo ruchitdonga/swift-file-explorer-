@@ -4,7 +4,7 @@
 use super::pane::Location;
 use super::{Action, App, icons};
 use crate::model::Kind;
-use crate::platform::{DriveInfo, DriveKind};
+use crate::platform::DriveInfo;
 use crate::util;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
 use std::path::PathBuf;
@@ -12,9 +12,7 @@ use std::path::PathBuf;
 pub enum SideIcon {
     Home,
     Gallery,
-    Folder,
     Pinned,
-    Drive(DriveKind, bool),
     Trash,
     Kind(Kind),
 }
@@ -55,7 +53,6 @@ fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
                 egui::Stroke::NONE,
             ));
         }
-        SideIcon::Folder => icons::folder(p, r, false),
         SideIcon::Pinned => {
             icons::folder(p, r, false);
             p.circle_filled(
@@ -64,7 +61,6 @@ fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
                 ui.visuals().selection.bg_fill,
             );
         }
-        SideIcon::Drive(k, g) => icons::drive(p, r, *k, *g),
         SideIcon::Trash => {
             let c = ui.visuals().weak_text_color();
             p.rect_filled(

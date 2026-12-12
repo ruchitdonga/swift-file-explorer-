@@ -14,6 +14,7 @@ pub mod flags {
     pub const READONLY: u8 = 8;
     /// Online-only cloud placeholder (OneDrive / Google Drive / rclone).
     pub const CLOUD: u8 = 16;
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub const SYSTEM: u8 = 32;
     /// Cloud file that is pinned / always available offline.
     pub const PINNED: u8 = 64;
@@ -40,9 +41,6 @@ impl Entry {
     }
     pub fn is_hidden(&self) -> bool {
         self.flags & flags::HIDDEN != 0
-    }
-    pub fn is_cloud(&self) -> bool {
-        self.flags & flags::CLOUD != 0
     }
     pub fn ext(&self) -> &str {
         if self.is_dir() {
@@ -457,6 +455,7 @@ pub struct Selection {
 }
 
 impl Selection {
+    #[cfg(test)]
     pub fn with_len(n: usize) -> Self {
         Self {
             bits: vec![0; n.div_ceil(64)],

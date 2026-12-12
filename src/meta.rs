@@ -44,13 +44,6 @@ impl Meta {
     }
 }
 
-pub fn is_meta_column(c: Column) -> bool {
-    matches!(
-        c,
-        Column::Dimensions | Column::Duration | Column::Author | Column::Tags | Column::DateTaken
-    )
-}
-
 pub fn fmt_duration(s: u64) -> String {
     let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
     if h > 0 {

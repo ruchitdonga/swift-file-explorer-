@@ -362,6 +362,7 @@ pub fn volume_root(p: &Path) -> PathBuf {
     }
 }
 
+#[cfg(test)]
 /// A fresh temp directory for tests and benchmarks (never user files).
 pub fn test_dir(tag: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU32, Ordering};

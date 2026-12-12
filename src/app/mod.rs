@@ -57,6 +57,7 @@ pub enum Msg {
     },
     Toast(ToastKind, String),
     /// Default-file-manager registry state after a toggle.
+    #[cfg_attr(not(windows), allow(dead_code))]
     DefaultFm(bool),
     GDrive(crate::gdrive::Event),
     GDriveDetect {
@@ -80,6 +81,7 @@ pub enum Msg {
     /// File operation finished / needs an answer.
     Op(ops_ui::OpMsg),
     /// A worker finished something that changed `dir`: refresh panes showing it.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Changed(Vec<PathBuf>),
     /// Path bar resolved a typed folder / file.
     GoTo(PathBuf),
@@ -113,7 +115,6 @@ pub enum Action {
     /// Run a file command (buttons outside the context menu).
     Cmd(ops_ui::Cmd),
     RenameEditor {
-        pane: u64,
         rect: Rect,
     },
     Navigate(Location),
@@ -196,6 +197,7 @@ pub struct App {
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
     /// Native main window handle (Windows; 0 until found).
+    #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
 }
 

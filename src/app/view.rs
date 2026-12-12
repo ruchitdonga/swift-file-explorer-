@@ -610,10 +610,7 @@ fn row_body(
                                     pos2(cell.right() - 6.0, cell.bottom()),
                                 );
                                 if cx.renaming == Some(i) {
-                                    actions.push(Action::RenameEditor {
-                                        pane: pane.id,
-                                        rect: text_r,
-                                    });
+                                    actions.push(Action::RenameEditor { rect: text_r });
                                 } else {
                                     let c = if e.is_hidden() || cut {
                                         strong.gamma_multiply(0.55)
@@ -878,10 +875,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     pos2(rect.right() - 4.0, rect.bottom() - 2.0),
                 );
                 if cx.renaming == Some(i) {
-                    actions.push(Action::RenameEditor {
-                        pane: pane.id,
-                        rect: text_r,
-                    });
+                    actions.push(Action::RenameEditor { rect: text_r });
                 } else {
                     let name = display_name(e, cx.show_ext);
                     let c = if e.is_hidden() || (cx.cut)(pane, i) {

@@ -530,10 +530,6 @@ pub fn backoff(n: u32) -> Option<Duration> {
 pub enum Cmd {
     Mount(GDriveSettings),
     Unmount,
-    /// Re-check whether the mount is up (e.g. after the drive list changed).
-    Check {
-        mounted: bool,
-    },
     Quit,
 }
 
@@ -648,9 +644,6 @@ impl Manager {
                 self.retry_at = None;
                 self.stop(runner);
                 self.set(Status::Unmounted, &mut out);
-            }
-            Cmd::Check { mounted } => {
-                out.extend(self.tick(runner, now, mounted));
             }
             Cmd::Quit => self.stop(runner),
         }
