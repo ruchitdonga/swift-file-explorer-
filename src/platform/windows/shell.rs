@@ -82,6 +82,9 @@ pub fn file_icon(
     is_dir: bool,
     large: bool,
 ) -> Option<(Vec<u8>, [usize; 2])> {
+    if large && let Some(px) = jumbo_icon(path, by_ext, is_dir) {
+        return Some(px);
+    }
     let w = wide(path);
     let mut info = SHFILEINFOW::default();
     let mut flags = SHGFI_ICON
@@ -504,4 +507,81 @@ pub fn mount_image(file: &Path) -> Result<Option<PathBuf>, String> {
         }
         Ok(None)
     }
+}
+
+/// The file type's big icon from the shell's jumbo image list (up to
+/// 256 px: WinRAR, 7-Zip, Office… icons as Explorer shows them), trimmed
+/// of transparent padding and scaled to at most 96 px.
+fn jumbo_icon(path: &Path, by_ext: bool, is_dir: bool) -> Option<(Vec<u8>, [usize; 2])> {
+    use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
+    use windows::Win32::UI::Shell::{SHGFI_SYSICONINDEX, SHGetImageList, SHIL_JUMBO};
+    let w = wide(path);
+    let mut info = SHFILEINFOW::default();
+    let mut flags = SHGFI_SYSICONINDEX;
+    if by_ext {
+        flags |= SHGFI_USEFILEATTRIBUTES;
+    }
+    let attrs = if is_dir {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        FILE_ATTRIBUTE_NORMAL
+    };
+    // SAFETY: valid NUL-terminated path and out struct; the icon handle we
+    // get from the image list is destroyed below.
+    unsafe {
+        let ok = SHGetFileInfoW(
+            PCWSTR(w.as_ptr()),
+            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(attrs),
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            flags,
+        );
+        if ok == 0 {
+            return None;
+        }
+        let list: IImageList = SHGetImageList(SHIL_JUMBO as i32).ok()?;
+        let icon = list.GetIcon(info.iIcon, ILD_TRANSPARENT.0).ok()?;
+        let out = hicon_to_rgba(icon);
+        let _ = DestroyIcon(icon);
+        let (px, size) = out?;
+        Some(trim_and_fit(px, size, 96))
+    }
+}
+
+/// Crop transparent borders (types without a 256 px icon come back as a
+/// small icon in the corner of a 256 px canvas), then shrink to `max`.
+fn trim_and_fit(px: Vec<u8>, size: [usize; 2], max: u32) -> (Vec<u8>, [usize; 2]) {
+    let [w, h] = size;
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if px.get((y * w + x) * 4 + 3).copied().unwrap_or(0) > 8 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return (px, size);
+    }
+    // Keep it square around the content.
+    let side = (x1 - x0).max(y1 - y0);
+    let cx = (x0 + x1) / 2;
+    let cy = (y0 + y1) / 2;
+    let sx = cx.saturating_sub(side / 2).min(w.saturating_sub(side));
+    let sy = cy.saturating_sub(side / 2).min(h.saturating_sub(side));
+    let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, px.clone()) else {
+        return (px, size);
+    };
+    let crop =
+        image::imageops::crop_imm(&img, sx as u32, sy as u32, side as u32, side as u32).to_image();
+    let out = if side as u32 > max {
+        image::imageops::resize(&crop, max, max, image::imageops::FilterType::Triangle)
+    } else {
+        crop
+    };
+    let s = [out.width() as usize, out.height() as usize];
+    (out.into_raw(), s)
 }
