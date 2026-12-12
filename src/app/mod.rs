@@ -18,6 +18,7 @@ mod sidebar;
 mod sysicons;
 mod theme;
 mod toolbar;
+mod treemap;
 mod view;
 mod watch;
 
@@ -938,6 +939,10 @@ impl App {
                 view::show(ui, pane, &mut cx, &mut self.actions);
             }
             Location::Home => self.home_ui(ui),
+            Location::DiskUsage(_) => {
+                let pane = &mut self.tabs[tab].panes[idx];
+                treemap::show(ui, pane, &mut self.actions);
+            }
         }
     }
 
