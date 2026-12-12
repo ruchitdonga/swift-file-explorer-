@@ -13,8 +13,10 @@ pub struct GDriveUi {
     pub detecting: bool,
     pub connecting: bool,
     pub handle: Option<gdrive::Handle>,
-    /// Account storage (total, free) from rclone, when mounted with rclone.
+    /// Account storage (total, free) from `rclone about`.
     pub quota: Option<(u64, u64)>,
+    quota_at: Option<std::time::Instant>,
+    quota_busy: bool,
 }
 
 pub fn dot_color(d: Dot) -> Color32 {
@@ -43,6 +45,44 @@ impl App {
             _ if self.settings.gdrive.configured => Status::Unmounted,
             _ => Status::NotSetUp,
         }
+    }
+
+    /// Ask Google for the account's storage (`rclone about`, read-only)
+    /// every 10 minutes while rclone is set up. Google Drive's drive letter
+    /// reports the local cache disk instead, so this is the only real size.
+    pub(super) fn gdrive_quota_tick(&mut self) {
+        if !self.settings.gdrive.configured
+            || self.gdrive.quota_busy
+            || self
+                .gdrive
+                .quota_at
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(600))
+        {
+            return;
+        }
+        self.gdrive.quota_at = Some(std::time::Instant::now());
+        self.gdrive.quota_busy = true;
+        let (out, remote) = (self.out.clone(), self.settings.gdrive.remote.clone());
+        let _ = std::thread::Builder::new()
+            .name("gdrive-quota".into())
+            .spawn(move || {
+                let mut q = (0, 0);
+                if let Some(exe) = crate::platform::which("rclone", &gdrive::rclone_dirs()) {
+                    use gdrive::Runner;
+                    let r = gdrive::RcloneRunner { exe };
+                    let args = gdrive::about_args(&remote);
+                    if let Ok(o) = r.run(&args, &[], false, std::time::Duration::from_secs(30))
+                        && o.ok
+                        && let Some(v) = gdrive::parse_about(&o.stdout)
+                    {
+                        q = v;
+                    }
+                }
+                out.send(Msg::GDrive(gdrive::Event::Quota {
+                    total: q.0,
+                    free: q.1,
+                }));
+            });
     }
 
     /// Read-only detection on a worker. `auto` mounts afterwards when the
@@ -104,7 +144,12 @@ impl App {
     pub(super) fn on_gdrive_event(&mut self, e: gdrive::Event) {
         match e {
             gdrive::Event::Status(s) => self.gdrive.status = Some(s),
-            gdrive::Event::Quota { total, free } => self.gdrive.quota = Some((total, free)),
+            gdrive::Event::Quota { total, free } => {
+                self.gdrive.quota_busy = false;
+                if total > 0 {
+                    self.gdrive.quota = Some((total, free));
+                }
+            }
             gdrive::Event::Toast { error, text } => self.toast(
                 if error {
                     ToastKind::Error
