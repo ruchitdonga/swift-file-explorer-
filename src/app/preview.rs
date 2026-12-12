@@ -295,24 +295,16 @@ impl App {
             }
         }
         ui.add_space(8.0);
-        egui::Grid::new("preview-meta")
-            .num_columns(2)
-            .spacing(vec2(10.0, 4.0))
-            .show(ui, |ui| {
-                if !e.is_dir() {
-                    ui.weak("Size");
-                    ui.label(crate::util::fmt_size(e.size));
-                    ui.end_row();
-                }
-                ui.weak("Modified");
-                ui.label(crate::util::fmt_time_full(e.mtime));
-                ui.end_row();
-                if e.flags & flags::CLOUD != 0 {
-                    ui.weak("Status");
-                    ui.label("Online-only (not downloaded)");
-                    ui.end_row();
-                }
-            });
+        let mut rows: Vec<(&str, String)> =
+            vec![("Type", crate::model::type_name(&e.name, e.is_dir()))];
+        if !e.is_dir() {
+            rows.push(("Size", crate::util::fmt_size(e.size)));
+        }
+        rows.push(("Modified", crate::util::fmt_time_full(e.mtime)));
+        if e.flags & flags::CLOUD != 0 {
+            rows.push(("Status", "Online-only".into()));
+        }
+        inspector_rows(ui, &rows);
     }
 
     pub(super) fn show_properties(&mut self) {
@@ -496,6 +488,42 @@ impl App {
         if !open {
             self.props = None;
         }
+    }
+}
+
+/// Inspector properties: a label column and inset value fields.
+fn inspector_rows(ui: &mut Ui, rows: &[(&str, String)]) {
+    let pal = super::theme::pal(ui);
+    for (k, v) in rows {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.text(
+            egui::pos2(r.left(), r.center().y),
+            egui::Align2::LEFT_CENTER,
+            *k,
+            egui::FontId::proportional(11.5),
+            pal.text3,
+        );
+        let field = egui::Rect::from_min_max(
+            egui::pos2(r.left() + 78.0, r.top() + 2.0),
+            r.max - vec2(0.0, 2.0),
+        );
+        p.rect(
+            field,
+            egui::CornerRadius::same(super::theme::RADIUS),
+            pal.field,
+            egui::Stroke::new(1.0, pal.field_stroke),
+            egui::StrokeKind::Inside,
+        );
+        super::view::paint_text(
+            p,
+            field.shrink2(vec2(8.0, 0.0)),
+            v,
+            super::theme::mono(11.5),
+            pal.text,
+            false,
+        );
+        ui.add_space(2.0);
     }
 }
 

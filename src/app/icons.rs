@@ -471,11 +471,6 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
     }
 }
 
-/// A frameless 32 px icon button with a rounded hover background.
-pub fn glyph_button(ui: &mut egui::Ui, g: Glyph, enabled: bool, tip: &str) -> egui::Response {
-    icon_button(ui, g, enabled, false, tip)
-}
-
 /// Icon button that stays highlighted while `on` (pane toggles).
 pub fn toggle_button(ui: &mut egui::Ui, g: Glyph, on: bool, tip: &str) -> egui::Response {
     icon_button(ui, g, true, on, tip)

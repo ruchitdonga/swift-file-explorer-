@@ -14,38 +14,44 @@ impl App {
         let mut close = None;
         let mut activate = None;
         let n = self.tabs.len();
-        // Tabs share the row; each between 110 and 220 px wide.
-        let room = ui.available_width() - 44.0;
-        let tab_w = (room / n as f32 - 4.0).clamp(110.0, 220.0);
+        let room = ui.available_width() - 40.0;
+        let tab_w = (room / n as f32 - 2.0).clamp(110.0, 210.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = 2.0;
             for (i, t) in self.tabs.iter().enumerate() {
                 let title = t.pane().loc.title();
                 let sel = i == self.active;
-                let (rect, resp) = ui.allocate_exact_size(vec2(tab_w, 34.0), egui::Sense::click());
-                let painter = ui.painter_at(rect.expand(1.0));
+                let (rect, resp) = ui.allocate_exact_size(vec2(tab_w, 30.0), egui::Sense::click());
+                let painter = ui.painter_at(rect);
                 let hovered = resp.hovered();
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::ZERO,
+                    if sel {
+                        pal.chrome
+                    } else if hovered {
+                        theme::mix(pal.gap, pal.chrome, 0.6)
+                    } else {
+                        theme::mix(pal.gap, pal.chrome, 0.35)
+                    },
+                );
                 if sel {
-                    painter.rect(
-                        rect,
-                        CornerRadius::same(theme::RADIUS),
-                        pal.content,
-                        Stroke::new(1.0, pal.card_stroke),
-                        egui::StrokeKind::Inside,
+                    painter.rect_filled(
+                        Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
+                        CornerRadius::ZERO,
+                        pal.accent,
                     );
-                } else if hovered {
-                    painter.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.hover);
                 }
                 let ir = Rect::from_min_size(
-                    egui::pos2(rect.left() + 10.0, rect.center().y - 8.0),
-                    vec2(16.0, 16.0),
+                    egui::pos2(rect.left() + 10.0, rect.center().y - 7.0),
+                    vec2(14.0, 14.0),
                 );
                 match t.pane().loc {
                     Location::Home => super::icons::home(&painter, ir, pal.accent),
                     _ => super::icons::folder(&painter, ir, false),
                 }
                 let show_close = n > 1 && (sel || hovered);
-                let text_right = rect.right() - if show_close { 34.0 } else { 10.0 };
+                let text_right = rect.right() - if show_close { 30.0 } else { 8.0 };
                 super::view::paint_text(
                     &painter,
                     Rect::from_min_max(
@@ -54,18 +60,18 @@ impl App {
                     ),
                     &title,
                     if sel {
-                        theme::semibold(13.5)
+                        theme::semibold(13.0)
                     } else {
-                        egui::FontId::proportional(13.5)
+                        egui::FontId::proportional(13.0)
                     },
-                    if sel { pal.text } else { pal.text2 },
+                    if sel { pal.text } else { pal.text3 },
                     false,
                 );
                 let mut closed = false;
                 if show_close {
                     let cr = Rect::from_center_size(
-                        egui::pos2(rect.right() - 18.0, rect.center().y),
-                        vec2(22.0, 22.0),
+                        egui::pos2(rect.right() - 15.0, rect.center().y),
+                        vec2(20.0, 20.0),
                     );
                     let cresp = ui
                         .interact(
@@ -75,13 +81,13 @@ impl App {
                         )
                         .on_hover_text("Close tab (Ctrl+W)");
                     if cresp.hovered() {
-                        painter.rect_filled(cr, CornerRadius::same(4), pal.hover);
+                        painter.rect_filled(cr, CornerRadius::same(2), pal.hover);
                     }
                     super::icons::glyph(
                         &painter,
-                        Rect::from_center_size(cr.center(), vec2(12.0, 12.0)),
+                        Rect::from_center_size(cr.center(), vec2(10.0, 10.0)),
                         Glyph::Close,
-                        if cresp.hovered() { pal.text } else { pal.text2 },
+                        if cresp.hovered() { pal.text } else { pal.text3 },
                     );
                     if cresp.clicked() {
                         close = Some(i);
@@ -96,7 +102,17 @@ impl App {
                 }
                 resp.on_hover_text(&title);
             }
-            if super::icons::glyph_button(ui, Glyph::Plus, true, "New tab (Ctrl+T)").clicked() {
+            let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::ZERO, pal.hover);
+            }
+            super::icons::glyph(
+                ui.painter(),
+                Rect::from_center_size(r.center(), vec2(12.0, 12.0)),
+                Glyph::Plus,
+                pal.text2,
+            );
+            if resp.on_hover_text("New tab (Ctrl+T)").clicked() {
                 self.new_tab_here();
             }
         });
@@ -114,11 +130,11 @@ impl App {
         self.open_tab(loc, true);
     }
 
-    /// Navigation buttons, address bar and search box.
+    /// Navigation group, address field, search, view switch and toggles.
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
+        let pal = theme::pal(ui);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
             let (can_back, can_fwd, can_up) = {
                 let p = self.pane();
                 (
@@ -127,31 +143,64 @@ impl App {
                     p.path().and_then(|x| x.parent()).is_some(),
                 )
             };
-            use super::icons::glyph_button;
-            if glyph_button(ui, Glyph::Back, can_back, "Back (Alt+Left)").clicked() {
-                self.go_back();
+            let clicked = segmented_icons(
+                ui,
+                &pal,
+                &[
+                    (Glyph::Back, can_back, "Back (Alt+Left)"),
+                    (Glyph::Forward, can_fwd, "Forward (Alt+Right)"),
+                    (Glyph::Up, can_up, "Up (Backspace)"),
+                    (Glyph::Refresh, true, "Refresh (F5)"),
+                ],
+            );
+            match clicked {
+                Some(0) => self.go_back(),
+                Some(1) => self.go_forward(),
+                Some(2) => self.go_up(),
+                Some(3) => self.refresh(),
+                _ => {}
             }
-            if glyph_button(ui, Glyph::Forward, can_fwd, "Forward (Alt+Right)").clicked() {
-                self.go_forward();
+            let right_w = 214.0 + 3.0 * 32.0 + 24.0;
+            let search_w = 260.0_f32.min(ui.available_width() * 0.28);
+            let path_w = (ui.available_width() - search_w - right_w - 12.0).max(120.0);
+            ui.allocate_ui(vec2(path_w, 30.0), |ui| self.path_bar(ui));
+            ui.allocate_ui(vec2(search_w, 30.0), |ui| self.search_box(ui));
+            use crate::settings::ViewMode;
+            let view = self.pane().view;
+            if let Some(v) = segmented_text(
+                ui,
+                &pal,
+                &[
+                    ("DETAILS", view == ViewMode::Details),
+                    ("LIST", view == ViewMode::List),
+                    ("GRID", view == ViewMode::Grid),
+                ],
+            ) {
+                self.set_view([ViewMode::Details, ViewMode::List, ViewMode::Grid][v]);
             }
-            if glyph_button(ui, Glyph::Up, can_up, "Up (Backspace)").clicked() {
-                self.go_up();
+            let dual = self.tab().panes.len() > 1;
+            if boxed_toggle(
+                ui,
+                &pal,
+                Glyph::Preview,
+                self.settings.preview_open,
+                "Inspector (Alt+P)",
+            )
+            .clicked()
+            {
+                self.toggle_preview();
             }
-            if glyph_button(ui, Glyph::Refresh, true, "Refresh (F5)").clicked() {
-                self.refresh();
+            if boxed_toggle(ui, &pal, Glyph::Dual, dual, "Dual pane (F3)").clicked() {
+                self.toggle_dual();
             }
-            ui.add_space(4.0);
-            let search_w = 300.0_f32.min(ui.available_width() * 0.32);
-            let path_w = (ui.available_width() - search_w - 8.0).max(100.0);
-            ui.allocate_ui(vec2(path_w, 34.0), |ui| self.path_bar(ui));
-            ui.add_space(4.0);
-            ui.allocate_ui(vec2(search_w, 34.0), |ui| self.search_box(ui));
+            if boxed_toggle(ui, &pal, Glyph::Settings, self.settings_ui.open, "Settings").clicked()
+            {
+                self.settings_ui.open = !self.settings_ui.open;
+            }
         });
-        ui.add_space(4.0);
     }
 
-    /// Explorer-style command bar: New, clipboard and file commands, Sort,
-    /// View, and the pane toggles.
+    /// File commands in the FILES header strip (laid out right to left).
     pub(super) fn command_bar(&mut self, ui: &mut Ui) {
         use super::ops_ui::Cmd;
         let pal = theme::pal(ui);
@@ -159,112 +208,80 @@ impl App {
         let has_sel = !self.pane().sel.is_empty();
         let recycle = self.pane().loc == Location::RecycleBin;
         let mut cmd: Option<Cmd> = None;
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            // New ▾ (accent)
-            let new_btn = accent_button(ui, &pal, Glyph::Plus, "New", in_folder);
-            egui::Popup::menu(&new_btn)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-                .show(|ui| {
-                    ui.set_min_width(200.0);
-                    if menu_item(ui, Glyph::NewFolder, "Folder", "Ctrl+Shift+N") {
-                        cmd = Some(Cmd::NewFolder);
+        ui.spacing_mut().item_spacing.x = 1.0;
+        use crate::settings::ViewMode;
+        let view = self.pane().view;
+        let view_btn = strip_button(ui, &pal, Glyph::Grid, "View", true, None, true);
+        let mut set_view = None;
+        egui::Popup::menu(&view_btn)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| {
+                ui.set_min_width(220.0);
+                for (g, v, label, keys) in [
+                    (Glyph::Details, ViewMode::Details, "Details", "Ctrl+Shift+6"),
+                    (Glyph::List, ViewMode::List, "List", "Ctrl+Shift+5"),
+                    (Glyph::Grid, ViewMode::Grid, "Thumbnails", "Ctrl+Shift+2"),
+                ] {
+                    if checked_item(ui, g, label, keys, view == v) {
+                        set_view = Some(v);
                     }
-                    if menu_item(ui, Glyph::Rename, "Text document", "") {
-                        cmd = Some(Cmd::NewFile);
-                    }
-                });
-            vsep(ui, &pal);
-            for (g, tip, c, on) in [
-                (Glyph::Cut, "Cut (Ctrl+X)", Cmd::Cut, has_sel && !recycle),
-                (Glyph::Copy, "Copy (Ctrl+C)", Cmd::Copy, has_sel && !recycle),
-                (Glyph::Paste, "Paste (Ctrl+V)", Cmd::Paste, in_folder),
-                (
-                    Glyph::Rename,
-                    "Rename (F2)",
-                    Cmd::Rename,
-                    has_sel && !recycle,
-                ),
-                (
-                    Glyph::Delete,
-                    "Delete to Recycle Bin (Del)",
-                    Cmd::Trash,
-                    has_sel && !recycle,
-                ),
-            ] {
-                if super::icons::glyph_button(ui, g, on, tip).clicked() {
-                    cmd = Some(c);
                 }
-            }
-            vsep(ui, &pal);
-            let sort_btn = text_button(ui, &pal, Glyph::Sort, "Sort", true);
-            egui::Popup::menu(&sort_btn)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| self.view_menu(ui));
-            use crate::settings::ViewMode;
-            let view = self.pane().view;
-            let view_glyph = match view {
-                ViewMode::Details => Glyph::Details,
-                ViewMode::List => Glyph::List,
-                ViewMode::Grid => Glyph::Grid,
-            };
-            let view_btn = text_button(ui, &pal, view_glyph, "View", true);
-            let mut set_view = None;
-            egui::Popup::menu(&view_btn)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-                .show(|ui| {
-                    ui.set_min_width(220.0);
-                    for (g, v, label, keys) in [
-                        (Glyph::Grid, ViewMode::Grid, "Large icons", "Ctrl+Shift+2"),
-                        (Glyph::List, ViewMode::List, "List", "Ctrl+Shift+5"),
-                        (Glyph::Details, ViewMode::Details, "Details", "Ctrl+Shift+6"),
-                    ] {
-                        if checked_item(ui, g, label, keys, view == v) {
-                            set_view = Some(v);
-                        }
-                    }
-                    ui.separator();
-                    if checked_item(
-                        ui,
-                        Glyph::Preview,
-                        "Preview pane",
-                        "Alt+P",
-                        self.settings.preview_open,
-                    ) {
-                        self.toggle_preview();
-                    }
-                    let dual = self.tab().panes.len() > 1;
-                    if checked_item(ui, Glyph::Dual, "Dual pane", "F3", dual) {
-                        self.toggle_dual();
-                    }
-                });
-            if let Some(v) = set_view {
-                self.set_view(v);
-            }
-            // Right side.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if super::icons::glyph_button(ui, Glyph::Settings, true, "Settings").clicked() {
-                    self.settings_ui.open = !self.settings_ui.open;
-                }
-                let dual = self.tab().panes.len() > 1;
-                if super::icons::toggle_button(ui, Glyph::Dual, dual, "Dual pane (F3)").clicked() {
-                    self.toggle_dual();
-                }
-                if super::icons::toggle_button(
+                ui.separator();
+                if checked_item(
                     ui,
                     Glyph::Preview,
+                    "Inspector",
+                    "Alt+P",
                     self.settings.preview_open,
-                    "Preview pane (Alt+P)",
-                )
-                .clicked()
-                {
+                ) {
                     self.toggle_preview();
                 }
+                let dual = self.tab().panes.len() > 1;
+                if checked_item(ui, Glyph::Dual, "Dual pane", "F3", dual) {
+                    self.toggle_dual();
+                }
             });
-        });
-        ui.add_space(6.0);
+        if let Some(v) = set_view {
+            self.set_view(v);
+        }
+        let sort_btn = strip_button(ui, &pal, Glyph::Sort, "Sort", true, None, true);
+        egui::Popup::menu(&sort_btn)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| self.view_menu(ui));
+        vsep(ui, &pal);
+        let on = has_sel && !recycle;
+        for (g, label, c, en, col) in [
+            (Glyph::Delete, "Delete", Cmd::Trash, on, Some(pal.danger)),
+            (Glyph::Rename, "Rename", Cmd::Rename, on, None),
+            (Glyph::Paste, "Paste", Cmd::Paste, in_folder, None),
+            (Glyph::Copy, "Copy", Cmd::Copy, on, None),
+            (Glyph::Cut, "Cut", Cmd::Cut, on, None),
+        ] {
+            if strip_button(ui, &pal, g, label, en, col, false).clicked() {
+                cmd = Some(c);
+            }
+        }
+        vsep(ui, &pal);
+        let new_btn = strip_button(
+            ui,
+            &pal,
+            Glyph::Plus,
+            "New",
+            in_folder,
+            Some(pal.accent),
+            true,
+        );
+        egui::Popup::menu(&new_btn)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| {
+                ui.set_min_width(200.0);
+                if menu_item(ui, Glyph::NewFolder, "Folder", "Ctrl+Shift+N") {
+                    cmd = Some(Cmd::NewFolder);
+                }
+                if menu_item(ui, Glyph::Rename, "Text document", "") {
+                    cmd = Some(Cmd::NewFile);
+                }
+            });
         if let Some(c) = cmd {
             self.actions.push(Action::Cmd(c));
         }
@@ -305,8 +322,9 @@ impl App {
                 .id(id)
                 .lock_focus(true)
                 .desired_width(ui.available_width())
-                .min_size(vec2(0.0, 34.0))
-                .margin(egui::Margin::symmetric(10, 8))
+                .min_size(vec2(0.0, 30.0))
+                .font(theme::mono(12.0))
+                .margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Type a path, e.g. C:\\Users or \\\\server\\share");
             let out = te.show(ui);
             let resp = out.response;
@@ -346,10 +364,10 @@ impl App {
             }
             return;
         }
-        // Breadcrumb mode: a rounded field with clickable segments.
+        // Breadcrumb mode: an inset field with clickable segments.
         let pal = theme::pal(ui);
         let (rect, bg) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 34.0), egui::Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::click());
         ui.painter().rect(
             rect,
             CornerRadius::same(theme::RADIUS),
@@ -363,13 +381,13 @@ impl App {
         );
         let mut inner = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(rect.shrink2(vec2(8.0, 3.0)))
+                .max_rect(rect.shrink2(vec2(8.0, 2.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let ui = &mut inner;
         ui.spacing_mut().item_spacing.x = 0.0;
-        let (ir, _) = ui.allocate_exact_size(vec2(22.0, 16.0), egui::Sense::hover());
-        let icon_rect = Rect::from_min_size(ir.min, vec2(16.0, 16.0));
+        let (ir, _) = ui.allocate_exact_size(vec2(22.0, 14.0), egui::Sense::hover());
+        let icon_rect = Rect::from_min_size(ir.min, vec2(14.0, 14.0));
         match self.pane().loc {
             Location::Folder(_) => super::icons::folder(ui.painter(), icon_rect, false),
             _ => super::icons::home(ui.painter(), icon_rect, pal.accent),
@@ -377,10 +395,9 @@ impl App {
         match self.pane().loc.clone() {
             Location::Folder(p) => {
                 let crumbs = crate::fs::paths::breadcrumbs(&p);
-                // Keep the tail visible when the path is long.
                 let skip = crumbs.len().saturating_sub(6);
                 if skip > 0 {
-                    ui.label(RichText::new("…").color(pal.text3));
+                    ui.label(RichText::new("…").color(pal.text3).font(theme::mono(12.0)));
                     chevron(ui, &pal);
                 }
                 let last = crumbs.len().saturating_sub(1);
@@ -388,16 +405,14 @@ impl App {
                     if i > skip {
                         chevron(ui, &pal);
                     }
-                    let text = RichText::new(label.as_str()).color(if i == last {
-                        pal.text
-                    } else {
-                        pal.text2
-                    });
+                    let text = RichText::new(label.as_str())
+                        .font(theme::mono(12.0))
+                        .color(if i == last { pal.text } else { pal.text3 });
                     if ui
                         .add(
                             egui::Button::new(text)
                                 .frame(false)
-                                .min_size(vec2(0.0, 26.0)),
+                                .min_size(vec2(0.0, 24.0)),
                         )
                         .clicked()
                     {
@@ -407,7 +422,11 @@ impl App {
                 }
             }
             other => {
-                ui.label(RichText::new(other.title()).color(pal.text));
+                ui.label(
+                    RichText::new(other.title())
+                        .color(pal.text)
+                        .font(theme::mono(12.0)),
+                );
             }
         }
         if bg.clicked() {
@@ -474,113 +493,204 @@ fn chevron(ui: &mut Ui, pal: &theme::Pal) {
 
 fn vsep(ui: &mut Ui, pal: &theme::Pal) {
     ui.add_space(4.0);
-    let (r, _) = ui.allocate_exact_size(vec2(1.0, 24.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::ZERO, pal.divider);
+    let (r, _) = ui.allocate_exact_size(vec2(1.0, 16.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(r, CornerRadius::ZERO, pal.text3.gamma_multiply(0.4));
     ui.add_space(4.0);
 }
 
-/// Filled accent button with an icon, a label and a dropdown chevron.
-fn accent_button(
+/// A boxed group of icon buttons with dividers. Returns the clicked index.
+fn segmented_icons(ui: &mut Ui, pal: &theme::Pal, items: &[(Glyph, bool, &str)]) -> Option<usize> {
+    let cell = vec2(32.0, 30.0);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(cell.x * items.len() as f32, cell.y),
+        egui::Sense::hover(),
+    );
+    let p = ui.painter().clone();
+    p.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.field);
+    let mut clicked = None;
+    for (i, (g, on, tip)) in items.iter().enumerate() {
+        let r = Rect::from_min_size(rect.min + vec2(cell.x * i as f32, 0.0), cell);
+        let sense = if *on {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let resp = ui
+            .interact(r, ui.scope_id().with(("seg", i, *tip)), sense)
+            .on_hover_text(*tip);
+        if *on && resp.hovered() {
+            p.rect_filled(r.shrink(1.0), CornerRadius::ZERO, pal.hover);
+        }
+        if i > 0 {
+            p.line_segment(
+                [r.left_top(), r.left_bottom()],
+                Stroke::new(1.0, pal.field_stroke),
+            );
+        }
+        super::icons::glyph(
+            &p,
+            Rect::from_center_size(r.center(), vec2(15.0, 15.0)),
+            *g,
+            if *on {
+                pal.text
+            } else {
+                pal.text3.gamma_multiply(0.6)
+            },
+        );
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+    }
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(theme::RADIUS),
+        Stroke::new(1.0, pal.field_stroke),
+        egui::StrokeKind::Inside,
+    );
+    clicked
+}
+
+/// A boxed row of text choices; the active one is filled with the accent.
+fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Option<usize> {
+    let font = theme::semibold(11.0);
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(t, _)| {
+            ui.painter()
+                .layout_no_wrap(t.to_string(), font.clone(), pal.text)
+                .size()
+                .x
+                + 18.0
+        })
+        .collect();
+    let total: f32 = widths.iter().sum();
+    let (rect, _) = ui.allocate_exact_size(vec2(total, 30.0), egui::Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.field);
+    let mut x = rect.left();
+    let mut clicked = None;
+    for (i, ((t, on), w)) in items.iter().zip(&widths).enumerate() {
+        let r = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(*w, rect.height()));
+        let resp = ui.interact(r, ui.scope_id().with(("segt", i, *t)), egui::Sense::click());
+        if *on {
+            p.rect_filled(r.shrink(1.0), CornerRadius::same(1), pal.accent);
+        } else if resp.hovered() {
+            p.rect_filled(r.shrink(1.0), CornerRadius::ZERO, pal.hover);
+        }
+        if i > 0 && !on && !items[i - 1].1 {
+            p.line_segment(
+                [r.left_top(), r.left_bottom()],
+                Stroke::new(1.0, pal.field_stroke),
+            );
+        }
+        p.text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            *t,
+            font.clone(),
+            if *on { pal.on_accent } else { pal.text2 },
+        );
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+        x += w;
+    }
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(theme::RADIUS),
+        Stroke::new(1.0, pal.field_stroke),
+        egui::StrokeKind::Inside,
+    );
+    clicked
+}
+
+/// A boxed square toggle with an icon (accent when on).
+fn boxed_toggle(ui: &mut Ui, pal: &theme::Pal, g: Glyph, on: bool, tip: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(32.0, 30.0), egui::Sense::click());
+    let p = ui.painter();
+    let fill = if on {
+        theme::mix(pal.button, pal.accent, 0.18)
+    } else if resp.hovered() {
+        theme::mix(pal.button, pal.text, 0.06)
+    } else {
+        pal.button
+    };
+    p.rect(
+        r,
+        CornerRadius::same(theme::RADIUS),
+        fill,
+        Stroke::new(1.0, pal.card_stroke),
+        egui::StrokeKind::Inside,
+    );
+    super::icons::glyph(
+        p,
+        Rect::from_center_size(r.center(), vec2(16.0, 16.0)),
+        g,
+        if on { pal.accent } else { pal.text },
+    );
+    resp.on_hover_text(tip)
+}
+
+/// Compact header-strip button: icon + uppercase label (+ chevron).
+fn strip_button(
     ui: &mut Ui,
     pal: &theme::Pal,
     g: Glyph,
     label: &str,
     enabled: bool,
+    color: Option<Color32>,
+    menu: bool,
 ) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_string(), theme::semibold(14.0), pal.on_accent);
-    let w = 12.0 + 16.0 + 8.0 + galley.size().x + 6.0 + 12.0 + 10.0;
+    let font = theme::semibold(11.0);
+    let text = label.to_uppercase();
+    let tw = ui
+        .painter()
+        .layout_no_wrap(text.clone(), font.clone(), pal.text)
+        .size()
+        .x;
+    let w = 8.0 + 13.0 + 6.0 + tw + if menu { 14.0 } else { 0.0 } + 8.0;
     let sense = if enabled {
         egui::Sense::click()
     } else {
         egui::Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 32.0), sense);
-    let fill = if !enabled {
-        pal.accent.gamma_multiply(0.4)
-    } else if resp.is_pointer_button_down_on() {
-        theme::mix(pal.accent, pal.chrome, 0.2)
-    } else if resp.hovered() {
-        theme::mix(
-            pal.accent,
-            if pal.dark {
-                Color32::WHITE
-            } else {
-                Color32::BLACK
-            },
-            0.1,
-        )
-    } else {
-        pal.accent
-    };
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), sense);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
-    let mut x = rect.left() + 12.0;
-    super::icons::glyph(
-        p,
-        Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), vec2(16.0, 16.0)),
-        g,
-        pal.on_accent,
-    );
-    x += 24.0;
-    let gh = galley.size().y;
-    let gw = galley.size().x;
-    p.galley(
-        egui::pos2(x, rect.center().y - gh / 2.0),
-        galley,
-        pal.on_accent,
-    );
-    x += gw + 6.0;
-    super::icons::glyph(
-        p,
-        Rect::from_min_size(egui::pos2(x, rect.center().y - 6.0), vec2(12.0, 12.0)),
-        Glyph::ChevronDown,
-        pal.on_accent,
-    );
-    resp.on_hover_text("Create a new folder or file")
-}
-
-/// Frameless button with icon + label + chevron (Sort ▾, View ▾).
-fn text_button(
-    ui: &mut Ui,
-    pal: &theme::Pal,
-    g: Glyph,
-    label: &str,
-    enabled: bool,
-) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(
-        label.to_string(),
-        egui::FontId::proportional(14.0),
-        pal.text,
-    );
-    let w = 10.0 + 16.0 + 8.0 + galley.size().x + 6.0 + 12.0 + 8.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 32.0), egui::Sense::click());
-    let p = ui.painter();
-    if resp.is_pointer_button_down_on() {
-        p.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.pressed);
-    } else if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.hover);
+    if enabled && resp.hovered() {
+        p.rect_filled(r, CornerRadius::same(2), pal.hover);
     }
-    let c = if enabled { pal.text } else { pal.text3 };
-    let mut x = rect.left() + 10.0;
+    let c = if !enabled {
+        pal.text3.gamma_multiply(0.55)
+    } else {
+        color.unwrap_or(pal.text2)
+    };
+    let mut x = r.left() + 8.0;
     super::icons::glyph(
         p,
-        Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), vec2(16.0, 16.0)),
+        Rect::from_min_size(egui::pos2(x, r.center().y - 6.5), vec2(13.0, 13.0)),
         g,
         c,
     );
-    x += 24.0;
-    let gh = galley.size().y;
-    let gw = galley.size().x;
-    p.galley(egui::pos2(x, rect.center().y - gh / 2.0), galley, c);
-    x += gw + 6.0;
-    super::icons::glyph(
-        p,
-        Rect::from_min_size(egui::pos2(x, rect.center().y - 6.0), vec2(12.0, 12.0)),
-        Glyph::ChevronDown,
-        pal.text2,
+    x += 19.0;
+    p.text(
+        egui::pos2(x, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
+        c,
     );
+    if menu {
+        super::icons::glyph(
+            p,
+            Rect::from_min_size(
+                egui::pos2(x + tw + 3.0, r.center().y - 5.0),
+                vec2(10.0, 10.0),
+            ),
+            Glyph::ChevronDown,
+            c,
+        );
+    }
     resp
 }
 
@@ -616,7 +726,7 @@ fn row_item(
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), sense);
     let p = ui.painter();
     if enabled && resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(4), pal.hover);
+        p.rect_filled(rect, CornerRadius::same(2), pal.hover);
     }
     let fg = if enabled { pal.text } else { pal.text3 };
     let mut x = rect.left() + 8.0;
