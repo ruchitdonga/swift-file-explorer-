@@ -1,6 +1,6 @@
 # Swift: progress
 
-**Status:** M8 done (Google Drive). Starting M9 (measure, tune, README).
+**Status:** M1–M9 done. Every goal is met in the Linux measurements. Windows has not been run yet (see NEEDS YOU 0).
 
 ## Done
 - [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
@@ -11,17 +11,23 @@
 - [x] M6 Recycle Bin view (list with original location / date deleted, restore (undoable), delete and empty only after confirmation; works on Linux Trash too, verified). Windows: system file-type icons (one lookup per extension, own icons for exe/ico/lnk), "Show more options" + Shift+right-click / Shift+F10 open the native shell menu (with Send to / Open with submenus), native Properties and Previous Versions pages, .lnk to folders navigates, drag out to Explorer/other apps (OLE), `\\server` lists shares, Map / Disconnect network drive dialogs (right-click "This PC"), OneDrive/online-only cloud badges via file attributes (6688322, b6a9bd1). **The Windows parts compile and pass clippy for x86_64-pc-windows-msvc but are not run-tested (no Windows here).**
 - [x] M7 Home page (Quick access tiles, recent folders/files), Gallery (Pictures as a month-grouped thumbnail grid), Settings window (theme, text size, default view, files options, default file manager), View menu (sort key/direction, group by, hidden items, extensions), metadata columns (Dimensions from image headers on all platforms; Length / Authors / Tags / Date taken from the Windows property system; one lazy worker, 2 MB LRU, never for cloud files), image Rotate right/left (JPEG lossless via EXIF orientation, PNG/BMP/TIFF re-encoded losslessly; undoable; thumbnails honour orientation), Set as desktop background, Mount ISO/IMG (Windows Virtual Disk API, VHD/VHDX too; Linux udisksctl), Windows Search index for content search when the folder is indexed (OLE DB, falls back to grep), **default file manager: opt-in toggle in Settings, off by default, registry written only on click, original values backed up and restored on disable** (2f040c2)
 - [x] M8 Google Drive: detects Google Drive for desktop (uses its drive directly; online-only files get the cloud badge and are never read by search) and otherwise walks through rclone: checks for rclone + WinFsp (Windows) / FUSE (Linux) and shows the install commands (Copy, or on Windows "Run in a terminal", which opens a *visible* winget window; nothing is installed silently), "Connect Google account…" runs `rclone config create gdrive drive` so sign-in happens on Google's page and the token stays in rclone's config (its output is discarded, never logged), Mount/Unmount (`G:` on Windows, `~/GoogleDrive` on Linux, cache limit, mount at startup), the exact command shown, random per-mount remote-control login passed through environment variables (never on the command line), status dot in the sidebar and Settings (grey / amber / green / red), auto-reconnect with backoff (2, 5, 15, 30, 60 s) and toasts. Unit tests use a mock rclone; the UI flow was checked end to end against a fake `rclone` script, never a real account (3c6a76f)
-- [ ] M9 Measure and tune
+- [x] M9 Measure and tune: parallel natural sort without allocations (100k sort 95 → 45 ms), 2048 px font atlas instead of a 16384 px strip, fixed glibc mmap threshold (all features 62 → 40 MB), TIFF dropped (−0.4 MB), dead code removed, README + bench/README.md with results (COMMIT)
 
-## Numbers (Linux container, Xvfb + Mesa llvmpipe software GL; preliminary)
-| Metric | Goal | Latest |
+## Numbers (final, Linux container, software GL; details in bench/README.md)
+| Metric | Goal | Result |
 |---|---|---|
-| Cold start (process start → first frame) | < 150 ms | ~85 ms in-process, ~130 ms wall incl. exit |
-| Idle RAM, core features | < 40 MB | 38 MB private (RssAnon); 117 MB RSS incl. 75 MB of shared Mesa/LLVM libraries |
-| Release binary | < 15 MB | 13.95 MB (image codecs, zip, Windows features; trimming in M9) |
-| 100k-file folder listing | < 300 ms | ~195 ms warm (100 list + 90 sort), 430 ms on a cold cache |
-| First search result (300k-file tree) | < 200 ms | 1–2 ms for common names; full scan 80–170 ms |
-| Content search (grep fallback) | — | 150k text files in 2.5 s |
+| Cold start (`main()` to first frame with the folder listed) | < 150 ms | 82–120 ms (median 97 ms); 131–168 ms wall clock including process start and exit |
+| Idle RAM, core features (private) | < 40 MB | **34.8 MB** |
+| Idle RAM, everything on (thumbnails, preview, dual pane, 2 tabs, search) | < 60 MB | **39.8 MB** |
+| RAM with the 100k-file folder open | — | 61 MB (includes ~16 MB for the CJK font its names need) |
+| Release binary (Linux x86-64) | < 15 MB | 13.6 MB |
+| List + sort a 100,000-file folder, warm cache | < 300 ms | 187–213 ms (list ~150 ms, sort ~45 ms) |
+| Same, cold cache | — | 626 ms; rows stream in while it reads, so the first screen shows much sooner |
+| First filename search result, 300k-file tree | < 200 ms | 1–1.5 ms (full scan 95–150 ms) |
+| Content search, 150k text files (built-in grep fallback) | — | 0.34–0.44 s warm, first match in 2 ms |
+
+These are Linux numbers from a cloud container with software OpenGL. The
+Windows build compiles and passes clippy, but has not been benchmarked yet.
 
 ## NEEDS YOU
 0. **Please run the Windows build once** (`cargo build --release` on Windows 11) and tell me what breaks. M6 shell code (icons, native menu, drag-out, map drive, Previous Versions) compiles and passes clippy for the MSVC target, but I can't run Windows here.
@@ -36,4 +42,4 @@
 6. FYI (M8): when you want Google Drive through rclone, you'll install rclone (and WinFsp on Windows) yourself from the commands shown in Settings, then click "Connect Google account…" and sign in on Google's page. I could only test this against a fake rclone here.
 
 ## Next
-- M9: benchmarks (bench/README.md), binary size and RAM tuning, full README (build, features, shortcuts, Google Drive setup, registry keys, benchmark results), remove the crate-wide dead_code allowance.
+- Optional M10 ideas: a real Windows run and benchmarks once you've tried the build, a portable installer, and Windows Search index integration for filename search.
