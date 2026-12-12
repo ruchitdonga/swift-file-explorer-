@@ -6,7 +6,7 @@
 - [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
 - [x] M2 Sorting, multi-select, keyboard shortcuts, opening files, status bar (c49c313)
 - [x] M3 Streaming filename search (debounce, fuzzy, globs, filters, scope, cap, Esc) (6903260)
-- [x] M4 File operations: system clipboard (Ctrl+C/X/V, Explorer-compatible cut), copy/move with progress (bytes, speed, ETA, pause, cancel), conflict dialog (Replace sends the old file to the Recycle Bin / Skip / Keep both / apply to all, folder merge), new folder/file into inline rename, F2 rename, batch rename (`Photo_{n}`, `{n:3}`, `{name}`, `{ext}`), Del to Recycle Bin, Shift+Del only after a confirm dialog, undo/redo journal (50), context menu, internal drag and drop, files dropped from other apps
+- [x] M4 File operations: system clipboard (Ctrl+C/X/V, Explorer-compatible cut), copy/move with progress (bytes, speed, ETA, pause, cancel), conflict dialog (Replace sends the old file to the Recycle Bin / Skip / Keep both / apply to all, folder merge), new folder/file into inline rename, F2 rename, batch rename (`Photo_{n}`, `{n:3}`, `{name}`, `{ext}`), Del to Recycle Bin, Shift+Del only after a confirm dialog, undo/redo journal (50), context menu, internal drag and drop, files dropped from other apps (863ca44)
 - [ ] M5 Tabs, dual pane, List/Grid, thumbnails, preview, properties, zip
 - [ ] M6 Windows integration
 - [ ] M7 Explorer extras
