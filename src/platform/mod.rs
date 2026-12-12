@@ -1,5 +1,6 @@
 //! OS integration. Everything that blocks runs on worker threads.
 
+pub mod clipboard;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
@@ -189,5 +190,33 @@ pub fn eject(root: &Path) -> Result<(), String> {
     {
         let _ = root;
         Err("not supported on this platform".into())
+    }
+}
+
+/// Open a terminal in `dir`. Worker only.
+pub fn open_terminal(dir: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::process::Command;
+        // Windows Terminal if installed, else the classic console.
+        if which("wt", &[]).is_some() {
+            spawn_detached(Command::new("wt.exe").arg("-d").arg(dir)).map(|_| ())
+        } else {
+            spawn_detached(
+                Command::new("cmd.exe")
+                    .args(["/c", "start", "", "cmd.exe"])
+                    .current_dir(dir),
+            )
+            .map(|_| ())
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_terminal(dir)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = dir;
+        Err(std::io::Error::other("not supported"))
     }
 }

@@ -1,6 +1,7 @@
 //! Windows integration (cfg(windows) only). All Win32 calls that can block
 //! are invoked from worker threads by the callers.
 
+pub mod clipboard;
 pub mod search_index;
 
 use super::{DriveInfo, DriveKind};

@@ -1,0 +1,1362 @@
+//! File operations UI: commands, clipboard, inline rename, context menu,
+//! drag and drop, progress panel, conflict / confirm dialogs, undo/redo.
+//! All disk work runs in `fs::ops` on worker threads.
+
+use super::pane::{Location, Pane};
+use super::{Action, App, Msg, ToastKind};
+use crate::fs::ops::{
+    self, Asker, Choice, ConflictAsk, Journal, OpHandle, OpKind, OpResult, OsTrash, Progress,
+};
+use crate::jobs::Cancel;
+use crate::platform::clipboard::Clip;
+use egui::{Color32, Pos2, Rect, vec2};
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+pub enum OpMsg {
+    Done {
+        op: u64,
+        res: OpResult,
+        mode: JMode,
+        after: After,
+    },
+    Conflict(ConflictAsk),
+}
+
+/// How a finished operation goes into the undo journal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JMode {
+    Record,
+    Undo,
+    Redo,
+    Skip,
+}
+
+/// What to do in the UI when an operation finishes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    Nothing,
+    /// Select the created items in panes showing their folder.
+    Select,
+    /// Start inline rename of the created item in this pane.
+    Rename(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DropMode {
+    /// Move on the same volume, copy across volumes (Explorer's rule).
+    Auto,
+    Copy,
+    Move,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cmd {
+    Open,
+    OpenNewTab,
+    Cut,
+    Copy,
+    Paste,
+    PasteInto,
+    CopyPath,
+    Rename,
+    Trash,
+    DeletePermanent,
+    NewFolder,
+    NewFile,
+    Refresh,
+    Undo,
+    Redo,
+    SelectAll,
+    Pin,
+    Terminal,
+    Properties,
+}
+
+pub enum Dialog {
+    PermanentDelete(Vec<PathBuf>),
+    BatchRename {
+        items: Vec<(PathBuf, bool)>,
+        pattern: String,
+        start: String,
+    },
+}
+
+pub struct Rename {
+    pub pane: u64,
+    pub name: Box<str>,
+    pub idx: u32,
+    pub text: String,
+    pub init: bool,
+    pub is_dir: bool,
+}
+
+pub struct Menu {
+    pub pane: u64,
+    pub pos: Pos2,
+    pub on_item: bool,
+    pub frame: u64,
+}
+
+pub struct Drag {
+    pub pane: u64,
+    pub paths: Vec<PathBuf>,
+    pub start: Instant,
+}
+
+#[derive(Default)]
+pub struct OpsState {
+    pub journal: Journal,
+    pub running: Vec<OpHandle>,
+    pub conflicts: VecDeque<ConflictAsk>,
+    conflict_all: bool,
+    pub dialog: Option<Dialog>,
+    pub rename: Option<Rename>,
+    pending_rename: Option<(u64, PathBuf)>,
+    pub menu: Option<Menu>,
+    /// Items cut to the clipboard (drawn dimmed).
+    pub cut: HashSet<PathBuf>,
+    pub drag: Option<Drag>,
+    pub drop_zones: Vec<(u64, Rect, Option<u32>)>,
+    clip: Option<Clip>,
+    undo_busy: bool,
+}
+
+impl OpsState {
+    /// A modal dialog owns the keyboard.
+    pub fn modal(&self) -> bool {
+        self.dialog.is_some() || !self.conflicts.is_empty()
+    }
+}
+
+fn plural(n: usize) -> String {
+    if n == 1 {
+        "1 item".into()
+    } else {
+        format!("{} items", crate::util::fmt_count(n))
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| crate::fs::paths::display(p))
+}
+
+impl App {
+    pub(super) fn clip(&mut self) -> Clip {
+        if let Some(c) = &self.ops.clip {
+            return c.clone();
+        }
+        let out = self.out.clone();
+        let c = Clip::spawn(Box::new(move |e| {
+            out.send(Msg::Toast(ToastKind::Error, e));
+        }));
+        self.ops.clip = Some(c.clone());
+        c
+    }
+
+    /// Folder of the focused pane, if it is a real folder (not search).
+    fn target_dir(&self) -> Option<PathBuf> {
+        let p = self.pane();
+        match &p.loc {
+            Location::Folder(d) if p.search.is_none() => Some(d.clone()),
+            _ => None,
+        }
+    }
+
+    /// Run `f` on a worker as a tracked operation.
+    fn spawn_op<F>(&mut self, title: String, mode: JMode, after: After, f: F)
+    where
+        F: FnOnce(&Progress, &Cancel, &Asker) -> OpResult + Send + 'static,
+    {
+        let h = OpHandle::new(title);
+        let (id, progress, cancel) = (h.id, h.progress.clone(), h.cancel.clone());
+        self.ops.running.push(h);
+        let out = self.out.clone();
+        let spawned = std::thread::Builder::new()
+            .name("fileop".into())
+            .spawn(move || {
+                let o2 = out.clone();
+                let ask = move |mut q: ConflictAsk| {
+                    q.op = id;
+                    o2.send(Msg::Op(OpMsg::Conflict(q)))
+                };
+                let res = f(&progress, &cancel, &ask);
+                out.send(Msg::Op(OpMsg::Done {
+                    op: id,
+                    res,
+                    mode,
+                    after,
+                }));
+            });
+        if spawned.is_err() {
+            self.ops.running.retain(|o| o.id != id);
+            self.toast(ToastKind::Error, "Could not start the operation");
+        }
+    }
+
+    pub(super) fn on_op_msg(&mut self, m: OpMsg) {
+        match m {
+            OpMsg::Conflict(q) => {
+                if self.ops.running.iter().any(|o| o.id == q.op) {
+                    if self.ops.conflicts.is_empty() {
+                        self.ops.conflict_all = false;
+                    }
+                    self.ops.conflicts.push_back(q);
+                }
+            }
+            OpMsg::Done {
+                op,
+                res,
+                mode,
+                after,
+            } => self.op_done(op, res, mode, after),
+        }
+    }
+
+    fn op_done(&mut self, op: u64, res: OpResult, mode: JMode, after: After) {
+        let title = self
+            .ops
+            .running
+            .iter()
+            .find(|o| o.id == op)
+            .map(|o| o.title.clone());
+        self.ops.running.retain(|o| o.id != op);
+        self.ops.conflicts.retain(|c| c.op != op);
+        if matches!(mode, JMode::Undo | JMode::Redo) {
+            self.ops.undo_busy = false;
+        }
+        if !res.errors.is_empty() {
+            let n = res.errors.len();
+            let mut text = res.errors[..n.min(3)].join("\n");
+            if n > 3 {
+                text.push_str(&format!("\n…and {} more", n - 3));
+            }
+            self.toast(ToastKind::Error, text);
+        }
+        if res.cancelled {
+            self.toast(
+                ToastKind::Info,
+                format!("Cancelled: {}", title.clone().unwrap_or_default()),
+            );
+        }
+        if let Some(u) = res.undo {
+            match mode {
+                JMode::Record => self.ops.journal.push(u),
+                JMode::Undo => {
+                    let t = title.clone().unwrap_or_default();
+                    self.toast(ToastKind::Info, t.replacen("Undoing", "Undid", 1));
+                    self.ops.journal.push_redo(u);
+                }
+                JMode::Redo => {
+                    self.toast(ToastKind::Info, "Redone");
+                    self.ops.journal.push_undo_keep_redo(u);
+                }
+                JMode::Skip => {}
+            }
+        }
+        self.refresh_dirs(&res.changed);
+        match after {
+            After::Nothing => {}
+            After::Select => {
+                for t in &mut self.tabs {
+                    for p in &mut t.panes {
+                        let Some(dir) = p.path().map(Path::to_path_buf) else {
+                            continue;
+                        };
+                        let names: Vec<Box<str>> = res
+                            .created
+                            .iter()
+                            .filter(|c| {
+                                c.parent()
+                                    .is_some_and(|d| crate::fs::paths::same_path(d, &dir))
+                            })
+                            .filter_map(|c| c.file_name().map(|n| n.to_string_lossy().into()))
+                            .collect();
+                        if !names.is_empty() && p.search.is_none() {
+                            p.pending_select = names;
+                        }
+                    }
+                }
+            }
+            After::Rename(pane) => {
+                if let Some(c) = res.created.first() {
+                    if let Some(p) = self.pane_by_id(pane)
+                        && let Some(n) = c.file_name()
+                    {
+                        p.pending_select = vec![n.to_string_lossy().into()];
+                    }
+                    self.ops.pending_rename = Some((pane, c.clone()));
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ commands
+
+    pub(super) fn on_key_ops(&mut self, ctx: &egui::Context, key: egui::Key, m: egui::Modifiers) {
+        use egui::Key;
+        let ctrl = m.command && !m.alt;
+        let cmd = match key {
+            Key::F2 => Cmd::Rename,
+            Key::Delete if m.shift && !ctrl => Cmd::DeletePermanent,
+            Key::Delete if !ctrl => Cmd::Trash,
+            Key::C if ctrl && m.shift => Cmd::CopyPath,
+            Key::C if ctrl => Cmd::Copy,
+            Key::X if ctrl => Cmd::Cut,
+            Key::V if ctrl => Cmd::Paste,
+            Key::Insert if ctrl => Cmd::Copy,
+            Key::Insert if m.shift => Cmd::Paste,
+            Key::Z if ctrl && m.shift => Cmd::Redo,
+            Key::Z if ctrl => Cmd::Undo,
+            Key::Y if ctrl => Cmd::Redo,
+            Key::N if ctrl && m.shift => Cmd::NewFolder,
+            _ => return,
+        };
+        self.run_cmd(ctx, cmd);
+    }
+
+    pub(super) fn run_cmd(&mut self, ctx: &egui::Context, cmd: Cmd) {
+        let _ = ctx;
+        let sel = self.pane().selected_paths();
+        match cmd {
+            Cmd::Open => self.open_selection(),
+            Cmd::OpenNewTab => {
+                let p = self.pane();
+                let dirs: Vec<PathBuf> = p
+                    .selected()
+                    .into_iter()
+                    .filter(|i| p.list.entries.get(*i as usize).is_some_and(|e| e.is_dir()))
+                    .filter_map(|i| p.list.path_of(i))
+                    .collect();
+                for d in dirs {
+                    self.open_tab(Location::Folder(d), false);
+                }
+            }
+            Cmd::Copy | Cmd::Cut if !sel.is_empty() => {
+                let cut = cmd == Cmd::Cut;
+                self.ops.cut = if cut {
+                    sel.iter().cloned().collect()
+                } else {
+                    HashSet::new()
+                };
+                self.clip().set_files(sel, cut);
+            }
+            Cmd::Copy | Cmd::Cut => {}
+            Cmd::Paste | Cmd::PasteInto => {
+                let dest = if cmd == Cmd::PasteInto {
+                    sel.first().cloned()
+                } else {
+                    self.target_dir()
+                };
+                let Some(dest) = dest else {
+                    self.toast(ToastKind::Info, "Open a folder to paste into");
+                    return;
+                };
+                self.ops.cut.clear();
+                let clip = self.clip();
+                let title = format!("Pasting into {}", file_name(&dest));
+                self.spawn_op(
+                    title,
+                    JMode::Record,
+                    After::Select,
+                    move |p, c, ask| match clip.get_files() {
+                        Ok((files, cut)) => {
+                            let kind = if cut { OpKind::Move } else { OpKind::Copy };
+                            ops::run_transfer(kind, &files, &dest, p, c, ask, &OsTrash)
+                        }
+                        Err(e) => OpResult {
+                            errors: vec![e],
+                            ..Default::default()
+                        },
+                    },
+                );
+            }
+            Cmd::CopyPath if !sel.is_empty() => {
+                let text = sel
+                    .iter()
+                    .map(|p| {
+                        let s = crate::fs::paths::display(p);
+                        if cfg!(windows) { format!("\"{s}\"") } else { s }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(if cfg!(windows) { "\r\n" } else { "\n" });
+                self.clip().set_text(text);
+            }
+            Cmd::CopyPath => {
+                if let Some(d) = self.pane().path().map(Path::to_path_buf) {
+                    self.clip().set_text(crate::fs::paths::display(&d));
+                }
+            }
+            Cmd::Rename => self.begin_rename(),
+            Cmd::Trash if !sel.is_empty() => {
+                let title = format!("Moving {} to the Recycle Bin", plural(sel.len()));
+                self.spawn_op(title, JMode::Record, After::Nothing, move |_, _, _| {
+                    ops::run_trash(&sel, &OsTrash)
+                });
+            }
+            Cmd::DeletePermanent if !sel.is_empty() => {
+                self.ops.dialog = Some(Dialog::PermanentDelete(sel));
+            }
+            Cmd::Trash | Cmd::DeletePermanent => {}
+            Cmd::NewFolder | Cmd::NewFile => {
+                let Some(dir) = self.target_dir() else {
+                    return;
+                };
+                let folder = cmd == Cmd::NewFolder;
+                let pane = self.pane().id;
+                self.spawn_op(
+                    "Creating".into(),
+                    JMode::Record,
+                    After::Rename(pane),
+                    move |_, _, _| match ops::create_new(&dir, folder) {
+                        Ok((p, u)) => OpResult {
+                            undo: Some(u),
+                            changed: vec![dir],
+                            created: vec![p],
+                            ..Default::default()
+                        },
+                        Err(e) => OpResult {
+                            errors: vec![e],
+                            ..Default::default()
+                        },
+                    },
+                );
+            }
+            Cmd::Refresh => self.refresh(),
+            Cmd::Undo | Cmd::Redo => self.undo_redo(cmd == Cmd::Undo),
+            Cmd::SelectAll => self.pane_mut().select_all(),
+            Cmd::Pin => {
+                for p in sel {
+                    if !self.settings.pinned.contains(&p) {
+                        self.settings.pinned.push(p);
+                    }
+                }
+                self.settings_dirty = true;
+            }
+            Cmd::Terminal => {
+                let dir = self
+                    .target_dir()
+                    .or_else(|| sel.first().and_then(|p| p.parent().map(Path::to_path_buf)));
+                if let Some(d) = dir {
+                    let out = self.out.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("terminal".into())
+                        .spawn(move || {
+                            if let Err(e) = crate::platform::open_terminal(&d) {
+                                out.send(Msg::Toast(
+                                    ToastKind::Error,
+                                    format!("Could not open a terminal: {e}"),
+                                ));
+                            }
+                        });
+                }
+            }
+            Cmd::Properties => self.show_properties(),
+        }
+    }
+
+    fn undo_redo(&mut self, undo: bool) {
+        if self.ops.undo_busy {
+            return;
+        }
+        let entry = if undo {
+            self.ops.journal.take_undo()
+        } else {
+            self.ops.journal.take_redo()
+        };
+        let Some(u) = entry else {
+            self.toast(
+                ToastKind::Info,
+                if undo {
+                    "Nothing to undo"
+                } else {
+                    "Nothing to redo"
+                },
+            );
+            return;
+        };
+        self.ops.undo_busy = true;
+        let title = if undo {
+            format!("Undoing {}", u.describe())
+        } else {
+            "Redoing".to_string()
+        };
+        let mode = if undo { JMode::Undo } else { JMode::Redo };
+        self.spawn_op(title, mode, After::Select, move |_, _, _| {
+            let changed = u.dirs();
+            match ops::invert(&u, &OsTrash) {
+                Ok(inv) => OpResult {
+                    created: created_by(&inv),
+                    undo: Some(inv),
+                    changed,
+                    ..Default::default()
+                },
+                Err(e) => OpResult {
+                    errors: vec![format!("Could not undo the {}: {e}", u.describe())],
+                    changed,
+                    ..Default::default()
+                },
+            }
+        });
+    }
+
+    /// Copy or move `paths` into `dest` (drag and drop, OS drops).
+    pub(super) fn transfer(&mut self, paths: Vec<PathBuf>, dest: PathBuf, mode: DropMode) {
+        if paths.is_empty() {
+            return;
+        }
+        let verb = match mode {
+            DropMode::Copy => "Copying",
+            DropMode::Move => "Moving",
+            DropMode::Auto => "Moving",
+        };
+        let title = format!("{verb} {} to {}", plural(paths.len()), file_name(&dest));
+        self.spawn_op(title, JMode::Record, After::Select, move |p, c, ask| {
+            let kind = match mode {
+                DropMode::Copy => OpKind::Copy,
+                DropMode::Move => OpKind::Move,
+                DropMode::Auto => {
+                    if paths.iter().all(|s| ops::same_volume(s, &dest)) {
+                        OpKind::Move
+                    } else {
+                        OpKind::Copy
+                    }
+                }
+            };
+            ops::run_transfer(kind, &paths, &dest, p, c, ask, &OsTrash)
+        });
+    }
+
+    // ------------------------------------------------------------ rename
+
+    fn begin_rename(&mut self) {
+        let p = self.pane();
+        let sel = p.selected();
+        if sel.len() > 1 {
+            let items = sel
+                .iter()
+                .filter_map(|i| {
+                    let e = p.list.entries.get(*i as usize)?;
+                    Some((p.list.path_of(*i)?, e.is_dir()))
+                })
+                .collect();
+            self.ops.dialog = Some(Dialog::BatchRename {
+                items,
+                pattern: "Photo_{n}".into(),
+                start: "1".into(),
+            });
+            return;
+        }
+        let Some(i) = sel.first().copied().or_else(|| p.focused_entry()) else {
+            return;
+        };
+        let Some(e) = p.list.entries.get(i as usize) else {
+            return;
+        };
+        let name = e.name.clone();
+        let is_dir = e.is_dir();
+        let id = p.id;
+        let row = p.rows.iter().position(|r| *r == crate::model::Row::Item(i));
+        let pm = self.pane_mut();
+        pm.scroll_to_row = row;
+        self.ops.rename = Some(Rename {
+            pane: id,
+            text: name.to_string(),
+            name,
+            idx: i,
+            init: true,
+            is_dir,
+        });
+    }
+
+    /// Start a pending rename (after "New folder") once the item is listed.
+    pub(super) fn rename_tick(&mut self) {
+        let Some((pane, path)) = self.ops.pending_rename.clone() else {
+            return;
+        };
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            self.ops.pending_rename = None;
+            return;
+        };
+        let Some(p) = self.pane_by_id(pane) else {
+            self.ops.pending_rename = None;
+            return;
+        };
+        if p.loading || p.path().and_then(|d| path.parent().map(|pp| pp != d)) != Some(false) {
+            return;
+        }
+        if let Some(i) = p.list.entries.iter().position(|e| *e.name == *name) {
+            let is_dir = p.list.entries[i].is_dir();
+            let row = p
+                .rows
+                .iter()
+                .position(|r| *r == crate::model::Row::Item(i as u32));
+            p.scroll_to_row = row.or(p.scroll_to_row);
+            self.ops.rename = Some(Rename {
+                pane,
+                name: name.clone().into(),
+                idx: i as u32,
+                text: name,
+                init: true,
+                is_dir,
+            });
+        }
+        self.ops.pending_rename = None;
+    }
+
+    fn rename_editor(&mut self, ctx: &egui::Context, rect: Rect) {
+        let Some(r) = self.ops.rename.as_mut() else {
+            return;
+        };
+        let id = egui::Id::unique(("rename-edit", r.pane));
+        let mut commit = None;
+        egui::Area::new(id.with("area"))
+            .fixed_pos(rect.min - vec2(3.0, -1.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let te = egui::TextEdit::singleline(&mut r.text)
+                    .id(id)
+                    .desired_width((rect.width() + 6.0).max(180.0))
+                    .margin(vec2(3.0, 2.0));
+                let out = te.show(ui);
+                if r.init {
+                    r.init = false;
+                    out.response.request_focus();
+                    let mut st = out.state.clone();
+                    let is_dir = r.is_dir;
+                    let stem = if is_dir || r.text.starts_with('.') {
+                        r.text.chars().count()
+                    } else {
+                        crate::model::stem_of(&r.text).chars().count()
+                    };
+                    st.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(stem),
+                    )));
+                    st.store(ui.ctx(), id);
+                } else if out.response.lost_focus() {
+                    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    commit = Some(!esc);
+                }
+            });
+        match commit {
+            Some(true) => self.commit_rename(),
+            Some(false) => self.ops.rename = None,
+            None => {}
+        }
+    }
+
+    fn commit_rename(&mut self) {
+        let Some(r) = self.ops.rename.take() else {
+            return;
+        };
+        let text = r.text.trim().to_string();
+        if text == *r.name {
+            return;
+        }
+        let Some(from) = self.pane_by_id(r.pane).and_then(|p| p.list.path_of(r.idx)) else {
+            return;
+        };
+        if let Err(e) = ops::validate_name(&text) {
+            self.toast(ToastKind::Error, e);
+            return;
+        }
+        self.spawn_op(
+            "Renaming".into(),
+            JMode::Record,
+            After::Select,
+            move |_, _, _| {
+                let dir = from.parent().map(Path::to_path_buf).unwrap_or_default();
+                match ops::rename(&from, &text) {
+                    Ok(u) => OpResult {
+                        undo: Some(u),
+                        created: vec![dir.join(&text)],
+                        changed: vec![dir],
+                        ..Default::default()
+                    },
+                    Err(e) if e.is_empty() => OpResult::default(),
+                    Err(e) => OpResult {
+                        errors: vec![e],
+                        ..Default::default()
+                    },
+                }
+            },
+        );
+    }
+
+    // ------------------------------------------------------------ actions
+
+    /// Handle the ops-related actions the views emitted this frame.
+    pub(super) fn ops_action(&mut self, ctx: &egui::Context, a: Action) {
+        match a {
+            Action::ContextMenu { pane, pos, on_item } => {
+                self.ops.rename = None;
+                self.ops.menu = Some(Menu {
+                    pane,
+                    pos,
+                    on_item,
+                    frame: self.frames,
+                });
+            }
+            Action::StartDrag { pane } => {
+                if let Some(p) = self.pane_by_id(pane) {
+                    let paths = p.selected_paths();
+                    if !paths.is_empty() {
+                        self.ops.drag = Some(Drag {
+                            pane,
+                            paths,
+                            start: Instant::now(),
+                        });
+                    }
+                }
+            }
+            Action::DropZone { pane, rect, idx } => self.ops.drop_zones.push((pane, rect, idx)),
+            Action::RenameEditor { rect, .. } => self.rename_editor(ctx, rect),
+            _ => {}
+        }
+    }
+
+    /// Folder a drop at `pos` would go into, with a label for it.
+    fn drop_target(&self, pos: Pos2, dragged: &[PathBuf]) -> Option<PathBuf> {
+        for (pane, rect, idx) in self.ops.drop_zones.iter().rev() {
+            if !rect.contains(pos) {
+                continue;
+            }
+            let p = self
+                .tabs
+                .iter()
+                .flat_map(|t| &t.panes)
+                .find(|p| p.id == *pane)?;
+            let dir = match idx {
+                Some(i) => p.list.path_of(*i)?,
+                None => match &p.loc {
+                    Location::Folder(d) if p.search.is_none() => d.clone(),
+                    _ => return None,
+                },
+            };
+            if dragged.contains(&dir) {
+                // Dropping onto one of the dragged folders: use the pane folder.
+                continue;
+            }
+            return Some(dir);
+        }
+        None
+    }
+
+    fn drop_mode(m: &egui::Modifiers) -> DropMode {
+        if m.command {
+            DropMode::Copy
+        } else if m.shift {
+            DropMode::Move
+        } else {
+            DropMode::Auto
+        }
+    }
+
+    /// Internal drag and drop plus files dropped from other apps.
+    fn dnd_ui(&mut self, ctx: &egui::Context) {
+        let (pos, released, mods, dropped) = ctx.input(|i| {
+            (
+                i.pointer.latest_pos(),
+                i.pointer.any_released(),
+                i.modifiers,
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        if !dropped.is_empty() {
+            let target = pos
+                .and_then(|p| self.drop_target(p, &[]))
+                .or_else(|| self.target_dir());
+            match target {
+                Some(t) => self.transfer(dropped, t, Self::drop_mode(&mods)),
+                None => self.toast(ToastKind::Info, "Open a folder to drop files into"),
+            }
+        }
+        let Some(drag) = &self.ops.drag else { return };
+        let Some(pos) = pos else { return };
+        let target = self.drop_target(pos, &drag.paths);
+        let src_dir = drag.paths[0].parent().map(Path::to_path_buf);
+        let same_dir = target
+            .as_ref()
+            .zip(src_dir.as_ref())
+            .is_some_and(|(t, s)| crate::fs::paths::same_path(t, s));
+        let mode = Self::drop_mode(&mods);
+        if released {
+            let drag = self.ops.drag.take();
+            if let (Some(d), Some(t)) = (drag, target)
+                && (!same_dir || mode == DropMode::Copy)
+                && d.start.elapsed() > Duration::from_millis(120)
+            {
+                self.transfer(d.paths, t, mode);
+            }
+            return;
+        }
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        let n = drag.paths.len();
+        let label = match (&target, same_dir && mode != DropMode::Copy) {
+            (Some(t), false) => {
+                let verb = match mode {
+                    DropMode::Copy => "Copy",
+                    DropMode::Move => "Move",
+                    DropMode::Auto => "Move",
+                };
+                format!("{verb} {} to {}", plural(n), file_name(t))
+            }
+            _ => plural(n),
+        };
+        if let Some(t) = &target
+            && let Some((_, r, _)) = self
+                .ops
+                .drop_zones
+                .iter()
+                .rev()
+                .find(|(_, r, idx)| r.contains(pos) && idx.is_some())
+            && !same_dir
+        {
+            let _ = t;
+            ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("drop-hl"),
+            ))
+            .rect_stroke(
+                *r,
+                egui::CornerRadius::same(3),
+                egui::Stroke::new(1.5, ctx.global_style().visuals.selection.stroke.color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        egui::Area::new(egui::Id::unique("drag-label"))
+            .fixed_pos(pos + vec2(14.0, 16.0))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.add(egui::Label::new(label).extend());
+                });
+            });
+    }
+
+    // ------------------------------------------------------------ overlays
+
+    /// Context menu, dialogs, progress panel, drag feedback.
+    pub(super) fn ops_overlays(&mut self, ctx: &egui::Context) {
+        self.rename_tick();
+        self.dnd_ui(ctx);
+        self.ops.drop_zones.clear();
+        self.context_menu(ctx);
+        self.conflict_dialog(ctx);
+        self.dialogs(ctx);
+        self.progress_ui(ctx);
+    }
+
+    fn context_menu(&mut self, ctx: &egui::Context) {
+        let Some(menu) = &self.ops.menu else { return };
+        let (pane, pos, on_item, opened) = (menu.pane, menu.pos, menu.on_item, menu.frame);
+        // Make the menu's pane the focused one.
+        let a = self.active;
+        if let Some(i) = self.tabs[a].panes.iter().position(|p| p.id == pane) {
+            self.tabs[a].focus = i;
+        }
+        let p = self.pane();
+        let sel = p.selected();
+        let n = sel.len();
+        let single_dir = n == 1
+            && p.list
+                .entries
+                .get(sel[0] as usize)
+                .is_some_and(|e| e.is_dir());
+        let any_dir = sel
+            .iter()
+            .any(|i| p.list.entries.get(*i as usize).is_some_and(|e| e.is_dir()));
+        let in_folder = self.target_dir().is_some();
+        let (can_undo, can_redo) = (
+            self.ops.journal.peek_undo().map(|u| u.describe()),
+            self.ops.journal.peek_redo().map(|u| u.describe()),
+        );
+        let mut cmd = None;
+        let resp = egui::Area::new(egui::Id::unique("ctx-menu"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .constrain(true)
+            .show(ctx, |ui| {
+                egui::Frame::menu(ui.style()).show(ui, |ui| {
+                    ui.set_width(250.0);
+                    let mut item =
+                        |ui: &mut egui::Ui, label: &str, short: &str, c: Cmd, on: bool| {
+                            let b = egui::Button::new(label)
+                                .shortcut_text(short)
+                                .frame(false)
+                                .min_size(vec2(250.0, 22.0));
+                            if ui.add_enabled(on, b).clicked() {
+                                cmd = Some(c);
+                            }
+                        };
+                    if on_item && n > 0 {
+                        item(ui, "Open", "Enter", Cmd::Open, true);
+                        if any_dir {
+                            item(ui, "Open in new tab", "", Cmd::OpenNewTab, true);
+                        }
+                        ui.separator();
+                        item(ui, "Cut", "Ctrl+X", Cmd::Cut, true);
+                        item(ui, "Copy", "Ctrl+C", Cmd::Copy, true);
+                        if single_dir {
+                            item(ui, "Paste into folder", "", Cmd::PasteInto, true);
+                        }
+                        item(ui, "Copy as path", "Ctrl+Shift+C", Cmd::CopyPath, true);
+                        ui.separator();
+                        item(
+                            ui,
+                            if n > 1 { "Rename all…" } else { "Rename" },
+                            "F2",
+                            Cmd::Rename,
+                            true,
+                        );
+                        item(ui, "Delete", "Del", Cmd::Trash, true);
+                        item(
+                            ui,
+                            "Delete permanently…",
+                            "Shift+Del",
+                            Cmd::DeletePermanent,
+                            true,
+                        );
+                        ui.separator();
+                        if any_dir {
+                            item(ui, "Pin to Quick access", "", Cmd::Pin, true);
+                        }
+                        item(ui, "Open terminal here", "", Cmd::Terminal, true);
+                        item(ui, "Properties", "Alt+Enter", Cmd::Properties, true);
+                    } else {
+                        item(ui, "Paste", "Ctrl+V", Cmd::Paste, in_folder);
+                        ui.separator();
+                        let u = can_undo.as_deref().map(|d| format!("Undo {d}"));
+                        item(
+                            ui,
+                            u.as_deref().unwrap_or("Undo"),
+                            "Ctrl+Z",
+                            Cmd::Undo,
+                            can_undo.is_some(),
+                        );
+                        item(ui, "Redo", "Ctrl+Y", Cmd::Redo, can_redo.is_some());
+                        ui.separator();
+                        item(ui, "New folder", "Ctrl+Shift+N", Cmd::NewFolder, in_folder);
+                        item(ui, "New text document", "", Cmd::NewFile, in_folder);
+                        ui.separator();
+                        item(ui, "Select all", "Ctrl+A", Cmd::SelectAll, true);
+                        item(ui, "Refresh", "F5", Cmd::Refresh, true);
+                        item(ui, "Copy folder path", "", Cmd::CopyPath, true);
+                        item(ui, "Open terminal here", "", Cmd::Terminal, in_folder);
+                    }
+                });
+            });
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let away = self.frames > opened && resp.response.clicked_elsewhere();
+        if cmd.is_some() || esc || away {
+            self.ops.menu = None;
+        }
+        if let Some(c) = cmd {
+            self.run_cmd(ctx, c);
+        }
+    }
+
+    fn conflict_dialog(&mut self, ctx: &egui::Context) {
+        let Some(q) = self.ops.conflicts.front() else {
+            return;
+        };
+        let name = file_name(&q.dst);
+        let folder = q.dst.parent().map(file_name).unwrap_or_default();
+        let (is_dir, sm, dm) = (q.is_dir, q.src_meta, q.dst_meta);
+        let more = self.ops.conflicts.len() - 1;
+        let mut choice = None;
+        let mut cancel = false;
+        let mut all = self.ops.conflict_all;
+        let m = egui::Modal::new(egui::Id::unique("conflict")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.heading(if is_dir {
+                "Merge folders?"
+            } else {
+                "Replace or skip?"
+            });
+            ui.add_space(6.0);
+            ui.label(format!(
+                "“{folder}” already has {} named “{name}”.",
+                if is_dir { "a folder" } else { "a file" }
+            ));
+            ui.add_space(6.0);
+            let info = |ui: &mut egui::Ui, t: &str, (s, m): (u64, i64)| {
+                ui.horizontal(|ui| {
+                    ui.strong(t);
+                    if !is_dir {
+                        ui.label(crate::util::fmt_size(s));
+                    }
+                    ui.weak(crate::util::fmt_time(m));
+                });
+            };
+            info(ui, "Incoming:", sm);
+            info(ui, "Existing:", dm);
+            if !is_dir {
+                ui.weak("Replace sends the existing file to the Recycle Bin.");
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .button(if is_dir { "Merge" } else { "Replace" })
+                    .clicked()
+                {
+                    choice = Some(Choice::Replace);
+                }
+                if ui.button("Skip").clicked() {
+                    choice = Some(Choice::Skip);
+                }
+                if ui.button("Keep both").clicked() {
+                    choice = Some(Choice::KeepBoth);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+            ui.checkbox(
+                &mut all,
+                if more > 0 {
+                    format!("Do this for all conflicts ({more} more waiting)")
+                } else {
+                    "Do this for all conflicts".to_string()
+                },
+            );
+        });
+        self.ops.conflict_all = all;
+        if m.should_close() {
+            cancel = true;
+        }
+        if cancel {
+            if let Some(q) = self.ops.conflicts.pop_front() {
+                if let Some(o) = self.ops.running.iter().find(|o| o.id == q.op) {
+                    o.cancel.cancel();
+                }
+                let op = q.op;
+                self.ops.conflicts.retain(|c| c.op != op);
+            }
+        } else if let Some(c) = choice
+            && let Some(q) = self.ops.conflicts.pop_front()
+        {
+            let _ = q.reply.send((c, all));
+            if all {
+                // Answer the other questions of the same operation too.
+                let op = q.op;
+                let mut rest = VecDeque::new();
+                for o in self.ops.conflicts.drain(..) {
+                    if o.op == op {
+                        let _ = o.reply.send((c, true));
+                    } else {
+                        rest.push_back(o);
+                    }
+                }
+                self.ops.conflicts = rest;
+            }
+        }
+    }
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        let Some(d) = &mut self.ops.dialog else {
+            return;
+        };
+        let mut close = false;
+        let mut confirm = false;
+        match d {
+            Dialog::PermanentDelete(paths) => {
+                let n = paths.len();
+                let names: Vec<String> = paths.iter().take(5).map(|p| file_name(p)).collect();
+                let m = egui::Modal::new(egui::Id::unique("perm-delete")).show(ctx, |ui| {
+                    ui.set_width(420.0);
+                    ui.heading("Delete permanently?");
+                    ui.add_space(6.0);
+                    ui.label(format!(
+                        "{} will be deleted permanently. They will not go to the Recycle Bin and this can't be undone.",
+                        plural(n)
+                    ));
+                    for nm in &names {
+                        ui.weak(format!("• {nm}"));
+                    }
+                    if n > names.len() {
+                        ui.weak(format!("…and {} more", n - names.len()));
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let del = egui::Button::new(
+                            egui::RichText::new("Delete permanently").color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(0xC5, 0x30, 0x30));
+                        if ui.add(del).clicked() {
+                            confirm = true;
+                        }
+                        let c = ui.button("Cancel");
+                        if c.clicked() {
+                            close = true;
+                        }
+                        if ui.memory(|m| m.focused().is_none()) {
+                            c.request_focus();
+                        }
+                    });
+                });
+                if m.should_close() {
+                    close = true;
+                }
+            }
+            Dialog::BatchRename {
+                items,
+                pattern,
+                start,
+            } => {
+                let first = start.trim().parse::<usize>().ok();
+                let m = egui::Modal::new(egui::Id::unique("batch-rename")).show(ctx, |ui| {
+                    ui.set_width(460.0);
+                    ui.heading(format!("Rename {}", plural(items.len())));
+                    ui.add_space(6.0);
+                    egui::Grid::new("br-grid").num_columns(2).show(ui, |ui| {
+                        ui.label("Pattern");
+                        let r = ui.add(egui::TextEdit::singleline(pattern).desired_width(300.0));
+                        if ui.memory(|m| m.focused().is_none()) {
+                            r.request_focus();
+                        }
+                        ui.end_row();
+                        ui.label("Start at");
+                        ui.add(egui::TextEdit::singleline(start).desired_width(60.0));
+                        ui.end_row();
+                    });
+                    ui.weak(
+                        "{n} number   {n:3} padded number   {name} original name   {ext} extension",
+                    );
+                    ui.add_space(6.0);
+                    match first {
+                        Some(s) => {
+                            for (k, (p, is_dir)) in items.iter().take(5).enumerate() {
+                                let old = file_name(p);
+                                let new = ops::apply_pattern(pattern, &old, s + k, *is_dir);
+                                ui.label(format!("{old}  ->  {new}"));
+                            }
+                            if items.len() > 5 {
+                                ui.weak("…");
+                            }
+                        }
+                        None => {
+                            ui.colored_label(
+                                Color32::from_rgb(0xEF, 0x44, 0x44),
+                                "Start must be a number",
+                            );
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(first.is_some(), egui::Button::new("Rename"))
+                            .clicked()
+                            || (first.is_some() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        {
+                            confirm = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                if m.should_close() {
+                    close = true;
+                }
+            }
+        }
+        if confirm {
+            match self.ops.dialog.take() {
+                Some(Dialog::PermanentDelete(paths)) => {
+                    let title = format!("Deleting {} permanently", plural(paths.len()));
+                    self.spawn_op(title, JMode::Skip, After::Nothing, move |p, c, _| {
+                        ops::permanent_delete(&paths, p, c)
+                    });
+                }
+                Some(Dialog::BatchRename {
+                    items,
+                    pattern,
+                    start,
+                }) => {
+                    let s = start.trim().parse().unwrap_or(1);
+                    let paths: Vec<PathBuf> = items.into_iter().map(|(p, _)| p).collect();
+                    self.spawn_op(
+                        format!("Renaming {}", plural(paths.len())),
+                        JMode::Record,
+                        After::Select,
+                        move |_, _, _| {
+                            let (undo, errors) = ops::batch_rename(&paths, &pattern, s);
+                            let created = match &undo {
+                                Some(ops::Undo::Rename(v)) => {
+                                    v.iter().map(|(_, t)| t.clone()).collect()
+                                }
+                                _ => Vec::new(),
+                            };
+                            let changed = paths
+                                .first()
+                                .and_then(|p| p.parent())
+                                .map(|d| vec![d.to_path_buf()])
+                                .unwrap_or_default();
+                            OpResult {
+                                undo,
+                                errors,
+                                changed,
+                                created,
+                                ..Default::default()
+                            }
+                        },
+                    );
+                }
+                None => {}
+            }
+        } else if close {
+            self.ops.dialog = None;
+        }
+    }
+
+    fn progress_ui(&mut self, ctx: &egui::Context) {
+        let visible: Vec<usize> = (0..self.ops.running.len())
+            .filter(|&i| self.ops.running[i].started.elapsed() > Duration::from_millis(250))
+            .collect();
+        if self.ops.running.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+        if visible.is_empty() {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("progress"))
+            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -34.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                for i in visible {
+                    let h = &self.ops.running[i];
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(420.0);
+                        ui.horizontal(|ui| {
+                            ui.strong(&h.title);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Cancel").clicked() {
+                                        h.cancel.cancel();
+                                        h.progress.paused.store(false, Ordering::Relaxed);
+                                    }
+                                    let paused = h.progress.paused.load(Ordering::Relaxed);
+                                    if ui
+                                        .small_button(if paused { "Resume" } else { "Pause" })
+                                        .clicked()
+                                    {
+                                        h.progress.paused.store(!paused, Ordering::Relaxed);
+                                    }
+                                },
+                            );
+                        });
+                        let pr = &h.progress;
+                        let total = pr.total_bytes.load(Ordering::Relaxed);
+                        let done = pr.done_bytes.load(Ordering::Relaxed);
+                        let scanning = pr.scanning.load(Ordering::Relaxed);
+                        let bar = egui::ProgressBar::new(h.fraction()).desired_height(8.0);
+                        ui.add(if scanning || total == 0 {
+                            bar.animate(true)
+                        } else {
+                            bar
+                        });
+                        let text = if scanning {
+                            "Counting files…".to_string()
+                        } else if total > 0 {
+                            let (speed, eta) = h.speed_eta();
+                            let mut s = format!(
+                                "{} of {}  ·  {}/s",
+                                crate::util::fmt_size(done),
+                                crate::util::fmt_size(total),
+                                crate::util::fmt_size(speed as u64)
+                            );
+                            if let Some(e) = eta {
+                                s.push_str(&format!("  ·  {} left", fmt_eta(e)));
+                            }
+                            if pr.paused.load(Ordering::Relaxed) {
+                                s.push_str("  ·  paused");
+                            }
+                            s
+                        } else {
+                            String::new()
+                        };
+                        ui.horizontal(|ui| {
+                            ui.weak(text);
+                            if let Ok(c) = pr.current.lock()
+                                && !c.is_empty()
+                            {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(c.as_str()).weak(),
+                                            )
+                                            .truncate(),
+                                        );
+                                    },
+                                );
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+    }
+}
+
+/// Index of the entry being renamed in `pane`, if any.
+pub(super) fn renaming_in(ops: &mut OpsState, pane: &Pane) -> Option<u32> {
+    let r = ops.rename.as_mut()?;
+    if r.pane != pane.id {
+        return None;
+    }
+    if pane.list.entries.get(r.idx as usize).map(|e| &e.name) != Some(&r.name) {
+        r.idx = pane.list.entries.iter().position(|e| e.name == r.name)? as u32;
+    }
+    Some(r.idx)
+}
+
+/// "1:05" / "1:02:03" / "4 s".
+pub fn fmt_eta(secs: f64) -> String {
+    let s = secs.round().max(0.0) as u64;
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 3600 {
+        format!("{}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    }
+}
+
+/// Paths the inverse operation recreated (to select them after undo).
+fn created_by(u: &ops::Undo) -> Vec<PathBuf> {
+    match u {
+        ops::Undo::Rename(v) | ops::Undo::Move(v) => v.iter().map(|(_, t)| t.clone()).collect(),
+        ops::Undo::Restore(v) => v.clone(),
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eta_format() {
+        assert_eq!(fmt_eta(4.2), "4 s");
+        assert_eq!(fmt_eta(65.0), "1:05");
+        assert_eq!(fmt_eta(3723.0), "1:02:03");
+    }
+}

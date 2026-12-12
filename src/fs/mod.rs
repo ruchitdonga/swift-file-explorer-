@@ -2,5 +2,6 @@
 
 pub mod content_search;
 pub mod list;
+pub mod ops;
 pub mod paths;
 pub mod search;
