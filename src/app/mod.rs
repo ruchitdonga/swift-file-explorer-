@@ -108,6 +108,7 @@ pub enum Msg {
     Changed(Vec<PathBuf>),
     /// A request from another app over the local control channel.
     Ipc(crate::ipc::Request),
+    Update(crate::update::State),
     /// Path bar resolved a typed folder / file.
     GoTo(PathBuf),
     OpenPath(PathBuf),
@@ -231,6 +232,8 @@ pub struct App {
     compare: Option<compare::Compare>,
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
+    update: crate::update::State,
+    update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
@@ -286,6 +289,8 @@ impl App {
             compare: None,
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
+            update: crate::update::State::Idle,
+            update_manual: false,
             hwnd: 0,
         };
         for p in app.settings.pinned_tabs.clone() {
@@ -315,6 +320,9 @@ impl App {
         app.active = app.active.min(app.tabs.len() - 1);
         if !app.opts.bench_startup {
             crate::ipc::serve(app.out.clone(), Msg::Ipc);
+            if app.settings.check_updates {
+                app.check_for_updates(false);
+            }
         }
         // "Mount when Swift starts" (the user ticked it): detect, then mount.
         if app.settings.gdrive.configured && app.settings.gdrive.mount_at_startup {
@@ -558,6 +566,7 @@ impl App {
                 Msg::Changed(dirs) => changed.extend(dirs),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::Ipc(r) => self.on_ipc(r),
+                Msg::Update(s) => self.on_update(s),
                 Msg::OpenPath(p) => self.open_file(p),
             }
         }
@@ -790,6 +799,85 @@ impl App {
                         ));
                     }
                 });
+        }
+    }
+
+    /// Look for a new version in the background. `manual`: the user asked,
+    /// so report "up to date" and problems too.
+    fn check_for_updates(&mut self, manual: bool) {
+        if self.update.busy() {
+            return;
+        }
+        self.update = crate::update::State::Checking;
+        self.update_manual = manual;
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("update".into())
+            .spawn(move || {
+                out.send(Msg::Update(crate::update::check(
+                    &crate::update::source_dir(),
+                )));
+            });
+    }
+
+    /// Pull, build and get ready to restart (only on the user's click).
+    fn run_update(&mut self) {
+        if self.update.busy() {
+            return;
+        }
+        self.update = crate::update::State::Working("Starting…".into());
+        self.update_manual = true;
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("update".into())
+            .spawn(move || {
+                let o2 = out.clone();
+                let progress = move |s: String| {
+                    o2.send(Msg::Update(crate::update::State::Working(s)));
+                };
+                let r = crate::update::update(&crate::update::source_dir(), &progress);
+                out.send(Msg::Update(r));
+            });
+    }
+
+    fn on_update(&mut self, s: crate::update::State) {
+        use crate::update::State;
+        match &s {
+            State::UpToDate if self.update_manual => {
+                self.toast(ToastKind::Info, "Swift is up to date");
+            }
+            State::Available(c)
+                if self.update_manual || !matches!(self.update, State::Available(_)) =>
+            {
+                self.toast(
+                    ToastKind::Info,
+                    format!(
+                        "Update available ({} new changes). Click Update in the tab bar.",
+                        c.len()
+                    ),
+                );
+            }
+            State::Ready(_) => self.toast(
+                ToastKind::Info,
+                "Update built. Click Restart in the tab bar.",
+            ),
+            State::Failed(e) if self.update_manual => self.toast(ToastKind::Error, e.clone()),
+            State::Unavailable(e) if self.update_manual => self.toast(ToastKind::Info, e.clone()),
+            _ => {}
+        }
+        // Background check problems stay quiet (shown in Settings only).
+        self.update = s;
+    }
+
+    /// Save, start the new build, close this window.
+    fn restart_into(&mut self, exe: &Path) {
+        self.save_settings(true);
+        match std::process::Command::new(exe).spawn() {
+            Ok(_) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => self.toast(
+                ToastKind::Error,
+                format!("Could not start the new version: {e}"),
+            ),
         }
     }
 

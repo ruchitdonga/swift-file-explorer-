@@ -198,6 +198,8 @@ impl App {
                     self.settings_dirty = true;
                 }
                 ui.separator();
+                self.updates_ui(ui);
+                ui.separator();
                 ui.strong("Default file manager");
                 if cfg!(windows) {
                     ui.label(
@@ -397,5 +399,65 @@ impl App {
                 }
             });
         changed
+    }
+
+    /// "Updates" section.
+    fn updates_ui(&mut self, ui: &mut Ui) {
+        use crate::update::State;
+        ui.strong("Updates");
+        if ui
+            .checkbox(&mut self.settings.check_updates, "Check for updates when Swift starts")
+            .on_hover_text("Runs git fetch in the folder Swift was built from. Nothing is installed until you click Update.")
+            .changed()
+        {
+            self.settings_dirty = true;
+        }
+        let pal = super::theme::pal(ui);
+        let status = match &self.update {
+            State::Idle => String::new(),
+            State::Checking => "Checking…".into(),
+            State::UpToDate => "Swift is up to date.".into(),
+            State::Available(c) => format!("{} new changes are ready to install.", c.len()),
+            State::Working(s) => s.clone(),
+            State::Ready(_) => "The new version is built. Restart Swift to use it.".into(),
+            State::Failed(e) | State::Unavailable(e) => e.clone(),
+        };
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(!self.update.busy(), egui::Button::new("Check now"))
+                .clicked()
+            {
+                self.check_for_updates(true);
+            }
+            match self.update.clone() {
+                State::Available(_) => {
+                    if ui.button("Update now").clicked() {
+                        self.run_update();
+                    }
+                }
+                State::Ready(exe) => {
+                    if ui.button("Restart Swift").clicked() {
+                        self.restart_into(&exe);
+                    }
+                }
+                _ => {}
+            }
+        });
+        if !status.is_empty() {
+            let c = if matches!(self.update, State::Failed(_)) {
+                pal.danger
+            } else {
+                pal.text2
+            };
+            ui.label(RichText::new(status).color(c));
+        }
+        ui.label(
+            RichText::new(format!(
+                "Source folder: {}",
+                crate::update::source_dir().display()
+            ))
+            .small()
+            .color(pal.text3),
+        );
     }
 }

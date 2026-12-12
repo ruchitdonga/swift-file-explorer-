@@ -31,6 +31,7 @@ enum Do {
     Tab(usize),
     NewTab,
     Settings,
+    CheckUpdates,
 }
 
 #[derive(Clone)]
@@ -188,6 +189,7 @@ impl App {
             ),
             e("Batch rename…", "F2", Glyph::Rename, Do::Cmd(Cmd::Rename)),
             e("Settings", "", Glyph::Settings, Do::Settings),
+            e("Check for updates", "", Glyph::Refresh, Do::CheckUpdates),
             e("Go to Home", "", Glyph::Up, Do::Go(Location::Home)),
             e("Go to Gallery", "", Glyph::Grid, Do::Go(Location::Gallery)),
             e(
@@ -268,6 +270,7 @@ impl App {
             }
             Do::NewTab => self.new_tab_here(),
             Do::Settings => self.settings_ui.open = true,
+            Do::CheckUpdates => self.check_for_updates(true),
         }
     }
 

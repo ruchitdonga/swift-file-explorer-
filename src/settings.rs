@@ -182,6 +182,8 @@ pub struct Settings {
     pub queue_transfers: bool,
     /// Re-read copied files and compare hashes.
     pub verify_copies: bool,
+    /// Look for new versions (git fetch) when Swift starts.
+    pub check_updates: bool,
     /// Custom accent colour; `None` = Workbench orange.
     pub accent: Option<[u8; 3]>,
     /// Row height in Details and List views.
@@ -237,6 +239,7 @@ impl Default for Settings {
             instant_search: false,
             queue_transfers: true,
             verify_copies: false,
+            check_updates: true,
             accent: None,
             density: Density::Comfortable,
             shortcuts: Default::default(),
