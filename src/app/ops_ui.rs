@@ -1610,95 +1610,107 @@ impl App {
     }
 
     fn progress_ui(&mut self, ctx: &egui::Context) {
-        let visible: Vec<usize> = (0..self.ops.running.len())
-            .filter(|&i| self.ops.running[i].started.elapsed() > Duration::from_millis(250))
-            .collect();
-        if self.ops.running.is_empty() {
-            return;
+        // Drawn by the docked transfers panel; keep it ticking.
+        if !self.ops.running.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
-        if visible.is_empty() {
-            return;
-        }
-        egui::Area::new(egui::Id::unique("progress"))
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -34.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                for i in visible {
-                    let h = &self.ops.running[i];
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(420.0);
-                        ui.horizontal(|ui| {
-                            ui.strong(&h.title);
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("Cancel").clicked() {
-                                        h.cancel.cancel();
-                                        h.progress.paused.store(false, Ordering::Relaxed);
-                                    }
-                                    let paused = h.progress.paused.load(Ordering::Relaxed);
-                                    if ui
-                                        .small_button(if paused { "Resume" } else { "Pause" })
-                                        .clicked()
-                                    {
-                                        h.progress.paused.store(!paused, Ordering::Relaxed);
-                                    }
-                                },
-                            );
-                        });
-                        let pr = &h.progress;
-                        let total = pr.total_bytes.load(Ordering::Relaxed);
-                        let done = pr.done_bytes.load(Ordering::Relaxed);
-                        let scanning = pr.scanning.load(Ordering::Relaxed);
-                        let bar = egui::ProgressBar::new(h.fraction()).desired_height(8.0);
-                        ui.add(if scanning || total == 0 {
-                            bar.animate(true)
-                        } else {
-                            bar
-                        });
-                        let text = if scanning {
-                            "Counting files…".to_string()
-                        } else if total > 0 {
-                            let (speed, eta) = h.speed_eta();
-                            let mut s = format!(
-                                "{} of {}  ·  {}/s",
-                                crate::util::fmt_size(done),
-                                crate::util::fmt_size(total),
-                                crate::util::fmt_size(speed as u64)
-                            );
-                            if let Some(e) = eta {
-                                s.push_str(&format!("  ·  {} left", fmt_eta(e)));
-                            }
-                            if pr.paused.load(Ordering::Relaxed) {
-                                s.push_str("  ·  paused");
-                            }
-                            s
-                        } else {
-                            String::new()
-                        };
-                        ui.horizontal(|ui| {
-                            ui.weak(text);
-                            if let Ok(c) = pr.current.lock()
-                                && !c.is_empty()
-                            {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(c.as_str()).weak(),
-                                            )
-                                            .truncate(),
-                                        );
-                                    },
-                                );
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
-                }
+    }
+
+    /// Show the transfers panel once an operation has run for 250 ms.
+    pub(super) fn transfers_visible(&self) -> bool {
+        self.ops
+            .running
+            .iter()
+            .any(|h| h.started.elapsed() > Duration::from_millis(250))
+    }
+
+    /// Docked TRANSFERS strip: one line per running operation.
+    pub(super) fn transfers_ui(&mut self, ui: &mut egui::Ui) {
+        use super::theme;
+        let pal = theme::pal(ui);
+        for h in self
+            .ops
+            .running
+            .iter()
+            .filter(|h| h.started.elapsed() > Duration::from_millis(250))
+        {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.label(
+                    egui::RichText::new("TRANSFERS")
+                        .font(theme::semibold(11.0))
+                        .color(pal.text3),
+                );
+                ui.label(egui::RichText::new(&h.title).color(pal.text));
+                let pr = &h.progress;
+                let total = pr.total_bytes.load(Ordering::Relaxed);
+                let done = pr.done_bytes.load(Ordering::Relaxed);
+                let scanning = pr.scanning.load(Ordering::Relaxed);
+                let paused = pr.paused.load(Ordering::Relaxed);
+                let text = if scanning {
+                    "counting files…".to_string()
+                } else if total > 0 {
+                    let (speed, eta) = h.speed_eta();
+                    let mut s = format!(
+                        "{:.0}% · {} of {} · {}/s",
+                        h.fraction() * 100.0,
+                        crate::util::fmt_size(done),
+                        crate::util::fmt_size(total),
+                        crate::util::fmt_size(speed as u64)
+                    );
+                    if let Some(e) = eta {
+                        s.push_str(&format!(" · {} left", fmt_eta(e)));
+                    }
+                    if paused {
+                        s.push_str(" · paused");
+                    }
+                    s
+                } else {
+                    String::new()
+                };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if ui.button("Cancel").clicked() {
+                        h.cancel.cancel();
+                        pr.paused.store(false, Ordering::Relaxed);
+                    }
+                    if ui.button(if paused { "Resume" } else { "Pause" }).clicked() {
+                        pr.paused.store(!paused, Ordering::Relaxed);
+                    }
+                    ui.label(
+                        egui::RichText::new(text)
+                            .font(theme::mono(11.5))
+                            .color(pal.text2),
+                    );
+                    // Progress bar fills what's left.
+                    let w = ui.available_width().max(60.0);
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 10.0), egui::Sense::hover());
+                    ui.painter().rect(
+                        r,
+                        egui::CornerRadius::ZERO,
+                        pal.field,
+                        egui::Stroke::new(1.0, pal.field_stroke),
+                        egui::StrokeKind::Inside,
+                    );
+                    let f = if scanning || total == 0 {
+                        // Indeterminate: a moving block.
+                        let t = ui.input(|i| i.time) as f32;
+                        let x = (t * 0.6).fract();
+                        egui::Rect::from_min_size(
+                            egui::pos2(r.left() + (r.width() - r.width() * 0.2) * x, r.top() + 1.0),
+                            vec2(r.width() * 0.2, r.height() - 2.0),
+                        )
+                    } else {
+                        egui::Rect::from_min_size(
+                            r.min + vec2(1.0, 1.0),
+                            vec2((r.width() - 2.0) * h.fraction(), r.height() - 2.0),
+                        )
+                    };
+                    ui.painter()
+                        .rect_filled(f, egui::CornerRadius::ZERO, pal.accent);
+                });
             });
+        }
     }
 }
 

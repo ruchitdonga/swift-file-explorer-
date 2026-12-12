@@ -13,8 +13,8 @@ use eframe::egui::{
 };
 use eframe::epaint::text::{LayoutJob, TextFormat, TextWrapping};
 
-pub const ROW_H: f32 = 30.0;
-pub const HEADER_H: f32 = 32.0;
+pub const ROW_H: f32 = 28.0;
+pub const HEADER_H: f32 = 26.0;
 
 /// Per-pane scrolling / rubber band state.
 pub struct ViewState {
@@ -183,7 +183,19 @@ fn header(
         line,
     );
     let header_hovered = resp.hovered() || ui.rect_contains_pointer(rect);
-    let font = FontId::proportional(13.0);
+    p.rect_filled(
+        rect,
+        CornerRadius::ZERO,
+        super::theme::mix(pal.content, pal.header, 0.5),
+    );
+    p.line_segment(
+        [
+            rect.left_bottom() - vec2(0.0, 0.5),
+            rect.right_bottom() - vec2(0.0, 0.5),
+        ],
+        Stroke::new(1.0, pal.divider),
+    );
+    let font = FontId::proportional(11.5);
     for (i, &(col, x0, x1)) in cols.iter().enumerate() {
         let r = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
         let id = ui.scope_id().with(("col", pane.id, i));
@@ -433,13 +445,40 @@ fn row_colors(ui: &Ui, selected: bool, hovered: bool, focused_pane: bool) -> Opt
         Some(match (focused_pane, hovered) {
             (true, true) => p.selected_hover,
             (true, false) => p.selected,
-            (false, _) => super::theme::mix(p.content, p.selected, 0.6),
+            (false, _) => super::theme::mix(p.content, p.accent, 0.3),
         })
     } else if hovered {
         Some(p.hover)
     } else {
         None
     }
+}
+
+/// Colour strip for a file type (folders amber, images green…).
+pub fn type_color(e: &Entry) -> Color32 {
+    use crate::model::Kind;
+    if e.is_dir() {
+        return Color32::from_rgb(0xC9, 0xA2, 0x27);
+    }
+    match e.kind() {
+        Kind::Image => Color32::from_rgb(0x2F, 0xA6, 0x7A),
+        Kind::Video => Color32::from_rgb(0x8E, 0x62, 0xD9),
+        Kind::Audio => Color32::from_rgb(0xD9, 0x6A, 0xB5),
+        Kind::Archive => Color32::from_rgb(0xB0, 0x7A, 0x3A),
+        Kind::Code => Color32::from_rgb(0x3C, 0xA9, 0xC9),
+        Kind::Document => Color32::from_rgb(0x3C, 0x7D, 0xD9),
+        Kind::Executable => Color32::from_rgb(0xD9, 0x53, 0x4F),
+        _ => Color32::from_rgb(0x8D, 0x8E, 0x91),
+    }
+}
+
+/// Size as a bar length 0..1 on a log scale (1 KB .. 10 GB).
+fn size_fraction(size: u64) -> f32 {
+    if size == 0 {
+        return 0.0;
+    }
+    let l = (size as f32).log10();
+    ((l - 3.0) / 7.0).clamp(0.04, 1.0)
 }
 
 fn group_header(ui: &Ui, p: &egui::Painter, rect: Rect, pane: &Pane, g: u16, hovered: bool) {
@@ -558,8 +597,8 @@ fn row_body(
         sa = sa.vertical_scroll_offset(pane.vs.scroll_y);
     }
     let focused = cx.focused;
-    let font = FontId::proportional(13.5);
-    let weak = ui.visuals().weak_text_color();
+    let font = FontId::proportional(13.0);
+    let weak = super::theme::pal(ui).text2;
     let strong = ui.visuals().text_color();
     let out = sa.show_rows(ui, row_h, pane.rows.len(), |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -578,18 +617,40 @@ fn row_body(
                 }
                 Row::Item(i) => {
                     let selected = pane.sel.contains(i);
+                    let pal = super::theme::pal(ui);
+                    let solid = selected && focused;
                     if let Some(bg) = row_colors(ui, selected, resp.hovered(), focused) {
-                        p.rect_filled(rect.shrink2(vec2(2.0, 1.0)), CornerRadius::same(4), bg);
+                        p.rect_filled(rect, CornerRadius::ZERO, bg);
                     }
-                    if focused && pane.cursor == Some(row) {
+                    p.line_segment(
+                        [
+                            rect.left_bottom() - vec2(0.0, 0.5),
+                            rect.right_bottom() - vec2(0.0, 0.5),
+                        ],
+                        Stroke::new(1.0, pal.row_line),
+                    );
+                    if focused && pane.cursor == Some(row) && !selected {
                         p.rect_stroke(
-                            rect.shrink2(vec2(2.0, 1.0)),
-                            CornerRadius::same(3),
-                            Stroke::new(1.0, super::theme::pal(ui).accent.gamma_multiply(0.7)),
+                            rect.shrink(0.5),
+                            CornerRadius::ZERO,
+                            Stroke::new(1.0, pal.accent.gamma_multiply(0.8)),
                             StrokeKind::Inside,
                         );
                     }
                     let e = &entries[i as usize];
+                    p.rect_filled(
+                        Rect::from_min_size(rect.min, vec2(4.0, rect.height())),
+                        CornerRadius::ZERO,
+                        type_color(e),
+                    );
+                    let (strong, weak) = if solid {
+                        (
+                            pal.on_accent,
+                            super::theme::mix(pal.accent, pal.on_accent, 0.7),
+                        )
+                    } else {
+                        (strong, weak)
+                    };
                     let cut = (cx.cut)(pane, i);
                     let mut name_rect = Rect::NOTHING;
                     for &(col, x0, x1) in cols {
@@ -598,7 +659,7 @@ fn row_body(
                         match col {
                             Column::Name => {
                                 let icon = Rect::from_min_size(
-                                    pos2(cell.left() + 8.0, cell.center().y - 8.0),
+                                    pos2(cell.left() + 12.0, cell.center().y - 8.0),
                                     vec2(16.0, 16.0),
                                 );
                                 if !(cx.draw_icon)(&p, icon, pane, i, false) {
@@ -644,10 +705,47 @@ fn row_body(
                                 }
                             }
                             _ if compact => {}
+                            Column::Size if !e.is_dir() && cell.width() > 120.0 => {
+                                // Bar + number, like a level meter.
+                                let txt = crate::util::fmt_size(e.size);
+                                let bar = Rect::from_min_size(
+                                    pos2(cell.left() + 8.0, cell.center().y - 3.0),
+                                    vec2(48.0, 6.0),
+                                );
+                                p.rect_filled(
+                                    bar,
+                                    CornerRadius::ZERO,
+                                    if solid {
+                                        super::theme::mix(pal.accent, pal.on_accent, 0.25)
+                                    } else {
+                                        pal.field
+                                    },
+                                );
+                                p.rect_filled(
+                                    Rect::from_min_size(
+                                        bar.min,
+                                        vec2(bar.width() * size_fraction(e.size), bar.height()),
+                                    ),
+                                    CornerRadius::ZERO,
+                                    if solid { pal.on_accent } else { pal.text3 },
+                                );
+                                let r = Rect::from_min_max(
+                                    pos2(bar.right() + 6.0, cell.top()),
+                                    pos2(cell.right() - 8.0, cell.bottom()),
+                                );
+                                paint_text(&p, r, &txt, super::theme::mono(11.5), weak, true);
+                            }
                             col => {
                                 let txt = cell_text(pane, cx, e, i, col);
                                 let r = cell.shrink2(vec2(8.0, 0.0));
-                                paint_text(&p, r, &txt, font.clone(), weak, col == Column::Size);
+                                let f = match col {
+                                    Column::Modified
+                                    | Column::Created
+                                    | Column::DateTaken
+                                    | Column::Size => super::theme::mono(11.5),
+                                    _ => font.clone(),
+                                };
+                                paint_text(&p, r, &txt, f, weak, col == Column::Size);
                             }
                         }
                     }
@@ -852,18 +950,26 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 );
                 let p = ui.painter_at(rect.intersect(body));
                 let selected = pane.sel.contains(i);
+                let pal = super::theme::pal(ui);
                 if let Some(bg) = row_colors(ui, selected, resp.hovered(), focused) {
-                    p.rect_filled(rect, CornerRadius::same(4), bg);
+                    p.rect_filled(rect, CornerRadius::ZERO, bg);
                 }
-                if focused && pane.cursor == Some(row) {
+                if focused && pane.cursor == Some(row) && !selected {
                     p.rect_stroke(
                         rect,
-                        CornerRadius::same(4),
-                        Stroke::new(1.0, super::theme::pal(ui).accent.gamma_multiply(0.7)),
+                        CornerRadius::ZERO,
+                        Stroke::new(1.0, pal.accent.gamma_multiply(0.8)),
                         StrokeKind::Inside,
                     );
                 }
                 let e = &entries[i as usize];
+                // Type strip along the tile's bottom edge.
+                p.rect_filled(
+                    Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.right_bottom()),
+                    CornerRadius::ZERO,
+                    type_color(e),
+                );
+                let solid = selected && focused;
                 let icon = Rect::from_min_size(
                     pos2(rect.center().x - 46.0, rect.top() + 6.0),
                     vec2(92.0, 92.0),
@@ -885,10 +991,11 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     actions.push(Action::RenameEditor { rect: text_r });
                 } else {
                     let name = display_name(e, cx.show_ext);
+                    let base = if solid { pal.on_accent } else { pal.text };
                     let c = if e.is_hidden() || (cx.cut)(pane, i) {
-                        ui.visuals().text_color().gamma_multiply(0.55)
+                        base.gamma_multiply(0.55)
                     } else {
-                        ui.visuals().text_color()
+                        base
                     };
                     let mut job = LayoutJob::single_section(
                         name.to_owned(),

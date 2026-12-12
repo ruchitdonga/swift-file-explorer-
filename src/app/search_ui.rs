@@ -42,7 +42,7 @@ impl App {
         let id = egui::Id::unique(SEARCH_ID);
         let folder = self.pane().loc.title();
         let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
         let focused = ui.memory(|m| m.has_focus(id));
         let hovered = ui.rect_contains_pointer(rect);
         let r = egui::CornerRadius::same(theme::RADIUS);
@@ -98,7 +98,7 @@ impl App {
         let te = egui::TextEdit::singleline(&mut text)
             .id(id)
             .frame(egui::Frame::NONE)
-            .min_size(egui::vec2(0.0, 34.0))
+            .min_size(egui::vec2(0.0, 30.0))
             .align(egui::Align2::LEFT_CENTER)
             .hint_text(format!("Search {folder}"))
             .desired_width(ui.available_width() - filt_w - 4.0);

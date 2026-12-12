@@ -694,6 +694,9 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut Ui) {
         let p = self.tab().pane();
+        let pal = theme::pal(ui);
+        ui.style_mut().override_font_id = Some(theme::mono(11.5));
+        ui.visuals_mut().override_text_color = Some(pal.text2);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             let n = p
@@ -734,7 +737,7 @@ impl App {
         let a = self.active;
         let n = self.tabs[a].panes.len();
         let full = ui.available_rect_before_wrap();
-        let gap = 8.0;
+        let gap = 1.0;
         let w = (full.width() - (n as f32 - 1.0) * gap) / n as f32;
         for i in 0..n {
             let r = Rect::from_min_size(
@@ -742,29 +745,38 @@ impl App {
                 egui::vec2(w, full.height()),
             );
             let focused = self.tabs[a].focus == i;
-            // Each pane is a rounded card; in dual mode the focused one
-            // gets an accent outline.
-            let stroke = if n > 1 && focused {
-                egui::Stroke::new(1.5, pal.accent)
-            } else {
-                egui::Stroke::new(1.0, pal.card_stroke)
-            };
-            ui.painter().rect(
-                r,
-                CornerRadius::same(theme::CARD_RADIUS),
-                pal.content,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            let inner = r.shrink2(egui::vec2(6.0, 4.0));
-            let mut child =
-                ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("pane", i)));
-            child.set_clip_rect(r.shrink(1.0));
+            ui.painter().rect_filled(r, CornerRadius::ZERO, pal.content);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("pane", i)));
+            child.set_clip_rect(r);
             // Clicking anywhere in a pane focuses it.
             if child.ui_contains_pointer() && child.input(|i| i.pointer.any_pressed()) {
                 self.tabs[a].focus = i;
             }
-            self.pane_ui(&mut child, a, i, focused || n == 1);
+            child.spacing_mut().item_spacing.y = 0.0;
+            let title = self.tabs[a].panes[i].loc.title();
+            let hdr = theme::panel_header(
+                &mut child,
+                Some(icons::Glyph::Details),
+                &format!("Files · {title}"),
+                |ui| {
+                    if i + 1 == n {
+                        self.command_bar(ui);
+                    }
+                },
+            );
+            if n > 1 && focused {
+                child.painter().rect_filled(
+                    Rect::from_min_size(
+                        hdr.left_bottom() - egui::vec2(0.0, 2.0),
+                        egui::vec2(hdr.width(), 2.0),
+                    ),
+                    CornerRadius::ZERO,
+                    pal.accent,
+                );
+            }
+            let body = Rect::from_min_max(egui::pos2(r.left(), hdr.bottom()), r.max);
+            let mut inner = child.new_child(egui::UiBuilder::new().max_rect(body));
+            self.pane_ui(&mut inner, a, i, focused || n == 1);
         }
     }
 
@@ -1174,51 +1186,86 @@ impl eframe::App for App {
         self.handle_keys(&ctx);
         self.search_tick(&ctx);
         let pal = theme::pal_ctx(&ctx);
-        let chrome = egui::Frame::new().fill(pal.chrome);
-        egui::Panel::top("toolbar")
-            .frame(chrome.inner_margin(egui::Margin {
-                left: 8,
-                right: 8,
-                top: 6,
+        let panel = egui::Frame::new().fill(pal.chrome);
+        egui::Panel::top("tabs")
+            .frame(egui::Frame::new().fill(pal.gap).inner_margin(egui::Margin {
+                left: 6,
+                right: 0,
+                top: 4,
                 bottom: 0,
             }))
             .show_separator_line(false)
-            .show(ui, |ui| {
-                self.tab_bar(ui);
-                self.toolbar(ui);
-                self.command_bar(ui);
-            });
+            .show(ui, |ui| self.tab_bar(ui));
+        egui::Panel::top("toolbar")
+            .frame(
+                panel
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .outer_margin(egui::Margin {
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        bottom: 1,
+                    }),
+            )
+            .show_separator_line(false)
+            .show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status")
-            .frame(chrome.inner_margin(egui::Margin::symmetric(14, 5)))
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.header)
+                    .inner_margin(egui::Margin::symmetric(10, 3))
+                    .outer_margin(egui::Margin {
+                        left: 0,
+                        right: 0,
+                        top: 1,
+                        bottom: 0,
+                    }),
+            )
             .show_separator_line(false)
             .show(ui, |ui| self.status_bar(ui));
+        if self.transfers_visible() {
+            egui::Panel::bottom("transfers")
+                .frame(
+                    panel
+                        .inner_margin(egui::Margin::symmetric(10, 4))
+                        .outer_margin(egui::Margin {
+                            left: 0,
+                            right: 0,
+                            top: 1,
+                            bottom: 0,
+                        }),
+                )
+                .show_separator_line(false)
+                .show(ui, |ui| self.transfers_ui(ui));
+        }
         egui::Panel::left("sidebar")
-            .frame(chrome.inner_margin(egui::Margin {
-                left: 6,
-                right: 4,
+            .frame(panel.outer_margin(egui::Margin {
+                left: 0,
+                right: 1,
                 top: 0,
                 bottom: 0,
             }))
             .show_separator_line(false)
             .resizable(true)
             .default_size(self.settings.sidebar_width)
-            .size_range(160.0..=480.0)
+            .size_range(170.0..=480.0)
             .show(ui, |ui| self.sidebar(ui));
         if self.settings.preview_open {
             egui::Panel::right("preview")
-                .frame(chrome.inner_margin(egui::Margin {
-                    left: 4,
-                    right: 8,
+                .frame(panel.outer_margin(egui::Margin {
+                    left: 1,
+                    right: 0,
                     top: 0,
                     bottom: 0,
                 }))
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
-                .size_range(200.0..=700.0)
+                .size_range(220.0..=700.0)
                 .show(ui, |ui| {
-                    theme::card_frame(&pal)
-                        .inner_margin(egui::Margin::same(14))
+                    theme::panel_header(ui, Some(icons::Glyph::Preview), "Inspector", |_| {});
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_min_size(ui.available_size());
                             self.preview_ui(ui)
@@ -1232,18 +1279,8 @@ impl eframe::App for App {
         if self.hwnd == 0 {
             self.hwnd = platform::windows::shell::main_window();
         }
-        let right = if self.settings.preview_open { 4 } else { 8 };
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.chrome)
-                    .inner_margin(egui::Margin {
-                        left: 0,
-                        right,
-                        top: 0,
-                        bottom: 0,
-                    }),
-            )
+            .frame(egui::Frame::new().fill(pal.gap))
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);
@@ -1301,6 +1338,12 @@ impl eframe::App for App {
                 _ => continue,
             };
         }
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        theme::palette(visuals.dark_mode)
+            .gap
+            .to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
