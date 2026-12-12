@@ -46,6 +46,8 @@ pub struct ViewCtx<'a> {
     pub show_ext: bool,
     pub focused: bool,
     pub is_search: bool,
+    /// Recycle Bin: "Original location" / "Date deleted" headers.
+    pub recycle: bool,
     pub type_name: &'a dyn Fn(&Entry) -> String,
     /// Extra per-entry text for metadata columns (lazy).
     pub meta_text: &'a mut dyn FnMut(&Pane, u32, Column) -> Option<String>,
@@ -96,6 +98,14 @@ fn sort_key_for(col: Column) -> Option<SortKey> {
         Column::Type => Some(SortKey::Type),
         Column::Path => Some(SortKey::Path),
         _ => None,
+    }
+}
+
+fn col_title(col: Column, recycle: bool) -> &'static str {
+    match col {
+        Column::Path if recycle => "Original location",
+        Column::Modified if recycle => "Date deleted",
+        c => c.title(),
     }
 }
 
@@ -177,7 +187,7 @@ fn header(
         paint_text(
             &p,
             r.shrink2(vec2(8.0, 0.0)),
-            col.title(),
+            col_title(col, cx.recycle),
             font.clone(),
             text_col,
             right,
@@ -673,6 +683,8 @@ fn empty_message(ui: &Ui, pane: &Pane, body: Rect) {
         }
     } else if let Some(e) = &pane.error {
         e.as_str()
+    } else if pane.trash.is_some() {
+        "The Recycle Bin is empty."
     } else {
         "This folder is empty."
     };

@@ -75,10 +75,17 @@ pub enum Cmd {
     Properties,
     Extract,
     Compress,
+    Restore,
+    EmptyBin,
 }
 
 pub enum Dialog {
     PermanentDelete(Vec<PathBuf>),
+    /// Delete Recycle Bin items for good (`all` = Empty Recycle Bin).
+    Purge {
+        items: Vec<trash::TrashItem>,
+        all: bool,
+    },
     BatchRename {
         items: Vec<(PathBuf, bool)>,
         pattern: String,
@@ -261,6 +268,14 @@ impl App {
             }
         }
         self.refresh_dirs(&res.changed);
+        let out = self.out.clone();
+        for t in &mut self.tabs {
+            for p in &mut t.panes {
+                if p.loc == Location::RecycleBin {
+                    p.reload(&out, false);
+                }
+            }
+        }
         match after {
             After::Nothing => {}
             After::Select => {
@@ -322,6 +337,10 @@ impl App {
     }
 
     pub(super) fn run_cmd(&mut self, ctx: &egui::Context, cmd: Cmd) {
+        if self.pane().loc == Location::RecycleBin {
+            self.recycle_cmd(cmd);
+            return;
+        }
         let _ = ctx;
         let sel = self.pane().selected_paths();
         match cmd {
@@ -478,7 +497,55 @@ impl App {
                     move |p, c, _| crate::fs::archive::compress(&sel, p, c),
                 );
             }
-            Cmd::Compress => {}
+            Cmd::Compress | Cmd::Restore | Cmd::EmptyBin => {}
+        }
+    }
+
+    /// Commands inside the Recycle Bin view.
+    fn recycle_cmd(&mut self, cmd: Cmd) {
+        let p = self.pane();
+        let items = p.selected_trash();
+        let all: Vec<trash::TrashItem> = p.trash.as_ref().map(|t| t.to_vec()).unwrap_or_default();
+        match cmd {
+            Cmd::Restore | Cmd::Open if !items.is_empty() => {
+                let paths: Vec<PathBuf> = items
+                    .iter()
+                    .map(|i| i.original_parent.join(&i.name))
+                    .collect();
+                let title = format!("Restoring {}", plural(items.len()));
+                self.spawn_op(title, JMode::Record, After::Select, move |_, _, _| {
+                    let changed = paths
+                        .iter()
+                        .filter_map(|p| p.parent().map(Path::to_path_buf))
+                        .collect();
+                    match crate::fs::recycle::restore(items) {
+                        Ok(()) => OpResult {
+                            created: paths.clone(),
+                            undo: Some(ops::Undo::Restore(paths)),
+                            changed,
+                            ..Default::default()
+                        },
+                        Err(e) => OpResult {
+                            errors: vec![e],
+                            changed,
+                            ..Default::default()
+                        },
+                    }
+                });
+            }
+            Cmd::Trash | Cmd::DeletePermanent if !items.is_empty() => {
+                self.ops.dialog = Some(Dialog::Purge { items, all: false });
+            }
+            Cmd::EmptyBin if !all.is_empty() => {
+                self.ops.dialog = Some(Dialog::Purge {
+                    items: all,
+                    all: true,
+                });
+            }
+            Cmd::Refresh => self.refresh(),
+            Cmd::SelectAll => self.pane_mut().select_all(),
+            Cmd::Undo | Cmd::Redo => self.undo_redo(cmd == Cmd::Undo),
+            _ => {}
         }
     }
 
@@ -907,6 +974,7 @@ impl App {
                 .is_some_and(|e| crate::fs::archive::is_zip(&e.name))
         });
         let in_folder = self.target_dir().is_some();
+        let recycle = p.loc == Location::RecycleBin;
         let (can_undo, can_redo) = (
             self.ops.journal.peek_undo().map(|u| u.describe()),
             self.ops.journal.peek_redo().map(|u| u.describe()),
@@ -929,7 +997,19 @@ impl App {
                                 cmd = Some(c);
                             }
                         };
-                    if on_item && n > 0 {
+                    if recycle {
+                        item(ui, "Restore", "Enter", Cmd::Restore, n > 0);
+                        item(
+                            ui,
+                            "Delete permanently…",
+                            "Del",
+                            Cmd::DeletePermanent,
+                            n > 0,
+                        );
+                        ui.separator();
+                        item(ui, "Empty Recycle Bin…", "", Cmd::EmptyBin, true);
+                        item(ui, "Refresh", "F5", Cmd::Refresh, true);
+                    } else if on_item && n > 0 {
                         item(ui, "Open", "Enter", Cmd::Open, true);
                         if any_dir {
                             item(ui, "Open in new tab", "", Cmd::OpenNewTab, true);
@@ -1145,6 +1225,48 @@ impl App {
                     close = true;
                 }
             }
+            Dialog::Purge { items, all } => {
+                let n = items.len();
+                let all = *all;
+                let m = egui::Modal::new(egui::Id::unique("purge")).show(ctx, |ui| {
+                    ui.set_width(420.0);
+                    ui.heading(if all {
+                        "Empty the Recycle Bin?"
+                    } else {
+                        "Delete permanently?"
+                    });
+                    ui.add_space(6.0);
+                    ui.label(format!(
+                        "{} will be deleted permanently. This can't be undone.",
+                        plural(n)
+                    ));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let del = egui::Button::new(
+                            egui::RichText::new(if all {
+                                "Empty Recycle Bin"
+                            } else {
+                                "Delete permanently"
+                            })
+                            .color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(0xC5, 0x30, 0x30));
+                        if ui.add(del).clicked() {
+                            confirm = true;
+                        }
+                        let c = ui.button("Cancel");
+                        if c.clicked() {
+                            close = true;
+                        }
+                        if ui.memory(|m| m.focused().is_none()) {
+                            c.request_focus();
+                        }
+                    });
+                });
+                if m.should_close() {
+                    close = true;
+                }
+            }
             Dialog::BatchRename {
                 items,
                 pattern,
@@ -1213,6 +1335,18 @@ impl App {
                     let title = format!("Deleting {} permanently", plural(paths.len()));
                     self.spawn_op(title, JMode::Skip, After::Nothing, move |p, c, _| {
                         ops::permanent_delete(&paths, p, c)
+                    });
+                }
+                Some(Dialog::Purge { items, .. }) => {
+                    let title = format!("Deleting {} permanently", plural(items.len()));
+                    self.spawn_op(title, JMode::Skip, After::Nothing, move |_, _, _| {
+                        match crate::fs::recycle::purge(items) {
+                            Ok(()) => OpResult::default(),
+                            Err(e) => OpResult {
+                                errors: vec![e],
+                                ..Default::default()
+                            },
+                        }
                     });
                 }
                 Some(Dialog::BatchRename {

@@ -53,6 +53,11 @@ pub enum Msg {
         candidates: Vec<(String, bool)>,
     },
     Toast(ToastKind, String),
+    Recycle {
+        pane: u64,
+        generation: u64,
+        result: Result<crate::fs::recycle::Listing, String>,
+    },
     Preview {
         generation: u64,
         data: preview::PreviewData,
@@ -94,6 +99,8 @@ pub enum Action {
         rect: Rect,
         idx: Option<u32>,
     },
+    /// Run a file command (buttons outside the context menu).
+    Cmd(ops_ui::Cmd),
     RenameEditor {
         pane: u64,
         rect: Rect,
@@ -425,6 +432,16 @@ impl App {
                 }
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
+                Msg::Recycle {
+                    pane,
+                    generation,
+                    result,
+                } => {
+                    let out = self.out.clone();
+                    if let Some(p) = self.pane_by_id(pane) {
+                        p.on_recycle(generation, result, &out);
+                    }
+                }
                 Msg::Preview { generation, data } => self.on_preview(generation, data),
                 Msg::Props { generation, info } => self.on_props(generation, info),
                 Msg::Changed(dirs) => changed.extend(dirs),
@@ -536,6 +553,7 @@ impl App {
                     }
                 }
                 Action::Navigate(loc) => self.navigate(loc),
+                Action::Cmd(c) => self.run_cmd(ctx, c),
                 a @ (Action::ContextMenu { .. }
                 | Action::StartDrag { .. }
                 | Action::DropZone { .. }
@@ -560,6 +578,9 @@ impl App {
         let Some(p) = self.pane_by_id(pane) else {
             return;
         };
+        if p.loc == Location::RecycleBin {
+            return; // items in the bin are restored, not opened
+        }
         let Some(e) = p.list.entries.get(idx as usize) else {
             return;
         };
@@ -635,7 +656,11 @@ impl App {
                 .iter()
                 .filter(|r| matches!(r, crate::model::Row::Item(_)))
                 .count();
-            ui.label(format!("{} items", crate::util::fmt_count(n)));
+            ui.label(if n == 1 {
+                "1 item".to_string()
+            } else {
+                format!("{} items", crate::util::fmt_count(n))
+            });
             if !p.sel.is_empty() {
                 let (bytes, files) = p.selected_size();
                 let mut s = format!("{} selected", crate::util::fmt_count(p.sel.len()));
@@ -697,7 +722,28 @@ impl App {
         // Search already filtered hidden files at the walker.
         pane.rebuild_rows(show_hidden || is_search);
         match pane.loc.clone() {
-            Location::Folder(_) => {
+            Location::Folder(_) | Location::RecycleBin => {
+                let recycle = pane.loc == Location::RecycleBin;
+                if recycle {
+                    let n = pane.list.len();
+                    let sel = pane.sel.len();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(sel > 0, egui::Button::new("Restore selected"))
+                            .clicked()
+                        {
+                            self.actions.push(Action::Cmd(ops_ui::Cmd::Restore));
+                        }
+                        if ui
+                            .add_enabled(n > 0, egui::Button::new("Empty Recycle Bin"))
+                            .clicked()
+                        {
+                            self.actions.push(Action::Cmd(ops_ui::Cmd::EmptyBin));
+                        }
+                    });
+                    ui.add_space(2.0);
+                }
+                let pane = &mut self.tabs[tab].panes[idx];
                 let type_name =
                     |e: &crate::model::Entry| crate::model::type_name(&e.name, e.is_dir());
                 let mut meta_text = |_: &Pane, _: u32, _: crate::settings::Column| None;
@@ -714,7 +760,8 @@ impl App {
                     columns: &mut self.settings.columns,
                     show_ext,
                     focused,
-                    is_search,
+                    is_search: is_search || recycle,
+                    recycle,
                     type_name: &type_name,
                     meta_text: &mut meta_text,
                     draw_icon: &mut draw_icon,
@@ -724,7 +771,7 @@ impl App {
                 view::show(ui, pane, &mut cx, &mut self.actions);
             }
             Location::Home => self.home_ui(ui),
-            Location::Gallery | Location::RecycleBin => {
+            Location::Gallery => {
                 ui.centered_and_justified(|ui| ui.weak("Coming soon"));
             }
         }
