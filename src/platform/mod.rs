@@ -302,3 +302,8 @@ pub fn set_wallpaper(file: &Path) -> Result<(), String> {
         Err("not supported".into())
     }
 }
+
+/// The user's home folder.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    directories::UserDirs::new().map(|u| u.home_dir().to_path_buf())
+}

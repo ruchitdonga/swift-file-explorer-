@@ -2,6 +2,7 @@
 //! The UI thread never touches the disk; it only drains worker messages.
 
 mod fonts;
+mod gdrive_ui;
 mod icons;
 mod keys;
 mod ops_ui;
@@ -57,6 +58,12 @@ pub enum Msg {
     Toast(ToastKind, String),
     /// Default-file-manager registry state after a toggle.
     DefaultFm(bool),
+    GDrive(crate::gdrive::Event),
+    GDriveDetect {
+        d: crate::gdrive::Detect,
+        auto: bool,
+    },
+    GDriveConnected(Result<(), String>),
     Recycle {
         pane: u64,
         generation: u64,
@@ -185,6 +192,7 @@ pub struct App {
     props: Option<preview::Props>,
     thumbs: crate::thumbs::Thumbs,
     meta: crate::meta::MetaCache,
+    gdrive: gdrive_ui::GDriveUi,
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
     /// Native main window handle (Windows; 0 until found).
@@ -231,6 +239,7 @@ impl App {
             props: None,
             thumbs: crate::thumbs::Thumbs::default(),
             meta: crate::meta::MetaCache::default(),
+            gdrive: gdrive_ui::GDriveUi::default(),
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
             hwnd: 0,
@@ -250,6 +259,10 @@ impl App {
             app.open_tab(loc, false);
         }
         app.active = app.active.min(app.tabs.len() - 1);
+        // "Mount when Swift starts" (the user ticked it): detect, then mount.
+        if app.settings.gdrive.configured && app.settings.gdrive.mount_at_startup {
+            app.gdrive_detect(true);
+        }
         app
     }
 
@@ -446,6 +459,9 @@ impl App {
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
                 Msg::DefaultFm(now) => self.on_default_fm(now),
+                Msg::GDrive(e) => self.on_gdrive_event(e),
+                Msg::GDriveDetect { d, auto } => self.on_gdrive_detect(d, auto),
+                Msg::GDriveConnected(r) => self.on_gdrive_connected(r),
                 Msg::Recycle {
                     pane,
                     generation,

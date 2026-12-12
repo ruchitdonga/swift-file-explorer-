@@ -179,6 +179,15 @@ pub fn list_drives() -> Vec<DriveInfo> {
                     {
                         kind = DriveKind::Cloud;
                     }
+                    // Swift's own rclone mount (see gdrive::mount_args).
+                    if share.eq_ignore_ascii_case("GoogleDrive")
+                        || share.eq_ignore_ascii_case("gdrive")
+                    {
+                        google = true;
+                        label = "Google Drive".into();
+                        // Tells it apart from Google Drive for desktop.
+                        fs = "rclone".into();
+                    }
                 }
             }
             DriveKind::Fixed | DriveKind::Removable | DriveKind::Ram => {

@@ -1,0 +1,426 @@
+//! Google Drive section of Settings, the sidebar status dot, and the glue
+//! between the UI and the `gdrive` manager thread. Every action here starts
+//! from a click (or the "Mount at startup" option the user ticked).
+
+use super::{App, Msg, ToastKind};
+use crate::gdrive::{self, Detect, Dot, Status};
+use egui::{Color32, RichText, Ui};
+
+#[derive(Default)]
+pub struct GDriveUi {
+    pub status: Option<Status>,
+    pub detect: Option<Detect>,
+    pub detecting: bool,
+    pub connecting: bool,
+    pub handle: Option<gdrive::Handle>,
+}
+
+pub fn dot_color(d: Dot) -> Color32 {
+    match d {
+        Dot::Green => Color32::from_rgb(0x22, 0xC5, 0x5E),
+        Dot::Amber => Color32::from_rgb(0xF5, 0x9E, 0x0B),
+        Dot::Red => Color32::from_rgb(0xEF, 0x44, 0x44),
+        Dot::Grey => Color32::from_gray(0x80),
+    }
+}
+
+impl App {
+    /// Current status, derived from detection when the manager hasn't
+    /// reported anything yet.
+    pub(super) fn gdrive_status(&self) -> Status {
+        if let Some(s) = &self.gdrive.status
+            && !matches!(s, Status::Unmounted)
+        {
+            return s.clone();
+        }
+        match &self.gdrive.detect {
+            Some(d) if d.desktop_drive.is_some() => {
+                Status::DesktopApp(d.desktop_drive.clone().unwrap_or_default())
+            }
+            Some(d) if d.remote_ok => Status::Unmounted,
+            _ if self.settings.gdrive.configured => Status::Unmounted,
+            _ => Status::NotSetUp,
+        }
+    }
+
+    /// Read-only detection on a worker. `auto` mounts afterwards when the
+    /// user ticked "Mount at startup".
+    pub(super) fn gdrive_detect(&mut self, auto: bool) {
+        if self.gdrive.detecting {
+            return;
+        }
+        self.gdrive.detecting = true;
+        let (out, s, drives) = (
+            self.out.clone(),
+            self.settings.gdrive.clone(),
+            self.drives.clone(),
+        );
+        let _ = std::thread::Builder::new()
+            .name("gdrive-detect".into())
+            .spawn(move || {
+                let d = gdrive::detect(&s, &drives, None);
+                out.send(Msg::GDriveDetect { d, auto });
+            });
+    }
+
+    pub(super) fn on_gdrive_detect(&mut self, d: Detect, auto: bool) {
+        self.gdrive.detecting = false;
+        if d.remote_ok != self.settings.gdrive.configured {
+            self.settings.gdrive.configured = d.remote_ok;
+            self.settings_dirty = true;
+        }
+        let ready = d.ready_to_mount() && d.desktop_drive.is_none();
+        self.gdrive.detect = Some(d);
+        if auto && ready {
+            self.gdrive_mount();
+        }
+    }
+
+    fn gdrive_mount(&mut self) {
+        let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
+            self.toast(ToastKind::Error, "rclone was not found");
+            return;
+        };
+        if self.gdrive.handle.is_none() {
+            let out = self.out.clone();
+            self.gdrive.handle = Some(gdrive::spawn_manager(
+                Box::new(gdrive::RcloneRunner { exe }),
+                move |e| out.send(Msg::GDrive(e)),
+            ));
+        }
+        if let Some(h) = &self.gdrive.handle {
+            h.send(gdrive::Cmd::Mount(self.settings.gdrive.clone()));
+        }
+    }
+
+    fn gdrive_unmount(&mut self) {
+        if let Some(h) = &self.gdrive.handle {
+            h.send(gdrive::Cmd::Unmount);
+        }
+    }
+
+    pub(super) fn on_gdrive_event(&mut self, e: gdrive::Event) {
+        match e {
+            gdrive::Event::Status(s) => self.gdrive.status = Some(s),
+            gdrive::Event::Toast { error, text } => self.toast(
+                if error {
+                    ToastKind::Error
+                } else {
+                    ToastKind::Info
+                },
+                text,
+            ),
+        }
+    }
+
+    /// Run `rclone config create`. rclone opens the browser for Google's
+    /// sign-in and keeps the token in its own config; its output (which
+    /// echoes the token) is discarded.
+    fn gdrive_connect(&mut self) {
+        let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
+            return;
+        };
+        self.gdrive.connecting = true;
+        let (out, remote) = (self.out.clone(), self.settings.gdrive.remote.clone());
+        let _ = std::thread::Builder::new()
+            .name("gdrive-connect".into())
+            .spawn(move || {
+                use gdrive::Runner;
+                let r = gdrive::RcloneRunner { exe };
+                let res = r
+                    .run(
+                        &gdrive::connect_args(&remote),
+                        &[],
+                        true,
+                        std::time::Duration::from_secs(600),
+                    )
+                    .and_then(|o| {
+                        if o.ok {
+                            Ok(())
+                        } else {
+                            // stderr is rclone's log, not the token; keep
+                            // just its last line.
+                            Err(o.stderr.lines().last().unwrap_or("failed").to_string())
+                        }
+                    });
+                out.send(Msg::GDriveConnected(res));
+            });
+    }
+
+    pub(super) fn on_gdrive_connected(&mut self, res: Result<(), String>) {
+        self.gdrive.connecting = false;
+        match res {
+            Ok(()) => {
+                self.toast(ToastKind::Info, "Google account connected");
+                self.gdrive_detect(false);
+            }
+            Err(e) => self.toast(
+                ToastKind::Error,
+                format!("Google sign-in did not finish: {e}"),
+            ),
+        }
+    }
+
+    /// The Google Drive section of the Settings window.
+    pub(super) fn gdrive_settings(&mut self, ui: &mut Ui) {
+        ui.heading("Google Drive");
+        if self.gdrive.detect.is_none() && !self.gdrive.detecting {
+            self.gdrive_detect(false);
+        }
+        let status = self.gdrive_status();
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(r.center(), 5.0, dot_color(status.dot()));
+            ui.label(status.text());
+            if ui
+                .add_enabled(!self.gdrive.detecting, egui::Button::new("Re-check"))
+                .clicked()
+            {
+                self.gdrive_detect(false);
+            }
+        });
+        let Some(d) = self.gdrive.detect.clone() else {
+            ui.weak("Checking…");
+            return;
+        };
+
+        if let Some(drive) = &d.desktop_drive {
+            ui.label(format!(
+                "Google Drive for desktop is running at {}. Swift shows it in the sidebar. \
+                 Online-only files get a cloud badge, and search never downloads them.",
+                drive.display()
+            ));
+            return;
+        }
+        if d.desktop_installed {
+            ui.weak("Google Drive for desktop is installed but not running. Start it, or use rclone below.");
+        }
+        ui.label("Swift can mount Google Drive with rclone. You sign in on Google's own page in your browser. Swift never sees your password, and the sign-in token stays in rclone's config.");
+        ui.add_space(4.0);
+
+        let mut run_cmd: Option<&'static str> = None;
+        let step = |ui: &mut Ui, ok: bool, text: String| {
+            ui.horizontal(|ui| {
+                ui.label(if ok {
+                    RichText::new("✔").color(dot_color(Dot::Green))
+                } else {
+                    RichText::new("•").color(dot_color(Dot::Amber))
+                });
+                ui.label(text);
+            });
+        };
+        step(
+            ui,
+            d.rclone.is_some(),
+            match (&d.rclone, &d.rclone_version) {
+                (Some(_), Some(v)) => format!("1. {v} found"),
+                (Some(p), None) => format!("1. rclone found at {}", p.display()),
+                (None, _) => "1. rclone is not installed".into(),
+            },
+        );
+        step(
+            ui,
+            d.fuse,
+            if cfg!(windows) {
+                if d.fuse {
+                    "2. WinFsp found".into()
+                } else {
+                    "2. WinFsp is not installed (rclone needs it to show a drive letter)".into()
+                }
+            } else if d.fuse {
+                "2. FUSE found".into()
+            } else {
+                "2. FUSE is not available (install fuse3)".into()
+            },
+        );
+        let cmds = gdrive::install_commands(&d);
+        if !cmds.is_empty() {
+            ui.indent("gd-install", |ui| {
+                ui.weak("Swift never installs anything by itself. Run these yourself:");
+                for (what, cmd) in &cmds {
+                    ui.horizontal(|ui| {
+                        ui.monospace(*cmd);
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(cmd.to_string());
+                        }
+                        if cfg!(windows)
+                            && ui
+                                .small_button("Run in a terminal")
+                                .on_hover_text(format!(
+                                    "Opens a visible terminal running winget to install {what}. You will see every prompt."
+                                ))
+                                .clicked()
+                        {
+                            run_cmd = Some(cmd);
+                        }
+                    });
+                }
+                if ui.link("rclone.org/downloads").clicked() {
+                    let _ = opener::open("https://rclone.org/downloads/");
+                }
+                ui.weak("Then press Re-check.");
+            });
+        }
+
+        step(
+            ui,
+            d.remote_ok,
+            if d.remote_ok {
+                format!(
+                    "3. Google account connected (rclone remote \"{}\")",
+                    self.settings.gdrive.remote
+                )
+            } else {
+                "3. Connect your Google account".into()
+            },
+        );
+        if !d.remote_ok {
+            ui.indent("gd-connect", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Remote name");
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.settings.gdrive.remote)
+                                .desired_width(100.0),
+                        )
+                        .changed()
+                    {
+                        self.settings_dirty = true;
+                    }
+                });
+                if self.gdrive.connecting {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Finish signing in on the Google page in your browser…");
+                    });
+                } else if ui
+                    .add_enabled(
+                        d.rclone.is_some() && !self.settings.gdrive.remote.trim().is_empty(),
+                        egui::Button::new("Connect Google account…"),
+                    )
+                    .clicked()
+                {
+                    self.gdrive_connect();
+                }
+            });
+        }
+
+        step(ui, matches!(status, Status::Mounted(_)), "4. Mount".into());
+        ui.indent("gd-mount", |ui| {
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                if cfg!(windows) {
+                    ui.label("Drive letter");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.settings.gdrive.letter)
+                                .char_limit(1)
+                                .desired_width(24.0),
+                        )
+                        .changed();
+                } else {
+                    ui.label("Folder");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.settings.gdrive.mount_point)
+                                .desired_width(180.0),
+                        )
+                        .changed();
+                }
+                ui.label("Cache limit");
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.settings.gdrive.cache_max)
+                            .desired_width(48.0),
+                    )
+                    .changed();
+            });
+            changed |= ui
+                .checkbox(
+                    &mut self.settings.gdrive.mount_at_startup,
+                    "Mount when Swift starts",
+                )
+                .changed();
+            if changed {
+                self.settings_dirty = true;
+            }
+            let busy = matches!(status, Status::Connecting { .. });
+            let up = matches!(status, Status::Mounted(_));
+            ui.horizontal(|ui| {
+                if up || busy {
+                    if ui.button("Unmount").clicked() {
+                        self.gdrive_unmount();
+                    }
+                } else if ui
+                    .add_enabled(d.ready_to_mount(), egui::Button::new("Mount"))
+                    .clicked()
+                {
+                    self.gdrive_mount();
+                }
+                if busy {
+                    ui.spinner();
+                }
+            });
+            let target = gdrive::mount_target(&self.settings.gdrive);
+            let shown = gdrive::display_command(&gdrive::mount_args(&self.settings.gdrive, &target));
+            ui.collapsing("Command Swift runs", |ui| {
+                ui.add(egui::Label::new(RichText::new(&shown).monospace().small()).wrap());
+                ui.weak("The remote-control login is random for every mount, kept in memory only, and passed through the environment, not the command line.");
+            });
+        });
+
+        if let Some(cmd) = run_cmd
+            && let Err(e) = gdrive::run_in_terminal(cmd)
+        {
+            self.toast(ToastKind::Error, format!("Could not open a terminal: {e}"));
+        }
+    }
+
+    /// Sidebar row for a configured rclone Google Drive that isn't mounted
+    /// (when mounted it shows up as a normal drive with a dot).
+    pub(super) fn gdrive_sidebar_row(&mut self, ui: &mut Ui) {
+        if !self.settings.gdrive.configured || self.drives.iter().any(|d| d.google_drive) {
+            return;
+        }
+        let status = self.gdrive_status();
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+        let p = ui.painter_at(rect);
+        if resp.hovered() {
+            p.rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+        }
+        let ir = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 8.0, rect.top() + 5.0),
+            egui::vec2(16.0, 16.0),
+        );
+        super::icons::drive(&p, ir, crate::platform::DriveKind::Cloud, true);
+        super::view::paint_text(
+            &p,
+            egui::Rect::from_min_max(
+                egui::pos2(ir.right() + 8.0, rect.top()),
+                egui::pos2(rect.right() - 22.0, rect.bottom()),
+            ),
+            "Google Drive",
+            egui::FontId::proportional(13.5),
+            ui.visuals().weak_text_color(),
+            false,
+        );
+        p.circle_filled(
+            egui::pos2(rect.right() - 12.0, rect.center().y),
+            4.0,
+            dot_color(status.dot()),
+        );
+        if resp.on_hover_text(status.text()).clicked() {
+            self.settings_ui.open = true;
+        }
+    }
+
+    /// Dot colour for a Google Drive volume in the drive list.
+    pub(super) fn gdrive_drive_dot(&self) -> Color32 {
+        match &self.gdrive.status {
+            Some(s @ (Status::Connecting { .. } | Status::Error(_))) => dot_color(s.dot()),
+            _ => dot_color(Dot::Green),
+        }
+    }
+}
