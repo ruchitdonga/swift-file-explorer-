@@ -17,6 +17,9 @@ pub struct GDriveUi {
     pub quota: Option<(u64, u64)>,
     quota_at: Option<std::time::Instant>,
     quota_busy: bool,
+    /// Own Google OAuth client for "Connect" (not saved; rclone keeps it).
+    pub client_id: String,
+    pub client_secret: String,
 }
 
 pub fn dot_color(d: Dot) -> Color32 {
@@ -170,6 +173,14 @@ impl App {
         };
         self.gdrive.connecting = true;
         let (out, remote) = (self.out.clone(), self.settings.gdrive.remote.clone());
+        let client = (!self.gdrive.client_id.trim().is_empty()
+            && !self.gdrive.client_secret.trim().is_empty())
+        .then(|| {
+            (
+                self.gdrive.client_id.clone(),
+                self.gdrive.client_secret.clone(),
+            )
+        });
         let _ = std::thread::Builder::new()
             .name("gdrive-connect".into())
             .spawn(move || {
@@ -177,7 +188,10 @@ impl App {
                 let r = gdrive::RcloneRunner { exe };
                 let res = r
                     .run(
-                        &gdrive::connect_args(&remote),
+                        &gdrive::connect_args(
+                            &remote,
+                            client.as_ref().map(|(i, s)| (i.as_str(), s.as_str())),
+                        ),
                         &[],
                         true,
                         std::time::Duration::from_secs(600),
@@ -351,6 +365,43 @@ impl App {
                 {
                     self.gdrive_connect();
                 }
+                egui::CollapsingHeader::new("Google says \"rate limit\" or \"Access blocked\"?")
+                    .id_salt("gd-own-client")
+                    .show(ui, |ui| {
+                        ui.label(
+                            "rclone signs in with one Google app shared by every rclone user, and Google sometimes \
+                             throttles it. Either try again later, or make your own free client ID (about 5 minutes \
+                             in Google Cloud Console) and paste it here before clicking Connect:",
+                        );
+                        ui.hyperlink_to(
+                            "How to make your own client ID (rclone guide)",
+                            "https://rclone.org/drive/#making-your-own-client-id",
+                        );
+                        egui::Grid::new("gd-client").num_columns(2).show(ui, |ui| {
+                            ui.label("Client ID");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.gdrive.client_id)
+                                    .hint_text("….apps.googleusercontent.com")
+                                    .desired_width(320.0),
+                            );
+                            ui.end_row();
+                            ui.label("Client secret");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.gdrive.client_secret)
+                                    .password(true)
+                                    .desired_width(320.0),
+                            );
+                            ui.end_row();
+                        });
+                        ui.label(
+                            egui::RichText::new(
+                                "Swift doesn't save these: rclone stores them in its own config with the sign-in. \
+                                 If you connected before, change the name above (e.g. gdrive2) or delete the old \
+                                 remote with: rclone config delete gdrive",
+                            )
+                            .small(),
+                        );
+                    });
             });
         }
 

@@ -467,14 +467,21 @@ pub fn display_command(args: &[String]) -> String {
 
 /// Arguments that create the remote. rclone opens the browser for Google
 /// sign-in and saves the token in its own config.
-pub fn connect_args(remote: &str) -> Vec<String> {
-    vec![
+/// `client`: the user's own Google OAuth client (id, secret). Without it
+/// rclone uses its shared client, which Google sometimes rate-limits.
+pub fn connect_args(remote: &str, client: Option<(&str, &str)>) -> Vec<String> {
+    let mut a: Vec<String> = vec![
         "config".into(),
         "create".into(),
         remote.into(),
         "drive".into(),
         "scope=drive".into(),
-    ]
+    ];
+    if let Some((id, secret)) = client {
+        a.push(format!("client_id={}", id.trim()));
+        a.push(format!("client_secret={}", secret.trim()));
+    }
+    a
 }
 
 /// Commands the user can run to install the missing pieces. Shown, copied,
@@ -877,6 +884,21 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[test]
+    fn own_client_id() {
+        let a = connect_args(
+            "gdrive",
+            Some((" 123.apps.googleusercontent.com ", "s3cret")),
+        );
+        assert_eq!(
+            &a[..5],
+            &["config", "create", "gdrive", "drive", "scope=drive"]
+        );
+        assert_eq!(a[5], "client_id=123.apps.googleusercontent.com");
+        assert_eq!(a[6], "client_secret=s3cret");
+        assert_eq!(connect_args("gdrive", None).len(), 5);
+    }
+
+    #[test]
     fn about_json() {
         let j = r#"{
     "total": 5497558138880,
@@ -995,7 +1017,7 @@ mod tests {
         let shown = display_command(&["--rc-pass".into(), "secretpass".into()]);
         assert!(!shown.contains("secretpass"));
         assert_eq!(
-            connect_args("gdrive"),
+            connect_args("gdrive", None),
             ["config", "create", "gdrive", "drive", "scope=drive"]
         );
         let r1 = RcAuth::random();
