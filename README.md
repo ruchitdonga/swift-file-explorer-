@@ -151,6 +151,16 @@ cargo test
   others. Drag tabs to reorder them. Drag a folder onto Quick access to pin
   it.
 
+**For other apps** (launchers, ShiftDial, scripts)
+- Swift answers on a local channel: the named pipe `\\.\pipe\swift-explorer`
+  on Windows, the Unix socket `$XDG_RUNTIME_DIR/swift-explorer.sock` on
+  Linux (owner-only). Write one line, read one line of JSON:
+  `ping`, `state` (current folder, focused item, selected paths, window
+  handle), `open <absolute path>` and `newtab <absolute path>` (a file is
+  shown selected in its folder). Nothing on this channel changes files.
+  See [docs/shiftdial-prompt.md](docs/shiftdial-prompt.md) for the details
+  and a PowerShell test.
+
 **Look and feel**
 - Workbench theme with rounded panels, dark and light.
 - 8 accent colours and 3 row densities (Compact, Comfortable, Roomy).
@@ -309,6 +319,7 @@ src/thumbs.rs          thumbnail workers and LRU
 src/audio.rs           Quick Look audio player (rodio)
 src/dirsize.rs         background folder sizes
 src/tags.rs            colour tags store
+src/ipc.rs             local control channel for other apps (pipe / socket)
 src/meta.rs            metadata column reader and LRU
 bench/                 test-data generator and benchmark notes
 ```

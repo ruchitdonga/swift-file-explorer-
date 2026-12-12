@@ -38,6 +38,7 @@ windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_System_Time",
@@ -67,3 +68,39 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Size over speed for libraries off the hot path (audio, 7z/RAR, file watching).
+[profile.release.package.symphonia]
+opt-level = "s"
+[profile.release.package.symphonia-core]
+opt-level = "s"
+[profile.release.package.symphonia-bundle-flac]
+opt-level = "s"
+[profile.release.package.symphonia-bundle-mp3]
+opt-level = "s"
+[profile.release.package.symphonia-codec-vorbis]
+opt-level = "s"
+[profile.release.package.symphonia-format-riff]
+opt-level = "s"
+[profile.release.package.symphonia-metadata]
+opt-level = "s"
+[profile.release.package.symphonia-utils-xiph]
+opt-level = "s"
+[profile.release.package.rodio]
+opt-level = "s"
+[profile.release.package.cpal]
+opt-level = "s"
+[profile.release.package.alsa]
+opt-level = "s"
+[profile.release.package.sevenz-rust]
+opt-level = "s"
+[profile.release.package.lzma-rust]
+opt-level = "s"
+[profile.release.package.unrar]
+opt-level = "s"
+[profile.release.package.unrar_sys]
+opt-level = "s"
+[profile.release.package.notify]
+opt-level = "s"
+[profile.release.package.inotify]
+opt-level = "s"
