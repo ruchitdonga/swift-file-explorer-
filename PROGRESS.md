@@ -1,11 +1,11 @@
 # Swift: progress
 
-**Status:** M2 done (sorting, multi-select, keyboard, opening files, status bar, lazy script fonts). Starting M3 search.
+**Status:** M3 done (streaming search + content-search grep fallback). Starting M4 file operations.
 
 ## Done
 - [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
-- [x] M2 Sorting, multi-select, keyboard shortcuts, opening files, status bar
-- [ ] M3 Streaming filename search
+- [x] M2 Sorting, multi-select, keyboard shortcuts, opening files, status bar (c49c313)
+- [x] M3 Streaming filename search (debounce, fuzzy, globs, filters, scope, cap, Esc)
 - [ ] M4 File operations
 - [ ] M5 Tabs, dual pane, List/Grid, thumbnails, preview, properties, zip
 - [ ] M6 Windows integration
@@ -19,8 +19,9 @@
 | Cold start (process start → first frame) | < 150 ms | ~85 ms in-process, ~130 ms wall incl. exit |
 | Idle RAM, core features | < 40 MB | 38 MB private (RssAnon); 117 MB RSS incl. 75 MB of shared Mesa/LLVM libraries |
 | Release binary | < 15 MB | 9.0 MB |
-| 100k-file folder listing | < 300 ms | not measured yet (M9) |
-| First search result | < 200 ms | n/a until M3 |
+| 100k-file folder listing | < 300 ms | ~195 ms warm (100 list + 90 sort), 430 ms on a cold cache |
+| First search result (300k-file tree) | < 200 ms | 1–2 ms for common names; full scan 80–170 ms |
+| Content search (grep fallback) | — | 150k text files in 2.5 s |
 
 ## NEEDS YOU
 1. **Where should I push?** This repo has no remote and the cloud container is temporary, so commits exist only here. Give me a GitHub repo (or add one to this session) and I'll push every milestone.

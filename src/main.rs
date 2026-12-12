@@ -12,11 +12,84 @@ mod platform;
 mod settings;
 mod util;
 
+/// Headless benchmarks (no window): `--bench-list DIR`, `--bench-search DIR QUERY [--contents]`.
+fn bench_cli(args: &[String]) -> bool {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    match args.first().map(String::as_str) {
+        Some("--bench-list") => {
+            let dir = PathBuf::from(args.get(1).map_or(".", String::as_str));
+            let t0 = Instant::now();
+            let mut entries = Vec::new();
+            let c = jobs::Cancel::new();
+            if let Err(e) = fs::list::list_dir(&dir, false, &c, |b| {
+                entries.extend(b);
+                true
+            }) {
+                eprintln!("error: {e}");
+            }
+            let listed = t0.elapsed();
+            let order = model::sort_order(
+                &entries,
+                model::SortSpec::default(),
+                &model::SortCtx {
+                    dirs: &[],
+                    scores: None,
+                },
+            );
+            println!(
+                "LIST entries={} list_ms={:.1} sort_ms={:.1} total_ms={:.1}",
+                entries.len(),
+                listed.as_secs_f64() * 1000.0,
+                (t0.elapsed() - listed).as_secs_f64() * 1000.0,
+                t0.elapsed().as_secs_f64() * 1000.0
+            );
+            std::hint::black_box(order);
+            true
+        }
+        Some("--bench-search") => {
+            let dir = PathBuf::from(args.get(1).map_or(".", String::as_str));
+            let q = fs::search::Query::new(args.get(2).map_or("", String::as_str));
+            let contents = args.iter().any(|a| a == "--contents");
+            let stats = Arc::new(fs::search::Stats::default());
+            let t0 = Instant::now();
+            let first = Arc::new(std::sync::Mutex::new(None::<f64>));
+            let f2 = first.clone();
+            let send = move |ev: fs::search::SearchEvent| {
+                if let fs::search::SearchEvent::Batch(_) = ev
+                    && let Ok(mut f) = f2.lock()
+                {
+                    f.get_or_insert(t0.elapsed().as_secs_f64() * 1000.0);
+                }
+                true
+            };
+            if contents {
+                fs::content_search::run(&dir, &q, &jobs::Cancel::new(), &stats, send);
+            } else {
+                fs::search::run(&dir, &q, &jobs::Cancel::new(), &stats, send);
+            }
+            println!(
+                "SEARCH scanned={} matches={} first_ms={:.1} total_ms={:.1}",
+                stats.scanned.load(Ordering::Relaxed),
+                stats.matches.load(Ordering::Relaxed),
+                first.lock().ok().and_then(|f| *f).unwrap_or(-1.0),
+                t0.elapsed().as_secs_f64() * 1000.0
+            );
+            true
+        }
+        _ => false,
+    }
+}
+
 use std::path::PathBuf;
 use std::time::Instant;
 
 fn main() {
     let t0 = Instant::now();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if bench_cli(&args) {
+        return;
+    }
     let mut start: Option<PathBuf> = None;
     let mut bench_startup = false;
     for a in std::env::args_os().skip(1) {

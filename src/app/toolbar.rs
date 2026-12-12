@@ -266,13 +266,4 @@ impl App {
                 };
             });
     }
-
-    pub(super) fn search_box(&mut self, ui: &mut Ui) {
-        ui.add_enabled(
-            false,
-            egui::TextEdit::singleline(&mut String::new())
-                .hint_text("Search")
-                .desired_width(ui.available_width()),
-        );
-    }
 }
