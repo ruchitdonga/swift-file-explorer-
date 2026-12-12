@@ -11,6 +11,25 @@ Windows Explorer on Windows 11 and also builds and runs on Linux.
   confirmation dialog, every time.
 - Search never downloads OneDrive or Google Drive online-only files.
 
+## Download
+
+Get `swift-windows-x86_64.exe` (or `swift-linux-x86_64`) from the
+[latest release](https://github.com/ruchitdonga/swift-file-explorer-/releases/latest),
+put it in any folder you can write to (for example `C:\Tools\Swift`), and
+run it. No installer, no Rust needed.
+
+Windows SmartScreen may warn the first time because the file isn't
+code-signed: click **More info › Run anyway**.
+
+**Updates:** when a new release is out, an orange **Update** button appears
+at the right of the tab bar (Swift asks GitHub at startup; turn that off in
+Settings › Updates). Click it to download the new version (with `curl`,
+built into Windows 10 and 11), then click **Restart to update**. Your tabs
+come back. Nothing is downloaded until you click Update.
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`)
+whenever a version tag such as `v0.2.0` is pushed.
+
 ## Build
 
 You need Rust 1.85 or newer (edition 2024): <https://rustup.rs>.
@@ -34,9 +53,10 @@ C++ compiler (MSVC on Windows, g++ on Linux). To build without RAR, use
 
 Run it with an optional start folder: `swift [FOLDER]`.
 
-### Updates
+### Updating a build from source
 
-Build Swift from a git clone (not a zip) and it can update itself:
+If you run Swift from the git clone you built it in, the Update button
+updates the clone instead of downloading a release:
 
 ```sh
 git clone https://github.com/ruchitdonga/swift-file-explorer-.git swift
