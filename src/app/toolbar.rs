@@ -53,7 +53,7 @@ impl App {
                         }
                         if self.tabs.len() > 1
                             && ui
-                                .small_button("✕")
+                                .small_button("×")
                                 .on_hover_text("Close tab (Ctrl+W)")
                                 .clicked()
                         {

@@ -1,12 +1,12 @@
 # Swift: progress
 
-**Status:** M3 done (streaming search + content-search grep fallback). Starting M4 file operations.
+**Status:** M4 done (file operations, system clipboard, conflicts, progress, undo/redo). Starting M5.
 
 ## Done
 - [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
 - [x] M2 Sorting, multi-select, keyboard shortcuts, opening files, status bar (c49c313)
-- [x] M3 Streaming filename search (debounce, fuzzy, globs, filters, scope, cap, Esc)
-- [ ] M4 File operations
+- [x] M3 Streaming filename search (debounce, fuzzy, globs, filters, scope, cap, Esc) (6903260)
+- [x] M4 File operations: system clipboard (Ctrl+C/X/V, Explorer-compatible cut), copy/move with progress (bytes, speed, ETA, pause, cancel), conflict dialog (Replace sends the old file to the Recycle Bin / Skip / Keep both / apply to all, folder merge), new folder/file into inline rename, F2 rename, batch rename (`Photo_{n}`, `{n:3}`, `{name}`, `{ext}`), Del to Recycle Bin, Shift+Del only after a confirm dialog, undo/redo journal (50), context menu, internal drag and drop, files dropped from other apps
 - [ ] M5 Tabs, dual pane, List/Grid, thumbnails, preview, properties, zip
 - [ ] M6 Windows integration
 - [ ] M7 Explorer extras
@@ -25,8 +25,10 @@
 
 ## NEEDS YOU
 1. **Where should I push?** This repo has no remote and the cloud container is temporary, so commits exist only here. Give me a GitHub repo (or add one to this session) and I'll push every milestone.
-2. *(Optional)* eframe's `system_fonts` feature loads OS fonts on demand for CJK, Arabic, Devanagari and similar filenames. It pulls in new transitive crates (fontique, skrifa, poll-promise), so I haven't enabled it. I'm writing a small lazy loader instead that reads an OS font file only when a listed name needs it. Say if you'd rather use eframe's feature.
+2. FYI: CJK / Arabic / Indic filenames use my own lazy font loader (reads an OS font file only when a listed name needs it) instead of eframe's `system_fonts` feature, which would add new crates. Say if you'd rather have the feature.
 3. FYI: `egui` is listed directly in Cargo.toml only to turn on its bundled monochrome emoji fonts (same crate eframe already uses; no new crates).
 
+4. FYI (M4): on Linux there is no standard "cut" marker arboard can write, so a cut is a move only when pasted in Swift (other file managers see a copy). On Windows, cut/copy set Explorer's "Preferred DropEffect", so cut in Swift moves in Explorer and the other way round. Clipboard paste interop is verified on Linux/X11; the Windows code compiles and passes clippy for x86_64-pc-windows-msvc but I can't run it here.
+
 ## Next
-- M2: header sorting, Ctrl/Shift/rubber-band selection polish, full keyboard map, open files, status bar.
+- M5: tab polish, dual pane, List/Grid views, thumbnails (32 MB LRU), preview pane (Alt+P), properties (Alt+Enter), zip extract/compress.

@@ -4,6 +4,7 @@
 mod fonts;
 mod icons;
 mod keys;
+mod ops_ui;
 mod pane;
 mod search_ui;
 mod sidebar;
@@ -51,6 +52,8 @@ pub enum Msg {
         candidates: Vec<(String, bool)>,
     },
     Toast(ToastKind, String),
+    /// File operation finished / needs an answer.
+    Op(ops_ui::OpMsg),
     /// A worker finished something that changed `dir`: refresh panes showing it.
     Changed(Vec<PathBuf>),
     /// Path bar resolved a typed folder / file.
@@ -157,6 +160,7 @@ pub struct App {
     search_opts: search_ui::SearchOpts,
     /// Script fallback fonts loaded or being loaded (fonts::CJK etc.).
     fonts_requested: u8,
+    ops: ops_ui::OpsState,
 }
 
 impl App {
@@ -194,6 +198,7 @@ impl App {
             focus_search: false,
             search_opts: Default::default(),
             fonts_requested: 0,
+            ops: ops_ui::OpsState::default(),
         };
         let mut start_tabs: Vec<Location> = Vec::new();
         if let Some(p) = app.opts.start.clone() {
@@ -404,6 +409,7 @@ impl App {
                     }
                 }
                 Msg::Toast(k, t) => self.toast(k, t),
+                Msg::Op(m) => self.on_op_msg(m),
                 Msg::Changed(dirs) => changed.extend(dirs),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::OpenPath(p) => self.open_file(p),
@@ -461,14 +467,6 @@ impl App {
 
     pub(super) fn show_properties(&mut self) {}
 
-    pub(super) fn on_key_ops(
-        &mut self,
-        _ctx: &egui::Context,
-        _key: egui::Key,
-        _m: egui::Modifiers,
-    ) {
-    }
-
     /// Refresh every pane showing one of `dirs`.
     fn refresh_dirs(&mut self, dirs: &[PathBuf]) {
         let out = self.out.clone();
@@ -523,13 +521,13 @@ impl App {
                     }
                 }
                 Action::Navigate(loc) => self.navigate(loc),
-                Action::ContextMenu { .. }
+                a @ (Action::ContextMenu { .. }
                 | Action::StartDrag { .. }
                 | Action::DropZone { .. }
-                | Action::RenameEditor { .. } => {}
+                | Action::RenameEditor { .. }) => self.ops_action(ctx, a),
             }
         }
-        let _ = ctx;
+        self.ops_overlays(ctx);
     }
 
     /// Remember the focused pane's view settings for its folder.
@@ -677,6 +675,8 @@ impl App {
     fn pane_ui(&mut self, ui: &mut Ui, tab: usize, idx: usize, focused: bool) {
         let show_hidden = self.settings.show_hidden;
         let show_ext = self.settings.show_extensions;
+        let renaming = ops_ui::renaming_in(&mut self.ops, &self.tabs[tab].panes[idx]);
+        let cut_set = &self.ops.cut;
         let pane = &mut self.tabs[tab].panes[idx];
         let is_search = pane.search.is_some();
         // Search already filtered hidden files at the walker.
@@ -687,7 +687,9 @@ impl App {
                     |e: &crate::model::Entry| crate::model::type_name(&e.name, e.is_dir());
                 let mut meta_text = |_: &Pane, _: u32, _: crate::settings::Column| None;
                 let mut draw_icon = |_: &egui::Painter, _: Rect, _: &Pane, _: u32, _: bool| false;
-                let cut = |_: &Pane, _: u32| false;
+                let cut = |p: &Pane, i: u32| {
+                    !cut_set.is_empty() && p.list.path_of(i).is_some_and(|x| cut_set.contains(&x))
+                };
                 let mut cx = view::ViewCtx {
                     columns: &mut self.settings.columns,
                     show_ext,
@@ -696,7 +698,7 @@ impl App {
                     type_name: &type_name,
                     meta_text: &mut meta_text,
                     draw_icon: &mut draw_icon,
-                    renaming: None,
+                    renaming,
                     cut: &cut,
                 };
                 view::show(ui, pane, &mut cx, &mut self.actions);
@@ -749,7 +751,7 @@ impl App {
                                 ui.allocate_exact_size(egui::vec2(4.0, 18.0), egui::Sense::hover());
                             ui.painter().rect_filled(r, CornerRadius::same(2), c);
                             ui.label(&t.text);
-                            if ui.small_button("✕").clicked() {
+                            if ui.small_button("×").clicked() {
                                 dismiss = Some(i);
                             }
                         });
@@ -880,6 +882,47 @@ impl eframe::App for App {
         // Keep the slow-drive spinner animating.
         if self.tabs.iter().any(|t| t.panes.iter().any(|p| p.loading)) {
             ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    /// Text fields still get Cut/Copy/Paste (see `clipboard_shortcuts`).
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if !ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let mut clip = None;
+        for ev in &mut raw.events {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers: m,
+                ..
+            } = *ev
+            else {
+                continue;
+            };
+            let ctrl = m.command && !m.alt;
+            let shift_only = m.shift && !m.command && !m.alt;
+            *ev = match key {
+                egui::Key::C if ctrl && !m.shift => egui::Event::Copy,
+                egui::Key::Insert if ctrl => egui::Event::Copy,
+                egui::Key::X if ctrl && !m.shift => egui::Event::Cut,
+                egui::Key::V if ctrl && !m.shift => {
+                    let c = clip.get_or_insert_with(|| self.clip());
+                    match c.get_text() {
+                        Some(t) => egui::Event::Paste(t.replace("\r\n", "\n")),
+                        None => continue,
+                    }
+                }
+                egui::Key::Insert if shift_only => {
+                    let c = clip.get_or_insert_with(|| self.clip());
+                    match c.get_text() {
+                        Some(t) => egui::Event::Paste(t.replace("\r\n", "\n")),
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
         }
     }
 

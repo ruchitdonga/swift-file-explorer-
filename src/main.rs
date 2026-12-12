@@ -112,6 +112,10 @@ fn main() {
         multisampling: 0,
         depth_buffer: 0,
         stencil_buffer: 0,
+        // Ctrl+C/X/V must reach the file list as keys (files on the
+        // clipboard have no text, so egui would drop Ctrl+V). Text fields
+        // get the clipboard events from App::raw_input_hook instead.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     let opts = app::Options {

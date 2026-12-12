@@ -83,7 +83,10 @@ pub fn type_ahead(pane: &mut Pane, text: &str) {
 impl App {
     /// Global and list shortcuts. Text fields keep their own keys.
     pub(super) fn handle_keys(&mut self, ctx: &egui::Context) {
-        let typing = ctx.egui_wants_keyboard_input();
+        if self.ops.modal() {
+            return; // the dialog handles its own keys
+        }
+        let typing = ctx.egui_wants_keyboard_input() || self.ops.rename.is_some();
         let (events, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
         let cmd = |m: &Modifiers| m.command && !m.alt;
         for ev in events {
@@ -220,6 +223,9 @@ impl App {
     }
 
     pub(super) fn escape(&mut self) {
+        if self.ops.menu.take().is_some() || self.ops.drag.take().is_some() {
+            return;
+        }
         if self.pathbar.editing {
             self.pathbar.editing = false;
             return;
