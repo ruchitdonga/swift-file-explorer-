@@ -81,6 +81,10 @@ pub enum Cmd {
     MoreOptions,
     MapDrive,
     DisconnectDrive,
+    RotateRight,
+    RotateLeft,
+    SetWallpaper,
+    Mount,
 }
 
 pub enum Dialog {
@@ -504,6 +508,62 @@ impl App {
                 );
             }
             Cmd::Compress | Cmd::Restore | Cmd::EmptyBin => {}
+            Cmd::RotateRight | Cmd::RotateLeft => {
+                let cw = matches!(cmd, Cmd::RotateRight);
+                let imgs: Vec<PathBuf> = sel
+                    .into_iter()
+                    .filter(|p| {
+                        p.extension()
+                            .is_some_and(|e| crate::fs::image_ops::can_rotate(&e.to_string_lossy()))
+                    })
+                    .collect();
+                if !imgs.is_empty() {
+                    let title = format!("Rotating {}", plural(imgs.len()));
+                    self.spawn_op(title, JMode::Record, After::Nothing, move |p, c, _| {
+                        crate::fs::ops::run_rotate(&imgs, cw, p, c)
+                    });
+                }
+            }
+            Cmd::SetWallpaper => {
+                if let Some(img) = sel.into_iter().next() {
+                    let out = self.out.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("wallpaper".into())
+                        .spawn(move || {
+                            let (k, m) = match crate::platform::set_wallpaper(&img) {
+                                Ok(()) => (ToastKind::Info, "Desktop background set".to_string()),
+                                Err(e) => (
+                                    ToastKind::Error,
+                                    format!("Could not set the desktop background: {e}"),
+                                ),
+                            };
+                            out.send(Msg::Toast(k, m));
+                        });
+                }
+            }
+            Cmd::Mount => {
+                if let Some(img) = sel.into_iter().next() {
+                    let out = self.out.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("mount".into())
+                        .spawn(move || {
+                            let m = match crate::platform::mount_image(&img) {
+                                Ok(Some(at)) => (
+                                    ToastKind::Info,
+                                    format!("Mounted {} at {}", file_name(&img), at.display()),
+                                ),
+                                Ok(None) => {
+                                    (ToastKind::Info, format!("Mounted {}", file_name(&img)))
+                                }
+                                Err(e) => (
+                                    ToastKind::Error,
+                                    format!("Could not mount {}: {e}", file_name(&img)),
+                                ),
+                            };
+                            out.send(Msg::Toast(m.0, m.1));
+                        });
+                }
+            }
             Cmd::MoreOptions => {
                 let items = if sel.is_empty() {
                     self.target_dir().into_iter().collect()
@@ -1094,6 +1154,19 @@ impl App {
                 .get(*i as usize)
                 .is_some_and(|e| crate::fs::archive::is_zip(&e.name))
         });
+        let ent = |i: &u32| p.list.entries.get(*i as usize);
+        let local_file = |e: &crate::model::Entry| {
+            e.flags & (crate::model::flags::DIR | crate::model::flags::CLOUD) == 0
+        };
+        let all_rotatable = n > 0
+            && sel.iter().all(|i| {
+                ent(i).is_some_and(|e| local_file(e) && crate::fs::image_ops::can_rotate(e.ext()))
+            });
+        let single_image = n == 1
+            && ent(&sel[0]).is_some_and(|e| local_file(e) && crate::thumbs::can_thumb(e.ext()));
+        let single_disk = n == 1
+            && ent(&sel[0])
+                .is_some_and(|e| local_file(e) && crate::platform::is_disk_image(e.ext()));
         let in_folder = self.target_dir().is_some();
         let recycle = p.loc == Location::RecycleBin;
         let (can_undo, can_redo) = (
@@ -1146,6 +1219,19 @@ impl App {
                             item(ui, "Extract all", "", Cmd::Extract, true);
                         }
                         item(ui, "Compress to ZIP", "", Cmd::Compress, true);
+                        if single_disk {
+                            item(ui, "Mount", "", Cmd::Mount, true);
+                        }
+                        if all_rotatable || single_image {
+                            ui.separator();
+                        }
+                        if all_rotatable {
+                            item(ui, "Rotate right", "", Cmd::RotateRight, true);
+                            item(ui, "Rotate left", "", Cmd::RotateLeft, true);
+                        }
+                        if single_image {
+                            item(ui, "Set as desktop background", "", Cmd::SetWallpaper, true);
+                        }
                         ui.separator();
                         item(
                             ui,

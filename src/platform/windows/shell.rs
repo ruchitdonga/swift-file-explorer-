@@ -410,3 +410,98 @@ pub fn disconnect_drive_dialog(owner: isize) -> Result<(), String> {
         e => Err(format!("Could not disconnect (error {e})")),
     }
 }
+
+/// Set the desktop wallpaper (an explicit menu click only). Windows
+/// stores the choice under HKCU\Control Panel\Desktop\Wallpaper itself.
+pub fn set_wallpaper(file: &Path) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
+    };
+    let s = file.to_string_lossy();
+    let plain = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let mut wide: Vec<u16> = plain.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated buffer that outlives the call.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            Some(wide.as_mut_ptr().cast()),
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        )
+    }
+    .map_err(|e| e.message())
+}
+
+/// Mount an ISO (read-only) or VHD/VHDX like Explorer's "Mount". Returns
+/// the new drive root when one appears within a few seconds.
+pub fn mount_image(file: &Path) -> Result<Option<PathBuf>, String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+    use windows::Win32::Storage::Vhd::{
+        ATTACH_VIRTUAL_DISK_FLAG_PERMANENT_LIFETIME, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY,
+        AttachVirtualDisk, OPEN_VIRTUAL_DISK_FLAG_NONE, OpenVirtualDisk,
+        VIRTUAL_DISK_ACCESS_ATTACH_RO, VIRTUAL_DISK_ACCESS_ATTACH_RW, VIRTUAL_DISK_ACCESS_GET_INFO,
+        VIRTUAL_STORAGE_TYPE, VIRTUAL_STORAGE_TYPE_DEVICE_ISO, VIRTUAL_STORAGE_TYPE_DEVICE_VHD,
+        VIRTUAL_STORAGE_TYPE_DEVICE_VHDX, VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT,
+    };
+    let ext = file
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let (dev, iso) = match ext.as_str() {
+        "iso" | "img" => (VIRTUAL_STORAGE_TYPE_DEVICE_ISO, true),
+        "vhd" => (VIRTUAL_STORAGE_TYPE_DEVICE_VHD, false),
+        "vhdx" => (VIRTUAL_STORAGE_TYPE_DEVICE_VHDX, false),
+        _ => return Err("Not a disk image".into()),
+    };
+    let vst = VIRTUAL_STORAGE_TYPE {
+        DeviceId: dev,
+        VendorId: VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT,
+    };
+    let path = windows::core::HSTRING::from(file.as_os_str());
+    let access = if iso {
+        VIRTUAL_DISK_ACCESS_ATTACH_RO
+    } else {
+        VIRTUAL_DISK_ACCESS_ATTACH_RW
+    };
+    // SAFETY: plain Win32 calls; the handle is closed on every path.
+    unsafe {
+        let before = GetLogicalDrives();
+        let mut h = HANDLE::default();
+        let r = OpenVirtualDisk(
+            &vst,
+            &path,
+            access | VIRTUAL_DISK_ACCESS_GET_INFO,
+            OPEN_VIRTUAL_DISK_FLAG_NONE,
+            None,
+            &mut h,
+        );
+        if r.0 != 0 {
+            return Err(windows::core::Error::from(r.to_hresult()).message());
+        }
+        let mut flags = ATTACH_VIRTUAL_DISK_FLAG_PERMANENT_LIFETIME;
+        if iso {
+            flags |= ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY;
+        }
+        let r = AttachVirtualDisk(h, None, flags, 0, None, None);
+        let _ = CloseHandle(h);
+        if r.0 != 0 {
+            let msg = windows::core::Error::from(r.to_hresult()).message();
+            return Err(if iso {
+                msg
+            } else {
+                format!("{msg} (mounting a VHD needs administrator rights)")
+            });
+        }
+        // The volume shows up asynchronously.
+        for _ in 0..30 {
+            let new = GetLogicalDrives() & !before;
+            if new != 0 {
+                let letter = (b'A' + new.trailing_zeros() as u8) as char;
+                return Ok(Some(PathBuf::from(format!("{letter}:\\"))));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Ok(None)
+    }
+}

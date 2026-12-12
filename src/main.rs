@@ -6,6 +6,7 @@
 mod app;
 mod fs;
 mod jobs;
+mod meta;
 mod model;
 mod msg;
 mod platform;

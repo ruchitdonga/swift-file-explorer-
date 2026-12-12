@@ -112,7 +112,7 @@ impl App {
                 self.refresh();
             }
             let search_w = 260.0_f32.min(ui.available_width() * 0.30);
-            let right_w = 5.0 * 34.0 + 12.0;
+            let right_w = 7.0 * 34.0 + 12.0;
             let path_w = (ui.available_width() - search_w - right_w - 12.0).max(100.0);
             ui.allocate_ui(vec2(path_w, 28.0), |ui| self.path_bar(ui));
             ui.allocate_ui(vec2(search_w, 28.0), |ui| self.search_box(ui));
@@ -141,11 +141,18 @@ impl App {
                     self.set_view(v);
                 }
             }
+            let sort_btn = glyph_button(ui, Glyph::Sort, true, "Sort, group and show");
+            egui::Popup::menu(&sort_btn)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.view_menu(ui));
             if glyph_button(ui, Glyph::Preview, true, "Preview pane (Alt+P)").clicked() {
                 self.toggle_preview();
             }
             if glyph_button(ui, Glyph::Dual, true, "Dual pane (F3)").clicked() {
                 self.toggle_dual();
+            }
+            if glyph_button(ui, Glyph::Settings, true, "Settings").clicked() {
+                self.settings_ui.open = !self.settings_ui.open;
             }
         });
         ui.add_space(2.0);

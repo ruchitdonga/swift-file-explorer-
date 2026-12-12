@@ -223,6 +223,11 @@ impl Pane {
 
     fn apply_folder_view(&mut self, settings: &Settings) {
         self.collapsed.clear();
+        if self.loc == Location::Gallery {
+            self.view = ViewMode::Grid;
+            self.group = GroupBy::Modified;
+            return;
+        }
         if let Some(p) = self.loc.path() {
             if let Some(v) = settings.folder_view(p) {
                 self.view = v.view;
@@ -324,6 +329,24 @@ impl Pane {
         self.rows.clear();
         self.groups.clear();
         self.trash = None;
+        if self.loc == Location::Gallery {
+            // Every picture under the Pictures folder, newest first.
+            let root = directories::UserDirs::new()
+                .and_then(|u| {
+                    u.picture_dir()
+                        .map(Path::to_path_buf)
+                        .or_else(|| Some(u.home_dir().join("Pictures")))
+                })
+                .unwrap_or_else(|| PathBuf::from("Pictures"));
+            let mut q = Query::new("");
+            q.kind = search::KindFilter::Image;
+            self.start_search(q, root, false, out);
+            self.sort = SortSpec {
+                key: SortKey::Modified,
+                ascending: false,
+            };
+            return;
+        }
         if self.loc == Location::RecycleBin {
             self.list = Listing::default();
             let (generation, cancel) = self.list_job.start();
