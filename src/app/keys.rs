@@ -204,6 +204,9 @@ impl App {
 
     /// Enter: open the selection (folders navigate, files open).
     pub(super) fn open_selection(&mut self) {
+        if self.pane().loc == super::pane::Location::RecycleBin {
+            return;
+        }
         let id = self.pane().id;
         let mut sel = self.pane().selected();
         if sel.is_empty()

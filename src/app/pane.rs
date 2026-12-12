@@ -146,6 +146,8 @@ pub struct Pane {
     pub search_text: String,
     /// Last edit of the search box (debounce).
     pub search_dirty_at: Option<Instant>,
+    /// Recycle Bin items, parallel to `list.entries`.
+    pub trash: Option<Arc<Vec<trash::TrashItem>>>,
 }
 
 impl Pane {
@@ -187,6 +189,7 @@ impl Pane {
             search: None,
             search_text: String::new(),
             search_dirty_at: None,
+            trash: None,
         }
     }
 
@@ -320,6 +323,29 @@ impl Pane {
         self.load_ms = None;
         self.rows.clear();
         self.groups.clear();
+        self.trash = None;
+        if self.loc == Location::RecycleBin {
+            self.list = Listing::default();
+            let (generation, cancel) = self.list_job.start();
+            self.loading = true;
+            self.load_started = Instant::now();
+            self.last_batch = self.load_started;
+            let pane = self.id;
+            let out = out.clone();
+            let _ = std::thread::Builder::new()
+                .name("recycle".into())
+                .spawn(move || {
+                    let result = crate::fs::recycle::list();
+                    if !cancel.is_cancelled() {
+                        out.send(Msg::Recycle {
+                            pane,
+                            generation,
+                            result,
+                        });
+                    }
+                });
+            return;
+        }
         let Location::Folder(path) = &self.loc else {
             self.list_job.stop();
             self.list = Listing::default();
@@ -362,6 +388,47 @@ impl Pane {
                 self.resort(out);
             }
         }
+    }
+
+    pub fn on_recycle(
+        &mut self,
+        generation: u64,
+        result: Result<crate::fs::recycle::Listing, String>,
+        out: &Outbox<Msg>,
+    ) {
+        if !self.list_job.is_current(generation) {
+            return;
+        }
+        self.list_job.finish(generation);
+        self.loading = false;
+        self.load_ms = Some(self.load_started.elapsed().as_millis() as u64);
+        match result {
+            Ok(l) => {
+                let n = l.entries.len() as u32;
+                self.list = Listing {
+                    entries: Arc::new(l.entries),
+                    dirs: Arc::new(l.dirs),
+                    order: (0..n).collect(),
+                    ..Default::default()
+                };
+                self.trash = Some(Arc::new(l.items));
+                self.sel.resize(self.list.len());
+            }
+            Err(e) => self.error = Some(e),
+        }
+        self.rows_dirty = true;
+        self.resort(out);
+    }
+
+    /// Selected Recycle Bin items.
+    pub fn selected_trash(&self) -> Vec<trash::TrashItem> {
+        let Some(t) = &self.trash else {
+            return Vec::new();
+        };
+        self.selected()
+            .into_iter()
+            .filter_map(|i| t.get(i as usize).cloned())
+            .collect()
     }
 
     /// Sort the listing with the current spec (inline when small).
@@ -709,6 +776,7 @@ impl Pane {
         self.list_job.stop();
         self.sort_job.stop();
         self.list = Listing::default();
+        self.trash = None;
         self.rows = Vec::new();
         self.groups = Vec::new();
         self.sel = Selection::default();
