@@ -177,6 +177,10 @@ pub struct Settings {
     pub animations: bool,
     /// Whole-drive search through the NTFS index (Windows, administrator).
     pub instant_search: bool,
+    /// Copies and moves run one at a time.
+    pub queue_transfers: bool,
+    /// Re-read copied files and compare hashes.
+    pub verify_copies: bool,
 }
 
 impl Default for Settings {
@@ -204,6 +208,8 @@ impl Default for Settings {
             default_file_manager: false,
             animations: true,
             instant_search: false,
+            queue_transfers: true,
+            verify_copies: false,
         }
     }
 }

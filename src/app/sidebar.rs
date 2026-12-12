@@ -15,6 +15,7 @@ pub enum SideIcon {
     Pinned,
     Trash,
     Kind(Kind),
+    Tag(u8),
 }
 
 fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
@@ -79,6 +80,9 @@ fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
                 CornerRadius::ZERO,
                 c,
             );
+        }
+        SideIcon::Tag(t) => {
+            p.circle_filled(r.center(), 5.5, crate::tags::color(*t));
         }
         SideIcon::Kind(k) => {
             if *k == Kind::Folder {
@@ -255,6 +259,17 @@ impl App {
                     }
                 }
 
+                let tags = crate::tags::tag_counts();
+                if !tags.is_empty() {
+                    section(ui, "Tags");
+                    for (t, n) in tags {
+                        let sel = cur == Location::Tagged(t);
+                        let label = format!("{}  ·  {n}", crate::tags::name(t));
+                        if item(ui, SideIcon::Tag(t), &label, sel).clicked() {
+                            nav = Some(Location::Tagged(t));
+                        }
+                    }
+                }
                 let r = ui.add_space_and(|ui| section_resp(ui, "This PC"));
                 if cfg!(windows) {
                     r.context_menu(|ui| {

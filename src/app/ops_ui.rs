@@ -137,6 +137,8 @@ pub enum Cmd {
     CopyDifferences,
     /// Open the disk usage map for the selected / current folder.
     DiskUsage,
+    /// Find duplicate files under the selected / current folder.
+    FindDuplicates,
 }
 
 pub enum Dialog {
@@ -616,6 +618,23 @@ impl App {
             Cmd::ExtractSelected => {}
             Cmd::Compare => self.toggle_compare(),
             Cmd::CopyDifferences => self.copy_differences(),
+            Cmd::FindDuplicates => {
+                let p = self.pane();
+                let target = p
+                    .selected()
+                    .first()
+                    .and_then(|i| {
+                        p.list
+                            .entries
+                            .get(*i as usize)
+                            .filter(|e| e.is_dir())
+                            .and_then(|_| p.list.path_of(*i))
+                    })
+                    .or_else(|| p.path().map(Path::to_path_buf));
+                if let Some(t) = target {
+                    self.actions.push(Action::Navigate(Location::Duplicates(t)));
+                }
+            }
             Cmd::DiskUsage => {
                 let p = self.pane();
                 let target = p
@@ -675,6 +694,17 @@ impl App {
     }
 
     /// Commands inside the Recycle Bin view.
+    /// Move paths to the Recycle Bin as an undoable operation.
+    pub(super) fn trash_paths(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let title = format!("Moving {} to the Recycle Bin", plural(paths.len()));
+        self.spawn_op(title, JMode::Record, After::Nothing, move |_, _, _| {
+            ops::run_trash(&paths, &OsTrash)
+        });
+    }
+
     /// Where "Extract to" puts files: the other pane's folder in dual-pane
     /// mode, else the archive's own folder.
     fn extract_dest(&self) -> Option<PathBuf> {
@@ -1292,6 +1322,7 @@ impl App {
         let (pane, pos, on_item, opened) = (menu.pane, menu.pos, menu.on_item, menu.frame);
         let apps = menu.apps.clone();
         let mut app_choice: Option<Vec<String>> = None;
+        let mut tag_choice: Option<Option<u8>> = None;
         // Make the menu's pane the focused one.
         let a = self.active;
         if let Some(i) = self.tabs[a].panes.iter().position(|p| p.id == pane) {
@@ -1438,7 +1469,19 @@ impl App {
                         }
                         if single_dir {
                             item(ui, "Disk usage map", "", Cmd::DiskUsage, true);
+                            item(ui, "Find duplicates", "", Cmd::FindDuplicates, true);
                         }
+                        super::toolbar::submenu_row(ui, None, "Tag", 180.0, |ui| {
+                            for t in 0..crate::tags::COLORS.len() as u8 {
+                                if tag_row(ui, t) {
+                                    tag_choice = Some(Some(t));
+                                }
+                            }
+                            ui.separator();
+                            if super::toolbar::menu_row(ui, None, "Remove tag", "", true) {
+                                tag_choice = Some(None);
+                            }
+                        });
                         item(ui, "Open terminal here", "", Cmd::Terminal, true);
                         item(ui, "Properties", "Alt+Enter", Cmd::Properties, true);
                         if cfg!(windows) {
@@ -1451,10 +1494,15 @@ impl App {
                                     );
                                 }
                                 Some(list) if !list.is_empty() => {
-                                    ui.menu_button("More from apps", |ui| {
-                                        ui.set_min_width(240.0);
-                                        app_cmds_ui(ui, list, &mut app_choice);
-                                    });
+                                    super::toolbar::submenu_row(
+                                        ui,
+                                        None,
+                                        "More from apps",
+                                        260.0,
+                                        |ui| {
+                                            app_cmds_ui(ui, list, &mut app_choice);
+                                        },
+                                    );
                                 }
                                 _ => {}
                             }
@@ -1495,8 +1543,21 @@ impl App {
             });
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let away = self.frames > opened && resp.response.clicked_elsewhere();
-        if cmd.is_some() || esc || app_choice.is_some() {
+        if cmd.is_some() || esc || app_choice.is_some() || tag_choice.is_some() {
             self.ops.menu = None;
+        }
+        if let Some(tag) = tag_choice {
+            let paths = self.pane().selected_paths();
+            crate::tags::set_tag(&paths, tag);
+            // Views of tags change with it.
+            let out = self.out.clone();
+            for t in &mut self.tabs {
+                for p in &mut t.panes {
+                    if matches!(p.loc, Location::Tagged(_)) {
+                        p.reload(&out, true);
+                    }
+                }
+            }
         }
         // Clicks inside an open submenu land outside the menu's own area.
         let in_submenu = ctx.any_popup_open();
@@ -1942,7 +2003,10 @@ impl App {
                 let done = pr.done_bytes.load(Ordering::Relaxed);
                 let scanning = pr.scanning.load(Ordering::Relaxed);
                 let paused = pr.paused.load(Ordering::Relaxed);
-                let text = if scanning {
+                let queued = pr.queued.load(Ordering::Relaxed);
+                let text = if queued {
+                    "queued: waiting for the transfer before it".to_string()
+                } else if scanning {
                     "counting files…".to_string()
                 } else if total > 0 {
                     let (speed, eta) = h.speed_eta();
@@ -2046,6 +2110,32 @@ fn created_by(u: &ops::Undo) -> Vec<PathBuf> {
         ops::Undo::Restore(v) => v.clone(),
         _ => Vec::new(),
     }
+}
+
+/// A "Tag" submenu row: coloured dot + colour name.
+fn tag_row(ui: &mut egui::Ui, t: u8) -> bool {
+    let pal = super::theme::pal(ui);
+    let (r, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width().clamp(160.0, 220.0), 28.0),
+        egui::Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, egui::CornerRadius::same(5), pal.hover);
+    }
+    ui.painter().circle_filled(
+        egui::pos2(r.left() + 16.0, r.center().y),
+        5.5,
+        crate::tags::color(t),
+    );
+    ui.painter().text(
+        egui::pos2(r.left() + 34.0, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        crate::tags::name(t),
+        egui::FontId::proportional(14.0),
+        pal.text,
+    );
+    resp.clicked()
 }
 
 /// Icon shown next to a command in menus.

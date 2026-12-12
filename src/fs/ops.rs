@@ -351,8 +351,54 @@ fn remove_tree(p: &Path) -> io::Result<()> {
 
 // ---------------------------------------------------------------- progress
 
+/// Settings › Verify copies: re-read every copied file and compare its
+/// BLAKE3 hash with the source's.
+pub static VERIFY: AtomicBool = AtomicBool::new(false);
+/// Settings › Queue transfers: copies and moves run one at a time.
+pub static QUEUE_ON: AtomicBool = AtomicBool::new(true);
+static QUEUE: Mutex<()> = Mutex::new(());
+
+/// Wait for our turn in the transfer queue (cancellable).
+fn queue_turn(p: &Progress, cancel: &Cancel) -> Option<std::sync::MutexGuard<'static, ()>> {
+    if !QUEUE_ON.load(Ordering::Relaxed) {
+        return None;
+    }
+    p.queued.store(true, Ordering::Relaxed);
+    let g = loop {
+        if cancel.is_cancelled() {
+            break None;
+        }
+        match QUEUE.try_lock() {
+            Ok(g) => break Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => break Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+        }
+    };
+    p.queued.store(false, Ordering::Relaxed);
+    g
+}
+
+/// BLAKE3 of a whole file.
+pub fn hash_file(path: &Path) -> io::Result<blake3::Hash> {
+    let mut f = fs::File::open(crate::fs::paths::long_path(path))?;
+    let mut h = blake3::Hasher::new();
+    let mut buf = vec![0u8; BUF];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize())
+}
+
 #[derive(Default, Debug)]
 pub struct Progress {
+    /// Waiting for an earlier transfer to finish.
+    pub queued: AtomicBool,
     pub total_bytes: AtomicU64,
     pub done_bytes: AtomicU64,
     pub total_files: AtomicU64,
@@ -515,6 +561,8 @@ pub fn copy_file(src: &Path, dst: &Path, p: &Progress, cancel: &Cancel) -> io::R
     let mut r = fs::File::open(crate::fs::paths::long_path(src))?;
     let mut w = fs::File::create(&long_dst)?;
     let mut buf = vec![0u8; BUF.min(md.len().max(4096) as usize)];
+    let verify = VERIFY.load(Ordering::Relaxed);
+    let mut hasher = verify.then(blake3::Hasher::new);
     let res = (|| -> io::Result<()> {
         loop {
             if cancel.is_cancelled() {
@@ -526,9 +574,21 @@ pub fn copy_file(src: &Path, dst: &Path, p: &Progress, cancel: &Cancel) -> io::R
                 break;
             }
             w.write_all(&buf[..n])?;
+            if let Some(h) = &mut hasher {
+                h.update(&buf[..n]);
+            }
             p.done_bytes.fetch_add(n as u64, Ordering::Relaxed);
         }
         w.flush()?;
+        if let Some(h) = &hasher {
+            w.sync_all()?;
+            if hash_file(dst)? != h.finalize() {
+                return Err(io::Error::other(format!(
+                    "Verification failed: the copy of {} differs from the original",
+                    src.display()
+                )));
+            }
+        }
         Ok(())
     })();
     if let Err(e) = res {
@@ -686,6 +746,13 @@ pub fn run_transfer(
     ask: &Asker,
     trasher: &dyn Trasher,
 ) -> OpResult {
+    let _turn = queue_turn(progress, cancel);
+    if cancel.is_cancelled() {
+        return OpResult {
+            cancelled: true,
+            ..Default::default()
+        };
+    }
     scan(sources, progress, cancel);
     let mut cx = Ctx {
         progress,
@@ -1123,6 +1190,22 @@ impl OpHandle {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn verified_copy() {
+        let d = crate::fs::paths::test_dir("verify");
+        let src = d.join("a.bin");
+        std::fs::write(&src, vec![7u8; 300_000]).unwrap();
+        VERIFY.store(true, Ordering::Relaxed);
+        let r = copy_file(&src, &d.join("b.bin"), &Progress::default(), &Cancel::new());
+        VERIFY.store(false, Ordering::Relaxed);
+        assert!(r.is_ok());
+        assert_eq!(
+            hash_file(&src).unwrap(),
+            hash_file(&d.join("b.bin")).unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn rename_rules() {

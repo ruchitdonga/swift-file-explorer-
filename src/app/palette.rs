@@ -180,6 +180,12 @@ impl App {
                 Glyph::Grid,
                 Do::Cmd(Cmd::DiskUsage),
             ),
+            e(
+                "Find duplicate files",
+                "",
+                Glyph::Copy,
+                Do::Cmd(Cmd::FindDuplicates),
+            ),
             e("Batch rename…", "F2", Glyph::Rename, Do::Cmd(Cmd::Rename)),
             e("Settings", "", Glyph::Settings, Do::Settings),
             e("Go to Home", "", Glyph::Up, Do::Go(Location::Home)),

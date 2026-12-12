@@ -137,6 +137,13 @@ impl App {
                             dirty |= ui.checkbox(&mut s.show_extensions, "Show file name extensions").changed();
                             dirty |= ui.checkbox(&mut s.fuzzy_search, "Fuzzy filename search").changed();
                             dirty |= ui.checkbox(&mut s.animations, "Animations").changed();
+                            dirty |= ui
+                                .checkbox(&mut s.queue_transfers, "Queue copies and moves (one at a time)")
+                                .changed();
+                            dirty |= ui
+                                .checkbox(&mut s.verify_copies, "Verify copies (compare checksums)")
+                                .on_hover_text("Re-reads every copied file and compares its BLAKE3 checksum with the original. Slower, but catches bad drives and cables.")
+                                .changed();
                             #[cfg(windows)]
                             {
                                 let r = ui
