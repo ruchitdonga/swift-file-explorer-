@@ -104,3 +104,19 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.inotify]
 opt-level = "s"
+[profile.release.package.image-webp]
+opt-level = "s"
+[profile.release.package.zip]
+opt-level = "s"
+[profile.release.package.toml]
+opt-level = "s"
+[profile.release.package.jiff]
+opt-level = "s"
+[profile.release.package.wayland-client]
+opt-level = "s"
+[profile.release.package.winit]
+opt-level = "s"
+[profile.release.package.read-fonts]
+opt-level = "s"
+[profile.release.package.skrifa]
+opt-level = "s"

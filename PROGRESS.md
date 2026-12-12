@@ -23,11 +23,11 @@
 ## Numbers (M9, Linux container, software GL; details in bench/README.md)
 | Metric | Goal | Result |
 |---|---|---|
-| Cold start (`main()` to first frame with the folder listed) | < 150 ms | 87–104 ms (median 100 ms); 152–186 ms wall clock including process start and exit |
-| Idle RAM, core features (private) | < 40 MB | **36.4 MB** |
-| Idle RAM, everything on (thumbnails, preview, dual pane, 2 tabs, search) | < 60 MB | **41.8 MB** |
+| Cold start (`main()` to first frame with the folder listed) | < 150 ms | 103–150 ms (median 121 ms); 170–222 ms wall clock including process start and exit |
+| Idle RAM, core features (private) | < 40 MB | **37.7 MB** |
+| Idle RAM, everything on (thumbnails, preview, dual pane, 2 tabs, search) | < 60 MB | **43.5 MB** |
 | RAM with the 100k-file folder open | — | 61 MB (includes ~16 MB for the CJK font its names need) |
-| Release binary (Linux x86-64) | < 15 MB | 13.6 MB |
+| Release binary (Linux x86-64) | < 15 MB | 14.8 MB (with audio, 7z and RAR; those libraries are size-optimised) |
 | List + sort a 100,000-file folder, warm cache | < 300 ms | 187–213 ms (list ~150 ms, sort ~45 ms) |
 | Same, cold cache | — | 626 ms; rows stream in while it reads, so the first screen shows much sooner |
 | First filename search result, 300k-file tree | < 200 ms | 1–1.5 ms (full scan 95–150 ms) |
