@@ -105,10 +105,80 @@ pub fn file(p: &Painter, r: Rect, kind: Kind, ext: &str) {
 }
 
 pub fn entry(p: &Painter, r: Rect, kind: Kind, ext: &str) {
-    if kind == Kind::Folder {
-        folder(p, r, false);
-    } else {
-        file(p, r, kind, ext);
+    match kind {
+        Kind::Folder => folder(p, r, false),
+        Kind::Archive => archive(p, r, ext),
+        _ => file(p, r, kind, ext),
+    }
+}
+
+/// An archive: an amber package with a zipper down the middle.
+pub fn archive(p: &Painter, r: Rect, ext: &str) {
+    let w = r.width();
+    let h = r.height();
+    let body = Rect::from_min_max(
+        pos2(r.left() + w * 0.14, r.top() + h * 0.08),
+        pos2(r.right() - w * 0.14, r.bottom() - h * 0.06),
+    );
+    let fill = Color32::from_rgb(0xE3, 0xA5, 0x3B);
+    let dark = Color32::from_rgb(0x8A, 0x5A, 0x14);
+    let lid = Color32::from_rgb(0xC9, 0x8A, 0x26);
+    let rad = CornerRadius::same(if w >= 28.0 { 3 } else { 1 });
+    p.rect(
+        body,
+        rad,
+        fill,
+        Stroke::new(1.0, dark),
+        egui::StrokeKind::Inside,
+    );
+    // Lid band.
+    let lid_h = body.height() * 0.16;
+    p.rect_filled(
+        Rect::from_min_max(
+            body.min + vec2(1.0, 1.0),
+            pos2(body.right() - 1.0, body.top() + lid_h),
+        ),
+        CornerRadius::ZERO,
+        lid,
+    );
+    // Zipper teeth, alternating either side of the centre line.
+    let cx = body.center().x;
+    let tooth_w = (w * 0.09).max(2.0);
+    let tooth_h = (h * 0.045).max(1.0);
+    let zip_end = body.top() + body.height() * if w >= 28.0 { 0.52 } else { 0.62 };
+    let mut y = body.top() + 1.0;
+    let mut left = true;
+    while y + tooth_h <= zip_end {
+        let x0 = if left { cx - tooth_w } else { cx };
+        p.rect_filled(
+            Rect::from_min_size(pos2(x0, y), vec2(tooth_w, tooth_h)),
+            CornerRadius::ZERO,
+            dark,
+        );
+        y += tooth_h * 1.6;
+        left = !left;
+    }
+    // Pull tab.
+    let tab = Rect::from_center_size(
+        pos2(cx, zip_end + h * 0.06),
+        vec2((w * 0.16).max(3.0), (h * 0.12).max(3.0)),
+    );
+    p.rect(
+        tab,
+        CornerRadius::same(1),
+        Color32::from_rgb(0xF5, 0xF0, 0xE6),
+        Stroke::new(1.0, dark),
+        egui::StrokeKind::Inside,
+    );
+    if w >= 28.0 && !ext.is_empty() {
+        let txt: String = ext.chars().take(4).collect::<String>().to_uppercase();
+        p.text(
+            pos2(cx, body.bottom() - body.height() * 0.14),
+            egui::Align2::CENTER_CENTER,
+            txt,
+            egui::FontId::proportional((h * 0.15).clamp(7.0, 20.0)),
+            Color32::from_rgb(0x4A, 0x2E, 0x06),
+        );
     }
 }
 

@@ -1078,8 +1078,7 @@ fn draw_sysicon(
     i: u32,
     large: bool,
 ) -> bool {
-    // Grid view keeps the crisp painted icons (system icons are 32 px).
-    if !sysicons::SysIcons::ENABLED || large {
+    if !sysicons::SysIcons::ENABLED {
         return false;
     }
     let Some(e) = pane.list.entries.get(i as usize) else {
@@ -1091,7 +1090,13 @@ fn draw_sysicon(
     let Some(t) = icons.get(ctx, e, &path, large) else {
         return false;
     };
-    let side = r.width().min(16.0);
+    // Small icons at 16 px; big ones at their real size up to 72 px
+    // (Grid view), so a 48 px-only icon stays crisp.
+    let side = if large {
+        t.resolution_vec2().x.min(72.0).min(r.width())
+    } else {
+        r.width().min(16.0)
+    };
     let rect = Rect::from_center_size(r.center(), egui::vec2(side, side));
     p.image(
         t.id(),
