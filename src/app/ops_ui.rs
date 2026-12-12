@@ -1178,14 +1178,11 @@ impl App {
             .constrain(true)
             .show(ctx, |ui| {
                 egui::Frame::menu(ui.style()).show(ui, |ui| {
-                    ui.set_width(250.0);
+                    ui.set_width(270.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     let mut item =
                         |ui: &mut egui::Ui, label: &str, short: &str, c: Cmd, on: bool| {
-                            let b = egui::Button::new(label)
-                                .shortcut_text(short)
-                                .frame(false)
-                                .min_size(vec2(250.0, 22.0));
-                            if ui.add_enabled(on, b).clicked() {
+                            if super::toolbar::menu_row(ui, cmd_glyph(c), label, short, on) {
                                 cmd = Some(c);
                             }
                         };
@@ -1736,6 +1733,31 @@ fn created_by(u: &ops::Undo) -> Vec<PathBuf> {
         ops::Undo::Restore(v) => v.clone(),
         _ => Vec::new(),
     }
+}
+
+/// Icon shown next to a command in menus.
+fn cmd_glyph(c: Cmd) -> Option<super::icons::Glyph> {
+    use super::icons::Glyph as G;
+    Some(match c {
+        Cmd::Cut => G::Cut,
+        Cmd::Copy | Cmd::CopyPath => G::Copy,
+        Cmd::Paste | Cmd::PasteInto => G::Paste,
+        Cmd::Rename => G::Rename,
+        Cmd::Trash | Cmd::DeletePermanent | Cmd::EmptyBin => G::Delete,
+        Cmd::NewFolder => G::NewFolder,
+        Cmd::NewFile => G::Plus,
+        Cmd::Refresh | Cmd::RotateRight => G::Refresh,
+        Cmd::Undo | Cmd::RotateLeft => G::Back,
+        Cmd::Redo => G::Forward,
+        Cmd::SelectAll => G::Grid,
+        Cmd::Properties | Cmd::MoreOptions => G::Settings,
+        Cmd::Restore => G::Up,
+        Cmd::OpenNewTab => G::Plus,
+        Cmd::Extract | Cmd::Compress => G::Group,
+        Cmd::SetWallpaper => G::Preview,
+        Cmd::Open => G::ChevronRight,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

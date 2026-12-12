@@ -385,13 +385,13 @@ impl App {
         }
         let status = self.gdrive_status();
         let (rect, resp) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
         let p = ui.painter_at(rect);
         if resp.hovered() {
-            p.rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            p.rect_filled(rect, 6.0, super::theme::pal(ui).hover);
         }
         let ir = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 8.0, rect.top() + 5.0),
+            egui::pos2(rect.left() + 12.0, rect.top() + 8.0),
             egui::vec2(16.0, 16.0),
         );
         super::icons::drive(&p, ir, crate::platform::DriveKind::Cloud, true);

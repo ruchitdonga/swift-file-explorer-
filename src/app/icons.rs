@@ -252,6 +252,17 @@ pub enum Glyph {
     Details,
     List,
     Grid,
+    Search,
+    Close,
+    Plus,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Delete,
+    NewFolder,
+    ChevronDown,
+    ChevronRight,
     Sort,
     Preview,
     Dual,
@@ -318,6 +329,96 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
                 p.rect_stroke(q, CornerRadius::same(1), s, StrokeKind::Middle);
             }
         }
+        Glyph::Search => {
+            p.circle_stroke(c - vec2(u * 0.2, u * 0.2), u * 0.55, s);
+            p.line_segment([c + vec2(u * 0.2, u * 0.2), c + vec2(u * 0.8, u * 0.8)], s);
+        }
+        Glyph::Close => {
+            p.line_segment([c - vec2(u, u) * 0.6, c + vec2(u, u) * 0.6], s);
+            p.line_segment([c + vec2(-u, u) * 0.6, c + vec2(u, -u) * 0.6], s);
+        }
+        Glyph::Plus => {
+            p.line_segment([c - vec2(u, 0.0), c + vec2(u, 0.0)], s);
+            p.line_segment([c - vec2(0.0, u), c + vec2(0.0, u)], s);
+        }
+        Glyph::Cut => {
+            p.circle_stroke(c + vec2(-u * 0.45, u * 0.55), u * 0.3, s);
+            p.circle_stroke(c + vec2(u * 0.45, u * 0.55), u * 0.3, s);
+            p.line_segment([c + vec2(-u * 0.25, u * 0.3), c + vec2(u * 0.4, -u)], s);
+            p.line_segment([c + vec2(u * 0.25, u * 0.3), c + vec2(-u * 0.4, -u)], s);
+        }
+        Glyph::Copy => {
+            p.rect_stroke(
+                Rect::from_min_size(c + vec2(-u * 0.8, -u * 0.8), vec2(u * 1.1, u * 1.2)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
+            p.rect_stroke(
+                Rect::from_min_size(c + vec2(-u * 0.3, -u * 0.35), vec2(u * 1.1, u * 1.2)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
+        }
+        Glyph::Paste => {
+            p.rect_stroke(
+                Rect::from_center_size(c + vec2(0.0, u * 0.1), vec2(u * 1.5, u * 1.7)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
+            p.rect_filled(
+                Rect::from_center_size(c + vec2(0.0, -u * 0.75), vec2(u * 0.7, u * 0.35)),
+                CornerRadius::same(1),
+                color,
+            );
+        }
+        Glyph::Rename => {
+            p.rect_stroke(
+                Rect::from_center_size(c, vec2(u * 1.9, u * 1.0)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
+            p.line_segment([c + vec2(u * 0.3, -u * 0.8), c + vec2(u * 0.3, u * 0.8)], s);
+        }
+        Glyph::Delete => {
+            p.line_segment([c + vec2(-u, -u * 0.6), c + vec2(u, -u * 0.6)], s);
+            p.line_segment(
+                [c + vec2(-u * 0.3, -u * 0.9), c + vec2(u * 0.3, -u * 0.9)],
+                s,
+            );
+            let body = vec![
+                c + vec2(-u * 0.75, -u * 0.6),
+                c + vec2(-u * 0.55, u),
+                c + vec2(u * 0.55, u),
+                c + vec2(u * 0.75, -u * 0.6),
+            ];
+            p.add(egui::Shape::line(body, s));
+        }
+        Glyph::NewFolder => {
+            folder(
+                p,
+                Rect::from_center_size(c - vec2(u * 0.2, 0.0), vec2(u * 1.8, u * 1.8)),
+                false,
+            );
+            let pc = c + vec2(u * 0.65, u * 0.55);
+            p.circle_filled(pc, u * 0.45, Color32::from_rgb(0x16, 0xA3, 0x4A));
+            let w = Stroke::new(1.4, Color32::WHITE);
+            p.line_segment([pc - vec2(u * 0.25, 0.0), pc + vec2(u * 0.25, 0.0)], w);
+            p.line_segment([pc - vec2(0.0, u * 0.25), pc + vec2(0.0, u * 0.25)], w);
+        }
+        Glyph::ChevronDown => {
+            let w = u * 0.55;
+            p.line_segment([c + vec2(-w, -w * 0.5), c + vec2(0.0, w * 0.5)], s);
+            p.line_segment([c + vec2(0.0, w * 0.5), c + vec2(w, -w * 0.5)], s);
+        }
+        Glyph::ChevronRight => {
+            let w = u * 0.5;
+            p.line_segment([c + vec2(-w * 0.5, -w), c + vec2(w * 0.5, 0.0)], s);
+            p.line_segment([c + vec2(w * 0.5, 0.0), c + vec2(-w * 0.5, w)], s);
+        }
         Glyph::Sort => {
             let x0 = c.x - u * 0.45;
             let x1 = c.x + u * 0.45;
@@ -370,29 +471,81 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
     }
 }
 
-/// A frameless icon button with hover background.
+/// A frameless 32 px icon button with a rounded hover background.
 pub fn glyph_button(ui: &mut egui::Ui, g: Glyph, enabled: bool, tip: &str) -> egui::Response {
+    icon_button(ui, g, enabled, false, tip)
+}
+
+/// Icon button that stays highlighted while `on` (pane toggles).
+pub fn toggle_button(ui: &mut egui::Ui, g: Glyph, on: bool, tip: &str) -> egui::Response {
+    icon_button(ui, g, true, on, tip)
+}
+
+fn icon_button(ui: &mut egui::Ui, g: Glyph, enabled: bool, on: bool, tip: &str) -> egui::Response {
+    let pal = super::theme::pal(ui);
     let sense = if enabled {
         egui::Sense::click()
     } else {
         egui::Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), sense);
-    let v = ui.visuals();
-    if enabled && resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(4), v.widgets.hovered.weak_bg_fill);
+    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 32.0), sense);
+    let r = CornerRadius::same(super::theme::RADIUS);
+    if on {
+        ui.painter().rect_filled(rect, r, pal.selected);
     }
-    let color = if enabled {
-        v.text_color()
+    if enabled && resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(rect, r, pal.pressed);
+    } else if enabled && resp.hovered() {
+        ui.painter().rect_filled(rect, r, pal.hover);
+    }
+    let color = if !enabled {
+        pal.text3.gamma_multiply(0.6)
+    } else if on {
+        pal.accent
     } else {
-        v.weak_text_color().gamma_multiply(0.5)
+        pal.text
     };
     glyph(
         ui.painter(),
-        Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
+        Rect::from_center_size(rect.center(), vec2(20.0, 20.0)),
         g,
         color,
     );
     resp.on_hover_text(tip)
+}
+
+/// A small house (Home).
+pub fn home(p: &Painter, r: Rect, c: Color32) {
+    let s = Stroke::new(1.5, c);
+    let x0 = r.left() + r.width() * 0.18;
+    let x1 = r.right() - r.width() * 0.18;
+    let ym = r.top() + r.height() * 0.45;
+    p.add(egui::Shape::line(
+        vec![
+            pos2(r.left() + 1.0, ym + 1.0),
+            pos2(r.center().x, r.top() + 1.5),
+            pos2(r.right() - 1.0, ym + 1.0),
+        ],
+        s,
+    ));
+    p.add(egui::Shape::line(
+        vec![
+            pos2(x0, ym - 1.0),
+            pos2(x0, r.bottom() - 1.0),
+            pos2(x1, r.bottom() - 1.0),
+            pos2(x1, ym - 1.0),
+        ],
+        s,
+    ));
+    p.rect_filled(
+        Rect::from_min_max(
+            pos2(
+                r.center().x - r.width() * 0.1,
+                r.bottom() - r.height() * 0.38,
+            ),
+            pos2(r.center().x + r.width() * 0.1, r.bottom() - 1.0),
+        ),
+        CornerRadius::same(1),
+        c,
+    );
 }

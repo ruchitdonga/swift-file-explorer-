@@ -90,47 +90,77 @@ fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
     }
 }
 
-/// One clickable sidebar row.
+/// One clickable sidebar row: rounded hover, and an accent pill when
+/// selected (Windows 11 navigation style).
 fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
     let p = ui.painter_at(rect);
-    let v = ui.visuals();
-    if selected {
-        p.rect_filled(
-            rect,
-            CornerRadius::same(4),
-            v.selection.bg_fill.gamma_multiply(0.45),
-        );
-    } else if resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(4), v.widgets.hovered.weak_bg_fill);
-    }
+    row_bg(&p, ui, rect, selected, resp.hovered());
     let ir = Rect::from_min_size(
-        pos2(rect.left() + 8.0, rect.center().y - 8.0),
+        pos2(rect.left() + 12.0, rect.center().y - 8.0),
         vec2(16.0, 16.0),
     );
     paint_side_icon(&p, ir, &icon, ui);
+    let pal = super::theme::pal(ui);
     super::view::paint_text(
         &p,
         Rect::from_min_max(
-            pos2(ir.right() + 8.0, rect.top()),
+            pos2(ir.right() + 10.0, rect.top()),
             pos2(rect.right() - 4.0, rect.bottom()),
         ),
         label,
-        FontId::proportional(13.5),
-        v.text_color(),
+        if selected {
+            super::theme::semibold(14.0)
+        } else {
+            FontId::proportional(14.0)
+        },
+        pal.text,
         false,
     );
     resp
 }
 
+/// Hover / selection background shared by sidebar rows.
+fn row_bg(p: &egui::Painter, ui: &Ui, rect: Rect, selected: bool, hovered: bool) {
+    let pal = super::theme::pal(ui);
+    let r = CornerRadius::same(super::theme::RADIUS);
+    if selected {
+        p.rect_filled(rect, r, if hovered { pal.pressed } else { pal.hover });
+        p.rect_filled(rect, r, pal.hover);
+        let pill = Rect::from_min_size(
+            pos2(rect.left() + 1.0, rect.center().y - 8.0),
+            vec2(3.0, 16.0),
+        );
+        p.rect_filled(pill, CornerRadius::same(2), pal.accent);
+    } else if hovered {
+        p.rect_filled(rect, r, pal.hover);
+    }
+}
+
 fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(8.0);
-    ui.label(egui::RichText::new(title).small().weak());
+    ui.add_space(14.0);
+    section_label(ui, title);
+}
+
+fn section_label(ui: &mut Ui, title: &str) -> egui::Response {
+    let pal = super::theme::pal(ui);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(title)
+                    .font(super::theme::semibold(12.0))
+                    .color(pal.text3),
+            )
+            .sense(egui::Sense::click()),
+        )
+    })
+    .inner
 }
 
 /// Section header that can carry a context menu.
 fn section_resp(ui: &mut Ui, title: &str) -> egui::Response {
-    ui.add(egui::Label::new(egui::RichText::new(title).small().weak()).sense(egui::Sense::click()))
+    section_label(ui, title)
 }
 
 trait SpaceAnd {
@@ -139,7 +169,7 @@ trait SpaceAnd {
 
 impl SpaceAnd for Ui {
     fn add_space_and<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
-        self.add_space(8.0);
+        self.add_space(14.0);
         f(self)
     }
 }
@@ -242,20 +272,12 @@ impl App {
     fn drive_item(&mut self, ui: &mut Ui, d: &DriveInfo, cur: &Location) -> Option<Location> {
         let mut nav = None;
         let sel = cur.path() == Some(d.root.as_path());
-        let h = if d.has_capacity { 44.0 } else { 26.0 };
+        let h = if d.has_capacity { 50.0 } else { 32.0 };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         let p = ui.painter_at(rect);
         let v = ui.visuals().clone();
-        if sel {
-            p.rect_filled(
-                rect,
-                CornerRadius::same(4),
-                v.selection.bg_fill.gamma_multiply(0.45),
-            );
-        } else if resp.hovered() {
-            p.rect_filled(rect, CornerRadius::same(4), v.widgets.hovered.weak_bg_fill);
-        }
-        let ir = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 5.0), vec2(16.0, 16.0));
+        row_bg(&p, ui, rect, sel, resp.hovered());
+        let ir = Rect::from_min_size(pos2(rect.left() + 12.0, rect.top() + 8.0), vec2(16.0, 16.0));
         icons::drive(&p, ir, d.kind, d.google_drive);
         if d.google_drive {
             // Status dot on the icon's corner.
@@ -265,21 +287,25 @@ impl App {
         }
         let eject_w = if d.ejectable() { 22.0 } else { 0.0 };
         let text_r = Rect::from_min_max(
-            pos2(ir.right() + 8.0, rect.top() + 2.0),
-            pos2(rect.right() - 6.0 - eject_w, rect.top() + 24.0),
+            pos2(ir.right() + 8.0, rect.top() + 4.0),
+            pos2(rect.right() - 6.0 - eject_w, rect.top() + 28.0),
         );
         super::view::paint_text(
             &p,
             text_r,
             &d.label,
-            FontId::proportional(13.5),
+            if sel {
+                super::theme::semibold(14.0)
+            } else {
+                FontId::proportional(14.0)
+            },
             v.text_color(),
             false,
         );
         if d.has_capacity && d.total > 0 {
             let bar = Rect::from_min_max(
-                pos2(text_r.left(), rect.top() + 25.0),
-                pos2(rect.right() - 8.0, rect.top() + 30.0),
+                pos2(text_r.left(), rect.top() + 30.0),
+                pos2(rect.right() - 8.0, rect.top() + 34.0),
             );
             p.rect_filled(bar, CornerRadius::same(2), v.widgets.inactive.bg_fill);
             let used = Rect::from_min_max(
@@ -289,7 +315,7 @@ impl App {
             let col = if d.low_space() {
                 Color32::from_rgb(0xDC, 0x26, 0x26)
             } else {
-                Color32::from_rgb(0x25, 0x63, 0xEB)
+                super::theme::pal(ui).accent
             };
             p.rect_filled(used, CornerRadius::same(2), col);
             let txt = format!(
@@ -300,7 +326,7 @@ impl App {
             super::view::paint_text(
                 &p,
                 Rect::from_min_max(
-                    pos2(text_r.left(), rect.top() + 31.0),
+                    pos2(text_r.left(), rect.top() + 36.0),
                     pos2(rect.right() - 6.0, rect.bottom()),
                 ),
                 &txt,
@@ -316,7 +342,7 @@ impl App {
         let mut ejected = false;
         if d.ejectable() {
             let er = Rect::from_center_size(
-                pos2(rect.right() - 16.0, rect.top() + 13.0),
+                pos2(rect.right() - 16.0, rect.top() + 16.0),
                 vec2(20.0, 20.0),
             );
             let eresp = ui.interact(er, ui.scope_id().with(("eject", &d.root)), Sense::click());

@@ -36,49 +36,96 @@ fn parse_mb(s: &str) -> Option<u64> {
 
 impl App {
     pub(super) fn search_box(&mut self, ui: &mut Ui) {
+        use super::icons::{Glyph, glyph};
+        use super::theme;
+        let pal = theme::pal(ui);
         let id = egui::Id::unique(SEARCH_ID);
         let folder = self.pane().loc.title();
-        ui.horizontal(|ui| {
-            let filt_w = 26.0;
-            let mut text = self.pane().search_text.clone();
-            let te = egui::TextEdit::singleline(&mut text)
-                .id(id)
-                .hint_text(format!("Search {folder}"))
-                .desired_width(ui.available_width() - filt_w - 6.0);
-            let resp = ui.add(te);
-            if std::mem::take(&mut self.focus_search) {
-                resp.request_focus();
-            }
-            if resp.changed() {
-                let p = self.pane_mut();
-                p.search_text = text;
-                p.search_dirty_at = Some(Instant::now());
-            }
-            if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.cancel_search();
-            }
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                // Enter searches immediately (skip the debounce).
-                self.pane_mut().search_dirty_at = Some(Instant::now() - DEBOUNCE);
-            }
-            let active = self.search_opts.active()
-                || self.search_opts.whole_drive
-                || self.search_opts.contents;
-            let btn =
-                super::icons::glyph_button(ui, super::icons::Glyph::Group, true, "Search options");
-            if active {
-                ui.painter().circle_filled(
-                    btn.rect.right_top() + egui::vec2(-5.0, 5.0),
-                    3.0,
-                    ui.visuals().selection.bg_fill,
-                );
-            }
-            egui::Popup::menu(&btn)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| {
-                    self.search_options_ui(ui);
-                });
-        });
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+        let focused = ui.memory(|m| m.has_focus(id));
+        let hovered = ui.rect_contains_pointer(rect);
+        let r = egui::CornerRadius::same(theme::RADIUS);
+        ui.painter().rect(
+            rect,
+            r,
+            if focused || hovered {
+                pal.field_hover
+            } else {
+                pal.field
+            },
+            egui::Stroke::new(1.0, pal.field_stroke),
+            egui::StrokeKind::Inside,
+        );
+        if focused {
+            // Fluent focus: accent underline.
+            let line = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 1.0, rect.bottom() - 2.0),
+                egui::pos2(rect.right() - 1.0, rect.bottom()),
+            );
+            ui.painter().rect_filled(
+                line,
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: theme::RADIUS,
+                    se: theme::RADIUS,
+                },
+                pal.accent,
+            );
+        }
+        glyph(
+            ui.painter(),
+            egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 10.0, rect.center().y - 8.0),
+                egui::vec2(16.0, 16.0),
+            ),
+            Glyph::Search,
+            pal.text2,
+        );
+        let mut inner = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + 32.0, rect.top()),
+                    egui::pos2(rect.right() - 2.0, rect.bottom()),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let ui = &mut inner;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let filt_w = 34.0;
+        let mut text = self.pane().search_text.clone();
+        let te = egui::TextEdit::singleline(&mut text)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .min_size(egui::vec2(0.0, 34.0))
+            .align(egui::Align2::LEFT_CENTER)
+            .hint_text(format!("Search {folder}"))
+            .desired_width(ui.available_width() - filt_w - 4.0);
+        let resp = ui.add(te);
+        if std::mem::take(&mut self.focus_search) {
+            resp.request_focus();
+        }
+        if resp.changed() {
+            let p = self.pane_mut();
+            p.search_text = text;
+            p.search_dirty_at = Some(Instant::now());
+        }
+        if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.cancel_search();
+        }
+        if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            // Enter searches immediately (skip the debounce).
+            self.pane_mut().search_dirty_at = Some(Instant::now() - DEBOUNCE);
+        }
+        let active =
+            self.search_opts.active() || self.search_opts.whole_drive || self.search_opts.contents;
+        let btn = super::icons::toggle_button(ui, Glyph::Group, active, "Search options");
+        egui::Popup::menu(&btn)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                self.search_options_ui(ui);
+            });
     }
 
     fn search_options_ui(&mut self, ui: &mut Ui) {

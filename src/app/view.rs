@@ -13,8 +13,8 @@ use eframe::egui::{
 };
 use eframe::epaint::text::{LayoutJob, TextFormat, TextWrapping};
 
-pub const ROW_H: f32 = 24.0;
-pub const HEADER_H: f32 = 26.0;
+pub const ROW_H: f32 = 30.0;
+pub const HEADER_H: f32 = 32.0;
 
 /// Per-pane scrolling / rubber band state.
 pub struct ViewState {
@@ -133,7 +133,7 @@ fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f3
     let others: f32 = cols
         .iter()
         .filter(|c| c.col != Column::Name)
-        .map(|c| c.width)
+        .map(|c| c.width.max(c.col.min_width()))
         .sum();
     let name_w = cols
         .iter()
@@ -145,7 +145,7 @@ fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f3
             let w = if c.col == Column::Name {
                 name_w
             } else {
-                c.width
+                c.width.max(c.col.min_width())
             };
             let r = (c.col, x, x + w);
             x += w;
@@ -172,17 +172,26 @@ fn header(
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::click());
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
-    let text_col = vis.weak_text_color();
-    let line = vis.widgets.noninteractive.bg_stroke;
-    p.line_segment([rect.left_bottom(), rect.right_bottom()], line);
-    let font = FontId::proportional(12.5);
+    let pal = super::theme::pal(ui);
+    let text_col = pal.text2;
+    let line = Stroke::new(1.0, pal.divider);
+    p.line_segment(
+        [
+            rect.left_bottom() + vec2(4.0, -0.5),
+            rect.right_bottom() + vec2(-4.0, -0.5),
+        ],
+        line,
+    );
+    let header_hovered = resp.hovered() || ui.rect_contains_pointer(rect);
+    let font = FontId::proportional(13.0);
     for (i, &(col, x0, x1)) in cols.iter().enumerate() {
         let r = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
         let id = ui.scope_id().with(("col", pane.id, i));
         let cresp = ui.interact(r.shrink2(vec2(3.0, 0.0)), id, Sense::click());
         if cresp.hovered() {
-            p.rect_filled(r, CornerRadius::ZERO, vis.widgets.hovered.weak_bg_fill);
+            p.rect_filled(r.shrink2(vec2(1.0, 4.0)), CornerRadius::same(4), pal.hover);
         }
+        let _ = vis;
         let right = col == Column::Size;
         paint_text(
             &p,
@@ -214,10 +223,12 @@ fn header(
                 actions.push(Action::SortBy(k));
             }
         }
-        p.line_segment(
-            [pos2(x1, rect.top() + 5.0), pos2(x1, rect.bottom() - 5.0)],
-            line,
-        );
+        if header_hovered {
+            p.line_segment(
+                [pos2(x1, rect.top() + 8.0), pos2(x1, rect.bottom() - 8.0)],
+                line,
+            );
+        }
         // Resize handle.
         if col != Column::Path {
             let h = Rect::from_center_size(pos2(x1, rect.center().y), vec2(8.0, HEADER_H));
@@ -417,16 +428,15 @@ fn scroll_into_view(pane: &mut Pane, row: usize, row_h: f32) -> Option<f32> {
 }
 
 fn row_colors(ui: &Ui, selected: bool, hovered: bool, focused_pane: bool) -> Option<Color32> {
-    let v = ui.visuals();
+    let p = super::theme::pal(ui);
     if selected {
-        let c = v.selection.bg_fill;
-        Some(if focused_pane {
-            c.gamma_multiply(0.55)
-        } else {
-            c.gamma_multiply(0.30)
+        Some(match (focused_pane, hovered) {
+            (true, true) => p.selected_hover,
+            (true, false) => p.selected,
+            (false, _) => super::theme::mix(p.content, p.selected, 0.6),
         })
     } else if hovered {
-        Some(v.widgets.hovered.weak_bg_fill)
+        Some(p.hover)
     } else {
         None
     }
@@ -569,16 +579,13 @@ fn row_body(
                 Row::Item(i) => {
                     let selected = pane.sel.contains(i);
                     if let Some(bg) = row_colors(ui, selected, resp.hovered(), focused) {
-                        p.rect_filled(rect.shrink2(vec2(2.0, 1.0)), CornerRadius::same(3), bg);
+                        p.rect_filled(rect.shrink2(vec2(2.0, 1.0)), CornerRadius::same(4), bg);
                     }
                     if focused && pane.cursor == Some(row) {
                         p.rect_stroke(
                             rect.shrink2(vec2(2.0, 1.0)),
                             CornerRadius::same(3),
-                            Stroke::new(
-                                1.0,
-                                ui.visuals().selection.stroke.color.gamma_multiply(0.6),
-                            ),
+                            Stroke::new(1.0, super::theme::pal(ui).accent.gamma_multiply(0.7)),
                             StrokeKind::Inside,
                         );
                     }
@@ -852,7 +859,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     p.rect_stroke(
                         rect,
                         CornerRadius::same(4),
-                        Stroke::new(1.0, ui.visuals().selection.stroke.color.gamma_multiply(0.6)),
+                        Stroke::new(1.0, super::theme::pal(ui).accent.gamma_multiply(0.7)),
                         StrokeKind::Inside,
                     );
                 }

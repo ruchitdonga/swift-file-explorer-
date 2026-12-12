@@ -12,13 +12,14 @@ mod search_ui;
 mod settings_ui;
 mod sidebar;
 mod sysicons;
+mod theme;
 mod toolbar;
 mod view;
 
 use crate::fs::list::ListEvent;
 use crate::msg::{self, Outbox};
 use crate::platform::{self, DriveInfo, UserFolders};
-use crate::settings::{Settings, Theme};
+use crate::settings::Settings;
 use crossbeam_channel::Receiver;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Ui};
 use pane::{Location, Pane};
@@ -204,6 +205,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, opts: Options) -> Self {
         let ctx = cc.egui_ctx.clone();
+        theme::install_fonts(&ctx);
         apply_style(&ctx, &settings);
         let (out, rx) = msg::channel(Some(ctx.clone()));
         spawn_drive_watcher(out.clone());
@@ -728,25 +730,36 @@ impl App {
     }
 
     fn central(&mut self, ui: &mut Ui) {
+        let pal = theme::pal(ui);
         let a = self.active;
         let n = self.tabs[a].panes.len();
         let full = ui.available_rect_before_wrap();
-        let w = (full.width() - (n as f32 - 1.0) * 6.0) / n as f32;
+        let gap = 8.0;
+        let w = (full.width() - (n as f32 - 1.0) * gap) / n as f32;
         for i in 0..n {
             let r = Rect::from_min_size(
-                egui::pos2(full.left() + i as f32 * (w + 6.0), full.top()),
+                egui::pos2(full.left() + i as f32 * (w + gap), full.top()),
                 egui::vec2(w, full.height()),
             );
             let focused = self.tabs[a].focus == i;
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("pane", i)));
-            if n > 1 && focused {
-                child.painter().rect_stroke(
-                    r,
-                    CornerRadius::same(4),
-                    egui::Stroke::new(1.5, child.visuals().selection.bg_fill.gamma_multiply(0.6)),
-                    egui::StrokeKind::Inside,
-                );
-            }
+            // Each pane is a rounded card; in dual mode the focused one
+            // gets an accent outline.
+            let stroke = if n > 1 && focused {
+                egui::Stroke::new(1.5, pal.accent)
+            } else {
+                egui::Stroke::new(1.0, pal.card_stroke)
+            };
+            ui.painter().rect(
+                r,
+                CornerRadius::same(theme::CARD_RADIUS),
+                pal.content,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            let inner = r.shrink2(egui::vec2(6.0, 4.0));
+            let mut child =
+                ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("pane", i)));
+            child.set_clip_rect(r.shrink(1.0));
             // Clicking anywhere in a pane focuses it.
             if child.ui_contains_pointer() && child.input(|i| i.pointer.any_pressed()) {
                 self.tabs[a].focus = i;
@@ -829,103 +842,130 @@ impl App {
     }
 
     fn home_ui(&mut self, ui: &mut Ui) {
+        let pal = theme::pal(ui);
         let mut open_file: Option<PathBuf> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space(6.0);
-                ui.heading("Home");
-                ui.add_space(10.0);
-                ui.label(egui::RichText::new("Quick access").strong());
-                ui.add_space(4.0);
-                let mut tiles: Vec<(String, PathBuf)> = self
-                    .settings
-                    .pinned
-                    .iter()
-                    .map(|p| (Location::Folder(p.clone()).title(), p.clone()))
-                    .collect();
-                for (name, p) in self.user.list() {
-                    if !tiles.iter().any(|(_, t)| *t == p) {
-                        tiles.push((name.to_string(), p));
-                    }
-                }
-                ui.horizontal_wrapped(|ui| {
-                    for (name, p) in tiles {
-                        let (r, resp) =
-                            ui.allocate_exact_size(egui::vec2(120.0, 84.0), egui::Sense::click());
-                        let hovered = resp.hovered();
-                        if hovered {
-                            ui.painter().rect_filled(
-                                r,
-                                CornerRadius::same(6),
-                                ui.visuals().widgets.hovered.weak_bg_fill,
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(18, 14))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Home")
+                                .font(theme::semibold(24.0))
+                                .color(pal.text),
+                        );
+                        ui.add_space(14.0);
+                        home_section(ui, &pal, "Quick access");
+                        let mut tiles: Vec<(String, PathBuf)> = self
+                            .settings
+                            .pinned
+                            .iter()
+                            .map(|p| (Location::Folder(p.clone()).title(), p.clone()))
+                            .collect();
+                        for (name, p) in self.user.list() {
+                            if !tiles.iter().any(|(_, t)| *t == p) {
+                                tiles.push((name.to_string(), p));
+                            }
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                            for (name, p) in tiles {
+                                let (r, resp) = ui.allocate_exact_size(
+                                    egui::vec2(176.0, 64.0),
+                                    egui::Sense::click(),
+                                );
+                                let hovered = resp.hovered();
+                                ui.painter().rect(
+                                    r,
+                                    CornerRadius::same(theme::CARD_RADIUS),
+                                    if hovered { pal.field_hover } else { pal.field },
+                                    egui::Stroke::new(
+                                        1.0,
+                                        if hovered {
+                                            pal.field_stroke
+                                        } else {
+                                            pal.card_stroke
+                                        },
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                                icons::folder(
+                                    ui.painter(),
+                                    Rect::from_min_size(
+                                        egui::pos2(r.left() + 14.0, r.center().y - 14.0),
+                                        egui::vec2(28.0, 28.0),
+                                    ),
+                                    false,
+                                );
+                                let tx = r.left() + 54.0;
+                                view::paint_text(
+                                    ui.painter(),
+                                    Rect::from_min_max(
+                                        egui::pos2(tx, r.top() + 12.0),
+                                        egui::pos2(r.right() - 10.0, r.center().y + 2.0),
+                                    ),
+                                    &name,
+                                    theme::semibold(14.0),
+                                    pal.text,
+                                    false,
+                                );
+                                view::paint_text(
+                                    ui.painter(),
+                                    Rect::from_min_max(
+                                        egui::pos2(tx, r.center().y + 2.0),
+                                        egui::pos2(r.right() - 10.0, r.bottom() - 10.0),
+                                    ),
+                                    &crate::fs::paths::display(&p),
+                                    egui::FontId::proportional(12.0),
+                                    pal.text3,
+                                    false,
+                                );
+                                let resp = resp.on_hover_text(crate::fs::paths::display(&p));
+                                if resp.clicked() {
+                                    self.actions.push(Action::Navigate(Location::Folder(p)));
+                                }
+                            }
+                        });
+                        ui.add_space(22.0);
+                        home_section(ui, &pal, "Recent folders");
+                        if self.settings.recent_folders.is_empty() {
+                            ui.label(
+                                egui::RichText::new("Folders you open appear here.")
+                                    .color(pal.text3),
                             );
                         }
-                        icons::folder(
-                            ui.painter(),
-                            icons::icon_rect(r.translate(egui::vec2(0.0, -10.0)), 44.0),
-                            false,
-                        );
-                        ui.painter().text(
-                            egui::pos2(r.center().x, r.bottom() - 12.0),
-                            egui::Align2::CENTER_CENTER,
-                            &name,
-                            egui::FontId::proportional(13.0),
-                            ui.visuals().text_color(),
-                        );
-                        let resp = resp.on_hover_text(crate::fs::paths::display(&p));
-                        if resp.clicked() {
-                            self.actions.push(Action::Navigate(Location::Folder(p)));
+                        for p in self.settings.recent_folders.iter().take(8) {
+                            let name = Location::Folder(p.clone()).title();
+                            if home_row(ui, &pal, None, &name, &crate::fs::paths::display(p)) {
+                                self.actions
+                                    .push(Action::Navigate(Location::Folder(p.clone())));
+                            }
                         }
-                    }
-                });
-                ui.add_space(14.0);
-                ui.label(egui::RichText::new("Recent folders").strong());
-                ui.add_space(4.0);
-                if self.settings.recent_folders.is_empty() {
-                    ui.weak("Folders you open appear here.");
-                }
-                for p in self.settings.recent_folders.iter().take(12) {
-                    if ui
-                        .add(
-                            egui::Label::new(crate::fs::paths::display(p))
-                                .sense(egui::Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        self.actions
-                            .push(Action::Navigate(Location::Folder(p.clone())));
-                    }
-                }
-                ui.add_space(14.0);
-                ui.label(egui::RichText::new("Recent files").strong());
-                ui.add_space(4.0);
-                if self.settings.recent_files.is_empty() {
-                    ui.weak("Files you open from Swift appear here.");
-                }
-                egui::Grid::new("recent-files")
-                    .num_columns(2)
-                    .spacing(egui::vec2(16.0, 4.0))
-                    .show(ui, |ui| {
+                        ui.add_space(22.0);
+                        home_section(ui, &pal, "Recent files");
+                        if self.settings.recent_files.is_empty() {
+                            ui.label(
+                                egui::RichText::new("Files you open from Swift appear here.")
+                                    .color(pal.text3),
+                            );
+                        }
                         for p in self.settings.recent_files.iter().take(20) {
                             let name = p
                                 .file_name()
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_default();
-                            if ui
-                                .add(egui::Label::new(&name).sense(egui::Sense::click()))
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
+                            let ext = p
+                                .extension()
+                                .map(|e| e.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let folder = p
+                                .parent()
+                                .map(crate::fs::paths::display)
+                                .unwrap_or_default();
+                            if home_row(ui, &pal, Some(&ext), &name, &folder) {
                                 open_file = Some(p.clone());
                             }
-                            ui.weak(
-                                p.parent()
-                                    .map(crate::fs::paths::display)
-                                    .unwrap_or_default(),
-                            );
-                            ui.end_row();
                         }
                     });
             });
@@ -1059,25 +1099,7 @@ fn cloud_of(drives: &[DriveInfo], loc: &Location) -> bool {
 }
 
 pub fn apply_style(ctx: &egui::Context, s: &Settings) {
-    ctx.set_theme(match s.theme {
-        Theme::Dark => egui::ThemePreference::Dark,
-        Theme::Light => egui::ThemePreference::Light,
-        Theme::System => egui::ThemePreference::System,
-    });
-    ctx.set_zoom_factor(s.ui_scale);
-    ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-        style.spacing.button_padding = egui::vec2(6.0, 3.0);
-        style.interaction.tooltip_delay = 0.4;
-        for (ts, font) in style.text_styles.iter_mut() {
-            match ts {
-                egui::TextStyle::Body | egui::TextStyle::Button => font.size = 13.5,
-                egui::TextStyle::Small => font.size = 11.0,
-                egui::TextStyle::Heading => font.size = 20.0,
-                _ => {}
-            }
-        }
-    });
+    theme::apply(ctx, s);
 }
 
 /// Background thread: enumerate drives every few seconds and fetch
@@ -1151,22 +1173,57 @@ impl eframe::App for App {
         self.pump();
         self.handle_keys(&ctx);
         self.search_tick(&ctx);
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            self.tab_bar(ui);
-            self.toolbar(ui);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        let pal = theme::pal_ctx(&ctx);
+        let chrome = egui::Frame::new().fill(pal.chrome);
+        egui::Panel::top("toolbar")
+            .frame(chrome.inner_margin(egui::Margin {
+                left: 8,
+                right: 8,
+                top: 6,
+                bottom: 0,
+            }))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                self.tab_bar(ui);
+                self.toolbar(ui);
+                self.command_bar(ui);
+            });
+        egui::Panel::bottom("status")
+            .frame(chrome.inner_margin(egui::Margin::symmetric(14, 5)))
+            .show_separator_line(false)
+            .show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("sidebar")
+            .frame(chrome.inner_margin(egui::Margin {
+                left: 6,
+                right: 4,
+                top: 0,
+                bottom: 0,
+            }))
+            .show_separator_line(false)
             .resizable(true)
             .default_size(self.settings.sidebar_width)
-            .size_range(140.0..=480.0)
+            .size_range(160.0..=480.0)
             .show(ui, |ui| self.sidebar(ui));
         if self.settings.preview_open {
             egui::Panel::right("preview")
+                .frame(chrome.inner_margin(egui::Margin {
+                    left: 4,
+                    right: 8,
+                    top: 0,
+                    bottom: 0,
+                }))
+                .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .size_range(200.0..=700.0)
-                .show(ui, |ui| self.preview_ui(ui));
+                .show(ui, |ui| {
+                    theme::card_frame(&pal)
+                        .inner_margin(egui::Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            self.preview_ui(ui)
+                        });
+                });
         }
         self.thumbs.pump(&ctx);
         self.meta.pump();
@@ -1175,7 +1232,19 @@ impl eframe::App for App {
         if self.hwnd == 0 {
             self.hwnd = platform::windows::shell::main_window();
         }
-        egui::CentralPanel::default().show(ui, |ui| self.central(ui));
+        let right = if self.settings.preview_open { 4 } else { 8 };
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.chrome)
+                    .inner_margin(egui::Margin {
+                        left: 0,
+                        right,
+                        top: 0,
+                        bottom: 0,
+                    }),
+            )
+            .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);
         self.toasts_ui(&ctx);
@@ -1241,4 +1310,58 @@ impl eframe::App for App {
         // Unmount Google Drive (waits until rclone has stopped).
         self.gdrive.handle = None;
     }
+}
+
+fn home_section(ui: &mut Ui, pal: &theme::Pal, title: &str) {
+    ui.label(
+        egui::RichText::new(title)
+            .font(theme::semibold(15.0))
+            .color(pal.text),
+    );
+    ui.add_space(8.0);
+}
+
+/// A recent-item row: icon, name and a dimmed location. True when clicked.
+fn home_row(ui: &mut Ui, pal: &theme::Pal, ext: Option<&str>, name: &str, detail: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().min(900.0), 36.0),
+        egui::Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(r, CornerRadius::same(theme::RADIUS), pal.hover);
+    }
+    let ir = Rect::from_min_size(
+        egui::pos2(r.left() + 10.0, r.center().y - 9.0),
+        egui::vec2(18.0, 18.0),
+    );
+    match ext {
+        None => icons::folder(ui.painter(), ir, false),
+        Some(e) => icons::entry(ui.painter(), ir, crate::model::kind_of_ext(e), e),
+    }
+    let split = r.left() + 40.0 + (r.width() - 40.0) * 0.38;
+    view::paint_text(
+        ui.painter(),
+        Rect::from_min_max(
+            egui::pos2(r.left() + 40.0, r.top()),
+            egui::pos2(split - 12.0, r.bottom()),
+        ),
+        name,
+        egui::FontId::proportional(14.0),
+        pal.text,
+        false,
+    );
+    view::paint_text(
+        ui.painter(),
+        Rect::from_min_max(
+            egui::pos2(split, r.top()),
+            egui::pos2(r.right() - 10.0, r.bottom()),
+        ),
+        detail,
+        egui::FontId::proportional(13.0),
+        pal.text3,
+        false,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
