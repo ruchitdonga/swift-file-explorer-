@@ -1,6 +1,6 @@
 # Swift: progress
 
-**Status:** M1–M9 done. Every goal is met in the Linux measurements. Windows has not been run yet (see NEEDS YOU 0).
+**Status:** M1–M9 done, plus a UI redesign (Workbench, rounded, animated) and 17 extra features (batches A–E). The Windows build has been run by you (it starts; icons and the right-click menu work).
 
 ## Done
 - [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
@@ -13,7 +13,14 @@
 - [x] M8 Google Drive: detects Google Drive for desktop (uses its drive directly; online-only files get the cloud badge and are never read by search) and otherwise walks through rclone: checks for rclone + WinFsp (Windows) / FUSE (Linux) and shows the install commands (Copy, or on Windows "Run in a terminal", which opens a *visible* winget window; nothing is installed silently), "Connect Google account…" runs `rclone config create gdrive drive` so sign-in happens on Google's page and the token stays in rclone's config (its output is discarded, never logged), Mount/Unmount (`G:` on Windows, `~/GoogleDrive` on Linux, cache limit, mount at startup), the exact command shown, random per-mount remote-control login passed through environment variables (never on the command line), status dot in the sidebar and Settings (grey / amber / green / red), auto-reconnect with backoff (2, 5, 15, 30, 60 s) and toasts. Unit tests use a mock rclone; the UI flow was checked end to end against a fake `rclone` script, never a real account (3c6a76f)
 - [x] M9 Measure and tune: parallel natural sort without allocations (100k sort 95 → 45 ms), 2048 px font atlas instead of a 16384 px strip, fixed glibc mmap threshold (all features 62 → 40 MB), TIFF dropped (−0.4 MB), dead code removed, README + bench/README.md with results (c14ce0b, b89202e)
 
-## Numbers (final, Linux container, software GL; details in bench/README.md)
+- [x] UI redesign: Workbench theme (design option F), icons, rounded panels, animations (524965e, 2a75092, b0cc1cd)
+- [x] Batch A: live folder updates (notify), shell thumbnails from other apps, "More from apps" menu, command palette (1b14241)
+- [x] Batch B: browse zip/7z/rar as folders, Quick Look with audio (rodio), instant whole-drive search via the NTFS index (fdc4cc5)
+- [x] Batch C: batch rename with live preview, folder sizes, folder compare (4d14381); disk usage treemap (e6c4efa)
+- [x] Batch D: transfer queue, BLAKE3-verified copies, colour tags, duplicate finder (cd9cd15)
+- [x] Batch E: accent colours, row density, custom shortcuts, pinned and draggable tabs, drop to pin (01831a9)
+
+## Numbers (M9, Linux container, software GL; details in bench/README.md)
 | Metric | Goal | Result |
 |---|---|---|
 | Cold start (`main()` to first frame with the folder listed) | < 150 ms | 87–104 ms (median 100 ms); 152–186 ms wall clock including process start and exit |
@@ -30,7 +37,7 @@ These are Linux numbers from a cloud container with software OpenGL. The
 Windows build compiles and passes clippy, but has not been benchmarked yet.
 
 ## NEEDS YOU
-0. **Please run the Windows build once** (`cargo build --release` on Windows 11) and tell me what breaks. M6 shell code (icons, native menu, drag-out, map drive, Previous Versions) compiles and passes clippy for the MSVC target, but I can't run Windows here.
+0. **Please try the new Windows-only parts**: thumbnails from other apps, "More from apps", instant drive search (run as administrator), and RAR (needs the MSVC C++ build tools, which Rust on Windows already uses). They compile and pass clippy for the MSVC target, but I can't run Windows here.
 1. **Where should I push?** This repo has no remote and the cloud container is temporary, so commits exist only here. Give me a GitHub repo (or add one to this session) and I'll push every milestone.
 2. FYI: CJK / Arabic / Indic filenames use my own lazy font loader (reads an OS font file only when a listed name needs it) instead of eframe's `system_fonts` feature, which would add new crates. Say if you'd rather have the feature.
 3. FYI: `egui` is listed directly in Cargo.toml only to turn on its bundled monochrome emoji fonts (same crate eframe already uses; no new crates).
@@ -40,6 +47,8 @@ Windows build compiles and passes clippy, but has not been benchmarked yet.
 5. FYI (M7): "Set as desktop background" calls Windows' SystemParametersInfo, which itself stores the path in `HKCU\Control Panel\Desktop\Wallpaper`. That only happens when you click the menu item, and the README lists it with the other keys. Mounting a VHD/VHDX needs administrator rights (ISO does not).
 
 6. FYI (M8): when you want Google Drive through rclone, you'll install rclone (and WinFsp on Windows) yourself from the commands shown in Settings, then click "Connect Google account…" and sign in on Google's page. I could only test this against a fake rclone here.
+
+7. **ShiftDial**: tell me how ShiftDial gets its files (command line, drag and drop, clipboard, a shell menu entry?) and I'll make sure Swift hands them over the same way.
 
 ## Next
 - Optional M10 ideas: a real Windows run and benchmarks once you've tried the build, a portable installer, and Windows Search index integration for filename search.

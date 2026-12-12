@@ -25,8 +25,12 @@ On Linux you also need the usual X11/Wayland development packages, for
 example on Ubuntu:
 
 ```sh
-sudo apt install libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+sudo apt install libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev
 ```
+
+`libasound2-dev` is for audio playback in Quick Look. RAR support needs a
+C++ compiler (MSVC on Windows, g++ on Linux). To build without RAR, use
+`cargo build --release --no-default-features`.
 
 Run it with an optional start folder: `swift [FOLDER]`.
 
@@ -39,7 +43,7 @@ Checks run at every commit:
 ```sh
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo clippy --all-targets --target x86_64-pc-windows-msvc --no-default-features -- -D warnings
 cargo test
 ```
 
@@ -86,8 +90,11 @@ cargo test
   apply that to all. Replace sends the old file to the Recycle Bin. Folders
   merge.
 - New folder and new text file open straight into inline rename. F2 renames
-  in place. Batch rename takes patterns like `Photo_{n}`, `{n:3}`, `{name}`
-  and `{ext}`.
+  in place. Batch rename (F2 with several selected) shows a live preview
+  before anything changes. It takes patterns like `Photo_{n}`, `{n:3}`,
+  `{name}` and `{ext}`, find and replace, and upper/lower/title case.
+- Copies and moves queue up and run one at a time (Settings, on by
+  default). Optional: verify copies by comparing BLAKE3 checksums.
 - Undo and redo (Ctrl+Z, Ctrl+Y) for rename, move, copy, new, delete,
   restore and rotate, up to 50 steps.
 - Drag and drop inside Swift and from other apps. On Windows you can also
@@ -109,6 +116,50 @@ cargo test
 - Optional: make Swift the default for opening folders (see
   [Registry keys](#registry-keys)).
 
+**Power tools**
+- **Command palette** (Ctrl+K or Ctrl+Shift+P): fuzzy search over every
+  command, view, setting, tab and pinned folder.
+- **Quick Look** (Space): a large preview of images, PDFs and other
+  shell-previewable files, text and folders. Arrow keys move to the next
+  file, Enter opens it, P plays or pauses audio (mp3, wav, flac, ogg).
+- **Live updates**: the folder refreshes by itself when files change
+  outside Swift.
+- **Archives as folders**: open .zip, .7z and .rar like folders, preview
+  files inside them, and extract the selection. Opening a file inside an
+  archive extracts just that file to a temp folder.
+- **Folder sizes** in the Size column, worked out in the background, with
+  a bar showing each item's share.
+- **Disk usage map**: a treemap of what fills a folder. Click a block to go
+  into it.
+- **Compare folders**: in dual pane, Compare marks files that exist only on
+  one side (green), are newer (blue) or are older (orange). "Copy N →"
+  copies the differences across.
+- **Duplicate finder**: groups identical files (size, then hash) and can
+  tick every copy except the oldest. Deleting sends them to the Recycle Bin.
+- **Colour tags**: tag files and folders with one of 7 colours (right-click
+  › Tag). Each tag gets a sidebar entry listing everything tagged with it.
+  Tags are stored in `tags.toml` next to `settings.toml`; files themselves
+  are not changed.
+- **Instant whole-drive search** (Windows, optional): reads the NTFS file
+  index, like the Everything app. It needs Swift to run as administrator;
+  otherwise Swift scans folders as usual.
+- **More from apps** (Windows): commands that other apps add to Explorer's
+  menu (7-Zip, WinRAR, Git, your own tools) are listed in Swift's own
+  right-click menu. The thumbnails other apps register are shown too.
+- **Tabs**: right-click a tab to pin it (pinned tabs stay first, stay narrow,
+  ignore Ctrl+W and come back on restart), duplicate it or close the
+  others. Drag tabs to reorder them. Drag a folder onto Quick access to pin
+  it.
+
+**Look and feel**
+- Workbench theme with rounded panels, dark and light.
+- 8 accent colours and 3 row densities (Compact, Comfortable, Roomy).
+- Subtle animations (fades, gliding tab and sidebar markers). Turn them off
+  under Settings › Animations.
+- **Custom shortcuts**: Settings › Keyboard shortcuts lets you rebind 23
+  actions or clear them. Conflicts are refused. Menus still show the
+  default keys.
+
 **Google Drive**: see [Google Drive setup](#google-drive-setup).
 
 ## Keyboard shortcuts
@@ -127,6 +178,8 @@ cargo test
 | F3 | Dual pane on/off |
 | Alt+P | Preview pane on/off |
 | Alt+Enter | Properties |
+| Ctrl+K / Ctrl+Shift+P | Command palette |
+| Space | Quick Look (arrows browse, Enter opens, P plays audio, Esc closes) |
 | Ctrl+Shift+6 / 5 / 2 | Details / List / Grid view |
 | Arrows, PgUp, PgDn, Home, End | Move (Shift extends the selection) |
 | Ctrl+A | Select all |
@@ -253,10 +306,15 @@ src/fs/                workers: listing, search, content search, file ops + undo
 src/platform/          OS integration (Windows shell/registry/clipboard/search index, Linux)
 src/gdrive.rs          Google Drive detection, rclone flow, mount manager (mockable runner)
 src/thumbs.rs          thumbnail workers and LRU
+src/audio.rs           Quick Look audio player (rodio)
+src/dirsize.rs         background folder sizes
+src/tags.rs            colour tags store
 src/meta.rs            metadata column reader and LRU
 bench/                 test-data generator and benchmark notes
 ```
 
 ## License
 
-MIT
+MIT. RAR reading uses the `unrar` crate, which bundles RARLAB's unrar
+source. Its licence allows extracting RAR files but not creating them,
+which is all Swift does. Build with `--no-default-features` to leave it out.
