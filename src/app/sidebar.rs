@@ -97,7 +97,7 @@ fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Respo
     let p = ui.painter_at(rect);
     row_bg(&p, ui, rect, selected, resp.hovered());
     let ir = Rect::from_min_size(
-        pos2(rect.left() + 14.0, rect.center().y - 8.0),
+        pos2(rect.left() + 18.0, rect.center().y - 8.0),
         vec2(16.0, 16.0),
     );
     paint_side_icon(&p, ir, &icon, ui);
@@ -123,15 +123,45 @@ fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Respo
 /// Hover / selection background shared by sidebar rows.
 fn row_bg(p: &egui::Painter, ui: &Ui, rect: Rect, selected: bool, hovered: bool) {
     let pal = super::theme::pal(ui);
+    let pill = rect.shrink2(vec2(6.0, 1.0));
+    let r = CornerRadius::same(super::theme::RADIUS);
+    let hov = super::fx::fade(
+        ui.ctx(),
+        ui.scope_id().with(("sidehov", rect.min.y as i32)),
+        hovered,
+        0.12,
+    );
     if selected {
-        p.rect_filled(rect, CornerRadius::ZERO, pal.button);
-        p.rect_filled(
-            Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
-            CornerRadius::ZERO,
-            pal.accent,
-        );
-    } else if hovered {
-        p.rect_filled(rect, CornerRadius::ZERO, pal.hover);
+        p.rect_filled(pill, r, pal.button);
+        // The accent marker is drawn once per frame where it glides to.
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("swift-side-sel"), Some(pill)));
+    } else if hov > 0.0 {
+        p.rect_filled(pill, r, pal.hover.gamma_multiply(hov));
+    }
+}
+
+/// The selection marker: slides to the selected row.
+fn paint_marker(ui: &Ui) {
+    let pal = super::theme::pal(ui);
+    let Some(target) = ui.ctx().data_mut(|d| {
+        let id = egui::Id::unique("swift-side-sel");
+        let v = d.get_temp::<Option<Rect>>(id).flatten();
+        d.insert_temp::<Option<Rect>>(id, None);
+        v
+    }) else {
+        return;
+    };
+    let y = super::fx::glide(
+        ui.ctx(),
+        super::fx::id("side-marker-y"),
+        target.center().y,
+        0.18,
+    );
+    let m = Rect::from_center_size(pos2(target.left() + 3.0, y), vec2(3.0, 16.0));
+    if ui.clip_rect().contains(m.center()) {
+        ui.painter()
+            .rect_filled(m, CornerRadius::same(2), pal.accent);
     }
 }
 
@@ -260,6 +290,7 @@ impl App {
                     nav = Some(Location::RecycleBin);
                 }
             });
+        paint_marker(ui);
         if let Some(p) = unpin {
             self.settings.pinned.retain(|x| *x != p);
             self.settings_dirty = true;
@@ -277,7 +308,7 @@ impl App {
         let p = ui.painter_at(rect);
         let v = ui.visuals().clone();
         row_bg(&p, ui, rect, sel, resp.hovered());
-        let ir = Rect::from_min_size(pos2(rect.left() + 14.0, rect.top() + 6.0), vec2(16.0, 16.0));
+        let ir = Rect::from_min_size(pos2(rect.left() + 18.0, rect.top() + 6.0), vec2(16.0, 16.0));
         icons::drive(&p, ir, d.kind, d.google_drive);
         if d.google_drive {
             // Status dot on the icon's corner.
@@ -307,7 +338,7 @@ impl App {
                 pos2(text_r.left(), rect.top() + 27.0),
                 pos2(rect.right() - 8.0, rect.top() + 31.0),
             );
-            p.rect_filled(bar, CornerRadius::ZERO, super::theme::pal(ui).field);
+            p.rect_filled(bar, CornerRadius::same(2), super::theme::pal(ui).field);
             let used = Rect::from_min_max(
                 bar.min,
                 pos2(bar.left() + bar.width() * d.used_fraction(), bar.bottom()),
@@ -317,7 +348,7 @@ impl App {
             } else {
                 super::theme::pal(ui).accent
             };
-            p.rect_filled(used, CornerRadius::ZERO, col);
+            p.rect_filled(used, CornerRadius::same(2), col);
             let txt = format!(
                 "{} free of {}",
                 util::fmt_size(d.free),

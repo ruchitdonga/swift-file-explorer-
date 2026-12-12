@@ -31,6 +31,8 @@ enum Content {
 }
 
 pub struct PreviewState {
+    /// When the current content arrived (fade-in).
+    loaded_at: std::time::Instant,
     key: Option<(PathBuf, i64)>,
     content: Content,
     job: JobSlot,
@@ -39,6 +41,7 @@ pub struct PreviewState {
 impl Default for PreviewState {
     fn default() -> Self {
         Self {
+            loaded_at: std::time::Instant::now(),
             key: None,
             content: Content::None,
             job: JobSlot::default(),
@@ -170,6 +173,7 @@ impl App {
             return;
         }
         self.preview.job.finish(generation);
+        self.preview.loaded_at = std::time::Instant::now();
         self.preview.content = match data {
             PreviewData::Image(rgba, size) => {
                 let img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
@@ -258,7 +262,17 @@ impl App {
                 let s = t.resolution_vec2();
                 let w = ui.available_width().min(s.x.max(1.0) * 2.0);
                 let scale = (w / s.x).min(360.0 / s.y.max(1.0));
-                ui.image((t.id(), s * scale));
+                let a = super::fx::progress(
+                    ui.ctx(),
+                    self.preview.loaded_at.elapsed().as_secs_f32(),
+                    0.0,
+                    0.25,
+                );
+                ui.add(
+                    egui::Image::new((t.id(), s * scale))
+                        .corner_radius(8)
+                        .tint(egui::Color32::from_white_alpha((a * 255.0) as u8)),
+                );
             }
             Content::Text(t, more) => {
                 egui::ScrollArea::vertical()

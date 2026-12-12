@@ -135,6 +135,8 @@ pub struct Pane {
     pub cloud_volume: bool,
     pub typeahead: String,
     pub typeahead_at: Instant,
+    /// When this pane last showed a new location (row entrance animation).
+    pub shown_at: Instant,
     /// Width of the grid in columns from the last frame (keyboard nav).
     pub grid_cols: usize,
     /// Visible row range from the last frame (lazy metadata).
@@ -182,6 +184,7 @@ impl Pane {
             cloud_volume: false,
             typeahead: String::new(),
             typeahead_at: now,
+            shown_at: now,
             grid_cols: 1,
             visible: 0..0,
             vs: Default::default(),
@@ -321,6 +324,9 @@ impl Pane {
             }
         }
         self.sort_job.stop();
+        if !keep_selection {
+            self.shown_at = Instant::now();
+        }
         self.sel = Selection::default();
         self.cursor = None;
         self.anchor = None;

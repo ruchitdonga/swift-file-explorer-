@@ -16,31 +16,36 @@ impl App {
         let n = self.tabs.len();
         let room = ui.available_width() - 40.0;
         let tab_w = (room / n as f32 - 2.0).clamp(110.0, 210.0);
+        let mut sel_rect: Option<Rect> = None;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
             for (i, t) in self.tabs.iter().enumerate() {
                 let title = t.pane().loc.title();
                 let sel = i == self.active;
                 let (rect, resp) = ui.allocate_exact_size(vec2(tab_w, 30.0), egui::Sense::click());
                 let painter = ui.painter_at(rect);
                 let hovered = resp.hovered();
+                let hov = super::fx::fade(
+                    ui.ctx(),
+                    ui.scope_id().with(("tabhov", i)),
+                    hovered && !sel,
+                    0.12,
+                );
                 painter.rect_filled(
                     rect,
-                    CornerRadius::ZERO,
+                    CornerRadius::same(8),
                     if sel {
                         pal.chrome
-                    } else if hovered {
-                        theme::mix(pal.gap, pal.chrome, 0.6)
                     } else {
-                        theme::mix(pal.gap, pal.chrome, 0.35)
+                        theme::mix(
+                            theme::mix(pal.gap, pal.chrome, 0.35),
+                            theme::mix(pal.gap, pal.chrome, 0.7),
+                            hov,
+                        )
                     },
                 );
                 if sel {
-                    painter.rect_filled(
-                        Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)),
-                        CornerRadius::ZERO,
-                        pal.accent,
-                    );
+                    sel_rect = Some(rect);
                 }
                 let ir = Rect::from_min_size(
                     egui::pos2(rect.left() + 10.0, rect.center().y - 7.0),
@@ -81,7 +86,7 @@ impl App {
                         )
                         .on_hover_text("Close tab (Ctrl+W)");
                     if cresp.hovered() {
-                        painter.rect_filled(cr, CornerRadius::same(2), pal.hover);
+                        painter.rect_filled(cr, CornerRadius::same(5), pal.hover);
                     }
                     super::icons::glyph(
                         &painter,
@@ -102,9 +107,23 @@ impl App {
                 }
                 resp.on_hover_text(&title);
             }
+            // Accent underline glides to the active tab.
+            if let Some(t) = sel_rect {
+                let x = super::fx::glide(ui.ctx(), super::fx::id("tab-x"), t.left(), 0.2);
+                let w = super::fx::glide(ui.ctx(), super::fx::id("tab-w"), t.width(), 0.2);
+                ui.painter().rect_filled(
+                    Rect::from_min_size(
+                        egui::pos2(x + 12.0, t.bottom() - 3.0),
+                        vec2((w - 24.0).max(8.0), 3.0),
+                    ),
+                    CornerRadius::same(2),
+                    pal.accent,
+                );
+            }
             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::ZERO, pal.hover);
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(8), pal.hover);
             }
             super::icons::glyph(
                 ui.painter(),
@@ -568,20 +587,35 @@ fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Opti
     let (rect, _) = ui.allocate_exact_size(vec2(total, 30.0), egui::Sense::hover());
     let p = ui.painter().clone();
     p.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.field);
+    // The accent block slides to the active choice.
+    let mut x = rect.left();
+    let mut on_x = None;
+    for ((_, on), w) in items.iter().zip(&widths) {
+        if *on {
+            on_x = Some((x, *w));
+        }
+        x += w;
+    }
+    if let Some((ox, ow)) = on_x {
+        let id = ui.scope_id().with(("segslide", items.len()));
+        let gx = super::fx::glide(ui.ctx(), id.with("x"), ox, 0.18);
+        let gw = super::fx::glide(ui.ctx(), id.with("w"), ow, 0.18);
+        p.rect_filled(
+            Rect::from_min_size(egui::pos2(gx, rect.top()), vec2(gw, rect.height())).shrink(2.0),
+            CornerRadius::same(theme::RADIUS - 2),
+            pal.accent,
+        );
+    }
     let mut x = rect.left();
     let mut clicked = None;
     for (i, ((t, on), w)) in items.iter().zip(&widths).enumerate() {
         let r = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(*w, rect.height()));
         let resp = ui.interact(r, ui.scope_id().with(("segt", i, *t)), egui::Sense::click());
-        if *on {
-            p.rect_filled(r.shrink(1.0), CornerRadius::same(1), pal.accent);
-        } else if resp.hovered() {
-            p.rect_filled(r.shrink(1.0), CornerRadius::ZERO, pal.hover);
-        }
-        if i > 0 && !on && !items[i - 1].1 {
-            p.line_segment(
-                [r.left_top(), r.left_bottom()],
-                Stroke::new(1.0, pal.field_stroke),
+        if !on && resp.hovered() {
+            p.rect_filled(
+                r.shrink(2.0),
+                CornerRadius::same(theme::RADIUS - 2),
+                pal.hover,
             );
         }
         p.text(
@@ -657,8 +691,14 @@ fn strip_button(
     };
     let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), sense);
     let p = ui.painter();
-    if enabled && resp.hovered() {
-        p.rect_filled(r, CornerRadius::same(2), pal.hover);
+    let hov = super::fx::fade(
+        ui.ctx(),
+        ui.scope_id().with(("striphov", label)),
+        enabled && resp.hovered(),
+        0.12,
+    );
+    if hov > 0.0 {
+        p.rect_filled(r, CornerRadius::same(5), pal.hover.gamma_multiply(hov));
     }
     let c = if !enabled {
         pal.text3.gamma_multiply(0.55)
@@ -726,7 +766,7 @@ fn row_item(
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), sense);
     let p = ui.painter();
     if enabled && resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(2), pal.hover);
+        p.rect_filled(rect, CornerRadius::same(5), pal.hover);
     }
     let fg = if enabled { pal.text } else { pal.text3 };
     let mut x = rect.left() + 8.0;
