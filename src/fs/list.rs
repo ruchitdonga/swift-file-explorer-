@@ -76,12 +76,42 @@ pub fn entry_for(path: &Path, dir: u32) -> io::Result<Entry> {
 
 /// List `path`, calling `emit` with batches. Returns an error only if the
 /// folder itself cannot be opened. Stops early when cancelled.
+/// `\\server` (no share) -> "\\server".
+pub fn unc_server(path: &Path) -> Option<String> {
+    let s = path.to_string_lossy();
+    let rest = s.strip_prefix("\\\\")?.trim_end_matches('\\');
+    if rest.is_empty() || rest.contains('\\') || rest.starts_with('?') || rest.starts_with('.') {
+        return None;
+    }
+    Some(format!("\\\\{rest}"))
+}
+
 pub fn list_dir(
     path: &Path,
     cloud_volume: bool,
     cancel: &Cancel,
     mut emit: impl FnMut(Vec<Entry>) -> bool,
 ) -> io::Result<()> {
+    // `\\server` alone: list its shares (Windows).
+    #[cfg(windows)]
+    if let Some(server) = unc_server(path) {
+        {
+            let shares =
+                crate::platform::windows::shell::list_shares(&server).map_err(io::Error::other)?;
+            let batch = shares
+                .into_iter()
+                .map(|n| Entry {
+                    name: n.into(),
+                    size: 0,
+                    mtime: 0,
+                    dir: 0,
+                    flags: flags::DIR,
+                })
+                .collect();
+            emit(batch);
+            return Ok(());
+        }
+    }
     let rd = fs::read_dir(path)?;
     let mut batch: Vec<Entry> = Vec::with_capacity(512);
     let mut last = Instant::now();
@@ -171,6 +201,15 @@ pub fn spawn_list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_bare_unc_servers() {
+        assert_eq!(unc_server(Path::new(r"\\nas")).as_deref(), Some(r"\\nas"));
+        assert_eq!(unc_server(Path::new(r"\\nas\")).as_deref(), Some(r"\\nas"));
+        assert_eq!(unc_server(Path::new(r"\\nas\share")), None);
+        assert_eq!(unc_server(Path::new(r"\\?\C:\x")), None);
+        assert_eq!(unc_server(Path::new("/home")), None);
+    }
 
     #[test]
     fn lists_temp_dir_and_cancels() {
