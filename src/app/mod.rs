@@ -1133,6 +1133,9 @@ fn spawn_drive_watcher(out: Outbox<Msg>) {
         });
 }
 
+/// Texture size limit we report to egui (font atlas width).
+const MAX_TEXTURE: usize = 2048;
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -1188,6 +1191,10 @@ impl eframe::App for App {
 
     /// Text fields still get Cut/Copy/Paste (see `clipboard_shortcuts`).
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // egui makes its font atlas as wide as the GPU's largest texture
+        // (16384 px on many drivers: a 16 MB strip in RAM). 2048 is plenty
+        // for UI text and keeps the atlas square and small.
+        raw.max_texture_side = Some(raw.max_texture_side.unwrap_or(MAX_TEXTURE).min(MAX_TEXTURE));
         if !ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -1231,5 +1238,7 @@ impl eframe::App for App {
         if !self.opts.bench_startup {
             self.save_settings(true);
         }
+        // Unmount Google Drive (waits until rclone has stopped).
+        self.gdrive.handle = None;
     }
 }

@@ -190,71 +190,49 @@ pub fn fmt_time_full(t: i64) -> String {
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
-    // Fast path for pure ASCII names, which is nearly every file.
-    if a.is_ascii() && b.is_ascii() {
-        let (mut i, mut j) = (0, 0);
-        while i < ab.len() && j < bb.len() {
-            let (ca, cb) = (ab[i], bb[j]);
-            if ca.is_ascii_digit() && cb.is_ascii_digit() {
-                let si = i;
-                while i < ab.len() && ab[i].is_ascii_digit() {
-                    i += 1;
-                }
-                let sj = j;
-                while j < bb.len() && bb[j].is_ascii_digit() {
-                    j += 1;
-                }
-                let o = cmp_digit_runs(&ab[si..i], &bb[sj..j]);
-                if o != Ordering::Equal {
-                    return o;
-                }
-                continue;
+    // One pass, no allocation. ASCII bytes compare inline; other characters
+    // are decoded only where they occur. Digits are ASCII, so digit runs
+    // always end on a character boundary.
+    let (mut i, mut j) = (0, 0);
+    while i < ab.len() && j < bb.len() {
+        let (ca, cb) = (ab[i], bb[j]);
+        if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let si = i;
+            while i < ab.len() && ab[i].is_ascii_digit() {
+                i += 1;
             }
+            let sj = j;
+            while j < bb.len() && bb[j].is_ascii_digit() {
+                j += 1;
+            }
+            let o = cmp_digit_runs(&ab[si..i], &bb[sj..j]);
+            if o != Ordering::Equal {
+                return o;
+            }
+            continue;
+        }
+        if ca < 0x80 && cb < 0x80 {
             let o = ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase());
             if o != Ordering::Equal {
                 return o;
             }
             i += 1;
             j += 1;
+            continue;
         }
-        return (ab.len() - i).cmp(&(bb.len() - j)).then_with(|| a.cmp(b));
-    }
-    let mut ia = a.chars().peekable();
-    let mut ib = b.chars().peekable();
-    loop {
-        match (ia.peek().copied(), ib.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(ca), Some(cb)) => {
-                if ca.is_ascii_digit() && cb.is_ascii_digit() {
-                    let mut ra = Vec::new();
-                    while let Some(c) = ia.peek().copied().filter(char::is_ascii_digit) {
-                        ra.push(c as u8);
-                        ia.next();
-                    }
-                    let mut rb = Vec::new();
-                    while let Some(c) = ib.peek().copied().filter(char::is_ascii_digit) {
-                        rb.push(c as u8);
-                        ib.next();
-                    }
-                    let o = cmp_digit_runs(&ra, &rb);
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                } else {
-                    let la = ca.to_lowercase().next().unwrap_or(ca);
-                    let lb = cb.to_lowercase().next().unwrap_or(cb);
-                    let o = la.cmp(&lb);
-                    if o != Ordering::Equal {
-                        return o;
-                    }
-                    ia.next();
-                    ib.next();
-                }
-            }
+        let (Some(xa), Some(xb)) = (a[i..].chars().next(), b[j..].chars().next()) else {
+            break;
+        };
+        let la = xa.to_lowercase().next().unwrap_or(xa);
+        let lb = xb.to_lowercase().next().unwrap_or(xb);
+        let o = la.cmp(&lb);
+        if o != Ordering::Equal {
+            return o;
         }
+        i += xa.len_utf8();
+        j += xb.len_utf8();
     }
+    (ab.len() - i).cmp(&(bb.len() - j)).then_with(|| a.cmp(b))
 }
 
 fn cmp_digit_runs(a: &[u8], b: &[u8]) -> Ordering {

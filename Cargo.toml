@@ -16,7 +16,7 @@ opener = "0.9"
 arboard = "3.7"
 trash = "5.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "ico", "tiff"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "ico"] }
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 toml = "1"

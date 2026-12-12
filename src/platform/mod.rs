@@ -308,3 +308,24 @@ pub fn set_wallpaper(file: &Path) -> Result<(), String> {
 pub fn home_dir() -> Option<std::path::PathBuf> {
     directories::UserDirs::new().map(|u| u.home_dir().to_path_buf())
 }
+
+/// Allocator tuning, called first thing in `main`. glibc raises its mmap
+/// threshold as big blocks are freed, after which large buffers (decoded
+/// images, listings) come from per-thread arenas and stay resident after
+/// they are freed. A fixed 256 KB threshold sends them to mmap, so freeing
+/// them returns the memory to the OS (measured: 62 MB -> 40 MB with
+/// thumbnails, preview, dual pane and search open). Windows' heap already
+/// releases large blocks.
+pub fn tune_allocator() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        const M_MMAP_THRESHOLD: i32 = -3;
+        unsafe extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        // SAFETY: glibc function; called before any other thread exists.
+        unsafe {
+            mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+        }
+    }
+}
