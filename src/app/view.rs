@@ -892,7 +892,7 @@ fn cell_text(pane: &Pane, cx: &mut ViewCtx, e: &Entry, i: u32, col: Column) -> S
     }
 }
 
-pub const GRID_CELL: egui::Vec2 = egui::Vec2::new(112.0, 136.0);
+pub const GRID_CELL: egui::Vec2 = egui::Vec2::new(112.0, 144.0);
 
 fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
     let body = ui.available_rect_before_wrap();
@@ -1057,19 +1057,6 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     );
                 }
                 let e = &entries[i as usize];
-                // Type colour: a short rounded bar under the name.
-                p.rect_filled(
-                    Rect::from_center_size(
-                        pos2(rect.center().x, rect.bottom() - 4.0),
-                        vec2(rect.width() * 0.3, 3.0),
-                    ),
-                    CornerRadius::same(2),
-                    if selected && focused {
-                        pal.on_accent
-                    } else {
-                        type_color(e)
-                    },
-                );
                 let solid = selected && focused;
                 let icon = Rect::from_min_size(
                     pos2(rect.center().x - 46.0, rect.top() + 6.0),
@@ -1110,7 +1097,19 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     };
                     job.halign = egui::Align::Center;
                     let g = p.layout_job(job);
+                    let text_h = g.size().y;
                     p.galley(pos2(text_r.center().x, text_r.top()), g, c);
+                    // Type colour: a short rounded bar just under the name
+                    // (one or two lines), never through it.
+                    let y = (text_r.top() + text_h + 4.0).min(rect.bottom() - 2.5);
+                    p.rect_filled(
+                        Rect::from_center_size(
+                            pos2(rect.center().x, y),
+                            vec2(rect.width() * 0.3, 3.0),
+                        ),
+                        CornerRadius::same(2),
+                        if solid { pal.on_accent } else { type_color(e) },
+                    );
                 }
                 row_interact(ui, pane, row, &resp, rect, actions);
                 if e.is_dir() {

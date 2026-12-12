@@ -537,7 +537,39 @@ pub enum Cmd {
 #[derive(Debug, PartialEq)]
 pub enum Event {
     Status(Status),
-    Toast { error: bool, text: String },
+    Toast {
+        error: bool,
+        text: String,
+    },
+    /// Account storage from `rclone about` (bytes).
+    Quota {
+        total: u64,
+        free: u64,
+    },
+}
+
+/// `rclone about <remote>: --json`: read-only, prints only storage numbers.
+pub fn about_args(remote: &str) -> Vec<String> {
+    vec!["about".into(), format!("{remote}:"), "--json".into()]
+}
+
+/// Total and free bytes from `rclone about --json` output. Free falls back
+/// to total - used when the remote does not report it.
+pub fn parse_about(json: &str) -> Option<(u64, u64)> {
+    let num = |key: &str| -> Option<u64> {
+        let at = json.find(&format!("\"{key}\""))?;
+        let rest = json[at + key.len() + 2..]
+            .trim_start()
+            .strip_prefix(':')?
+            .trim_start();
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    let total = num("total")?;
+    let free = num("free").or_else(|| num("used").map(|u| total.saturating_sub(u)))?;
+    (total > 0).then_some((total, free.min(total)))
 }
 
 /// Mount manager state machine. Pure: `step` takes the current facts and
@@ -794,6 +826,7 @@ pub fn spawn_manager(
             // Dropped when this thread ends, which wakes Handle::drop.
             let _done = done_tx;
             let mut m = Manager::default();
+            let mut last_about: Option<Instant> = None;
             loop {
                 let evs = match rx.recv_timeout(Duration::from_secs(2)) {
                     Ok(Cmd::Quit) | Err(RecvTimeoutError::Disconnected) => {
@@ -806,7 +839,24 @@ pub fn spawn_manager(
                             .settings
                             .as_ref()
                             .is_some_and(|s| is_mounted(&mount_target(s)));
-                        m.tick(runner.as_ref(), Instant::now(), mounted)
+                        let mut evs = m.tick(runner.as_ref(), Instant::now(), mounted);
+                        // Real account size, every 10 minutes while mounted:
+                        // the mount itself may report the cache disk's size.
+                        if !mounted {
+                            last_about = None;
+                        } else if last_about.is_none_or(|t| t.elapsed() > Duration::from_secs(600))
+                            && let Some(s) = &m.settings
+                        {
+                            last_about = Some(Instant::now());
+                            let args = about_args(&s.remote);
+                            if let Ok(o) = runner.run(&args, &[], false, Duration::from_secs(30))
+                                && o.ok
+                                && let Some((total, free)) = parse_about(&o.stdout)
+                            {
+                                evs.push(Event::Quota { total, free });
+                            }
+                        }
+                        evs
                     }
                 };
                 for e in evs {
@@ -825,6 +875,21 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn about_json() {
+        let j = r#"{
+    "total": 5497558138880,
+    "used": 4517058138880,
+    "trashed": 1024,
+    "other": 0,
+    "free": 980500000000
+}"#;
+        assert_eq!(parse_about(j), Some((5_497_558_138_880, 980_500_000_000)));
+        assert_eq!(parse_about(r#"{"total":100,"used":30}"#), Some((100, 70)));
+        assert_eq!(parse_about(r#"{"used":30}"#), None);
+        assert_eq!(about_args("gdrive"), ["about", "gdrive:", "--json"]);
+    }
 
     /// Mock rclone: records calls, never runs anything.
     #[derive(Default)]

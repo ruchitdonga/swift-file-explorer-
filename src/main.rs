@@ -7,6 +7,7 @@ mod audio;
 mod dirsize;
 mod fs;
 mod gdrive;
+mod ipc;
 mod jobs;
 mod meta;
 mod model;

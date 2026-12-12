@@ -106,6 +106,8 @@ pub enum Msg {
     Op(ops_ui::OpMsg),
     /// A worker finished something that changed `dir`: refresh panes showing it.
     Changed(Vec<PathBuf>),
+    /// A request from another app over the local control channel.
+    Ipc(crate::ipc::Request),
     /// Path bar resolved a typed folder / file.
     GoTo(PathBuf),
     OpenPath(PathBuf),
@@ -311,6 +313,9 @@ impl App {
             app.open_tab(loc, false);
         }
         app.active = app.active.min(app.tabs.len() - 1);
+        if !app.opts.bench_startup {
+            crate::ipc::serve(app.out.clone(), Msg::Ipc);
+        }
         // "Mount when Swift starts" (the user ticked it): detect, then mount.
         if app.settings.gdrive.configured && app.settings.gdrive.mount_at_startup {
             app.gdrive_detect(true);
@@ -552,6 +557,7 @@ impl App {
                 Msg::Props { generation, info } => self.on_props(generation, info),
                 Msg::Changed(dirs) => changed.extend(dirs),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
+                Msg::Ipc(r) => self.on_ipc(r),
                 Msg::OpenPath(p) => self.open_file(p),
             }
         }
@@ -784,6 +790,47 @@ impl App {
                         ));
                     }
                 });
+        }
+    }
+
+    /// Requests from other apps (see `ipc.rs`).
+    fn on_ipc(&mut self, r: crate::ipc::Request) {
+        let ctx = self.ctx.clone();
+        use crate::ipc::{Request, Snapshot, state_json};
+        match r {
+            Request::State(tx) => {
+                let p = self.pane();
+                let focused = p.focused_entry().and_then(|i| p.list.path_of(i));
+                let snap = Snapshot {
+                    folder: p.path().map(Path::to_path_buf),
+                    focused,
+                    selected: p.selected_paths(),
+                    hwnd: self.hwnd,
+                };
+                let _ = tx.send(state_json(&snap));
+            }
+            Request::Open { path, new_tab } => {
+                let (dir, select) = if path.is_dir() {
+                    (path, None)
+                } else {
+                    match (path.parent(), path.file_name()) {
+                        (Some(d), Some(n)) => {
+                            (d.to_path_buf(), Some(n.to_string_lossy().into_owned()))
+                        }
+                        _ => return,
+                    }
+                };
+                if new_tab {
+                    self.open_tab(Location::Folder(dir), true);
+                } else {
+                    self.navigate(Location::Folder(dir));
+                }
+                if let Some(n) = select {
+                    self.pane_mut().pending_select = vec![n.into()];
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
         }
     }
 

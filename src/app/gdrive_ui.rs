@@ -13,6 +13,8 @@ pub struct GDriveUi {
     pub detecting: bool,
     pub connecting: bool,
     pub handle: Option<gdrive::Handle>,
+    /// Account storage (total, free) from rclone, when mounted with rclone.
+    pub quota: Option<(u64, u64)>,
 }
 
 pub fn dot_color(d: Dot) -> Color32 {
@@ -102,6 +104,7 @@ impl App {
     pub(super) fn on_gdrive_event(&mut self, e: gdrive::Event) {
         match e {
             gdrive::Event::Status(s) => self.gdrive.status = Some(s),
+            gdrive::Event::Quota { total, free } => self.gdrive.quota = Some((total, free)),
             gdrive::Event::Toast { error, text } => self.toast(
                 if error {
                     ToastKind::Error

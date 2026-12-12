@@ -356,12 +356,28 @@ impl App {
 
     fn drive_item(&mut self, ui: &mut Ui, d: &DriveInfo, cur: &Location) -> Option<Location> {
         let mut nav = None;
+        // Google Drive: show the account's real storage (from rclone) rather
+        // than what the mount reports, which can be the cache disk's size.
+        let with_quota;
+        let d = match self.gdrive.quota {
+            Some((total, free)) if d.google_drive => {
+                with_quota = DriveInfo {
+                    total,
+                    free,
+                    has_capacity: true,
+                    ..d.clone()
+                };
+                &with_quota
+            }
+            _ => d,
+        };
         let sel = cur.path() == Some(d.root.as_path());
         let h = if d.has_capacity { 46.0 } else { 28.0 };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         let p = ui.painter_at(rect);
         let v = ui.visuals().clone();
         row_bg(&p, ui, rect, sel, resp.hovered());
+        let mut resp_tip: Option<String> = None;
         let ir = Rect::from_min_size(pos2(rect.left() + 18.0, rect.top() + 6.0), vec2(16.0, 16.0));
         icons::drive(&p, ir, d.kind, d.google_drive);
         if d.google_drive {
@@ -403,17 +419,30 @@ impl App {
                 super::theme::pal(ui).accent
             };
             p.rect_filled(used, CornerRadius::same(2), col);
-            let txt = format!(
+            let full = format!(
                 "{} free of {}",
                 util::fmt_size(d.free),
                 util::fmt_size(d.total)
             );
+            let txt_r = Rect::from_min_max(
+                pos2(text_r.left(), rect.top() + 32.0),
+                pos2(rect.right() - 6.0, rect.bottom()),
+            );
+            // Narrow sidebar: "913 GB / 5.00 TB" so the total is never cut off.
+            let fits = p
+                .layout_no_wrap(full.clone(), FontId::proportional(11.0), Color32::WHITE)
+                .size()
+                .x
+                <= txt_r.width();
+            let txt = if fits {
+                full.clone()
+            } else {
+                format!("{} / {}", util::fmt_size(d.free), util::fmt_size(d.total))
+            };
+            resp_tip = Some(full);
             super::view::paint_text(
                 &p,
-                Rect::from_min_max(
-                    pos2(text_r.left(), rect.top() + 32.0),
-                    pos2(rect.right() - 6.0, rect.bottom()),
-                ),
+                txt_r,
                 &txt,
                 FontId::proportional(11.0),
                 if d.low_space() {
@@ -458,7 +487,11 @@ impl App {
         if resp.clicked() && !ejected {
             nav = Some(Location::Folder(d.root.clone()));
         }
-        resp.on_hover_text(format!("{} ({})", crate::fs::paths::display(&d.root), d.fs));
+        let mut tip = format!("{} ({})", crate::fs::paths::display(&d.root), d.fs);
+        if let Some(t) = resp_tip {
+            tip = format!("{tip}\n{t}");
+        }
+        resp.on_hover_text(tip);
         nav
     }
 
