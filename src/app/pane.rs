@@ -2,6 +2,7 @@
 
 use super::Msg;
 use crate::fs::list::{self, ListEvent};
+use crate::fs::search::{self, Query, SearchEvent, Stats};
 use crate::jobs::JobSlot;
 use crate::model::{self, Entry, Group, GroupBy, Row, Selection, SortCtx, SortKey, SortSpec};
 use crate::msg::Outbox;
@@ -83,6 +84,25 @@ impl Listing {
     }
 }
 
+/// A running or finished search in a pane.
+pub struct SearchState {
+    pub query: Query,
+    pub root: PathBuf,
+    pub job: JobSlot,
+    pub stats: Arc<Stats>,
+    pub started: Instant,
+    pub first_ms: Option<u64>,
+    pub done_ms: Option<u64>,
+    pub dir_index: HashMap<Box<str>, u32>,
+    pub content: bool,
+}
+
+impl SearchState {
+    pub fn running(&self) -> bool {
+        self.job.is_running()
+    }
+}
+
 pub struct Pane {
     pub id: u64,
     pub loc: Location,
@@ -122,6 +142,10 @@ pub struct Pane {
     pub vs: super::view::ViewState,
     /// Entries already checked for fallback-font scripts.
     pub scripts_scanned: usize,
+    pub search: Option<SearchState>,
+    pub search_text: String,
+    /// Last edit of the search box (debounce).
+    pub search_dirty_at: Option<Instant>,
 }
 
 impl Pane {
@@ -160,6 +184,9 @@ impl Pane {
             visible: 0..0,
             vs: Default::default(),
             scripts_scanned: 0,
+            search: None,
+            search_text: String::new(),
+            search_dirty_at: None,
         }
     }
 
@@ -269,6 +296,12 @@ impl Pane {
     /// (Re)load the current location. `keep_selection` remembers selected
     /// names and re-selects them after the reload.
     pub fn reload(&mut self, out: &Outbox<Msg>, keep_selection: bool) {
+        if let Some(s) = &self.search {
+            // Refreshing search results re-runs the search.
+            let (q, root, content) = (s.query.clone(), s.root.clone(), s.content);
+            self.start_search(q, root, content, out);
+            return;
+        }
         if keep_selection {
             let names: Vec<Box<str>> = self
                 .sel
@@ -528,8 +561,151 @@ impl Pane {
         }
     }
 
+    fn clear_search_state(&mut self) {
+        self.search = None;
+        self.search_text.clear();
+        self.search_dirty_at = None;
+    }
+
+    /// Start (or restart) a search; results replace the listing.
+    pub fn start_search(&mut self, query: Query, root: PathBuf, content: bool, out: &Outbox<Msg>) {
+        self.list_job.stop();
+        self.sort_job.stop();
+        let mut job = self.search.take().map(|s| s.job).unwrap_or_default();
+        let (generation, cancel) = job.start();
+        let stats = Arc::new(Stats::default());
+        self.list = Listing {
+            scores: Some(Arc::new(Vec::new())),
+            ..Default::default()
+        };
+        self.scripts_scanned = 0;
+        self.sel = Selection::default();
+        self.cursor = None;
+        self.anchor = None;
+        self.error = None;
+        self.loading = false;
+        self.rows_dirty = true;
+        if query.fuzzy {
+            self.sort = SortSpec {
+                key: SortKey::Relevance,
+                ascending: true,
+            };
+        } else if self.sort.key == SortKey::Relevance {
+            self.sort = SortSpec::default();
+        }
+        let pane = self.id;
+        let send = {
+            let out = out.clone();
+            move |ev| {
+                out.send(Msg::Search {
+                    pane,
+                    generation,
+                    ev,
+                })
+            }
+        };
+        if content {
+            crate::fs::content_search::spawn(
+                root.clone(),
+                query.clone(),
+                cancel,
+                Arc::clone(&stats),
+                send,
+            );
+        } else {
+            search::spawn(
+                root.clone(),
+                query.clone(),
+                cancel,
+                Arc::clone(&stats),
+                send,
+            );
+        }
+        self.search = Some(SearchState {
+            query,
+            root,
+            job,
+            stats,
+            started: Instant::now(),
+            first_ms: None,
+            done_ms: None,
+            dir_index: HashMap::new(),
+            content,
+        });
+    }
+
+    pub fn on_search(&mut self, generation: u64, ev: SearchEvent, out: &Outbox<Msg>) {
+        let Some(s) = &mut self.search else { return };
+        if !s.job.is_current(generation) {
+            return;
+        }
+        match ev {
+            SearchEvent::Batch(hits) => {
+                s.first_ms
+                    .get_or_insert(s.started.elapsed().as_millis() as u64);
+                let dirs = Arc::make_mut(&mut self.list.dirs);
+                let scores = Arc::make_mut(self.list.scores.get_or_insert_with(Default::default));
+                let entries = Arc::make_mut(&mut self.list.entries);
+                for mut h in hits {
+                    let d = match s.dir_index.get(&h.parent) {
+                        Some(&d) => d,
+                        None => {
+                            let d = dirs.len() as u32;
+                            dirs.push(h.parent.clone());
+                            s.dir_index.insert(h.parent, d);
+                            d
+                        }
+                    };
+                    h.entry.dir = d;
+                    let idx = entries.len() as u32;
+                    if let Some(line) = h.line {
+                        self.list.lines.insert(idx, line);
+                    }
+                    entries.push(h.entry);
+                    scores.push(h.score);
+                    self.list.order.push(idx);
+                }
+                self.sel.resize(entries.len());
+                self.rows_dirty = true;
+            }
+            SearchEvent::Done { ms, error } => {
+                s.job.finish(generation);
+                // Measure on the UI clock so it is comparable with first_ms.
+                let _ = ms;
+                s.done_ms = Some(s.started.elapsed().as_millis() as u64);
+                if let Some(e) = error {
+                    self.error = Some(e);
+                }
+                self.resort(out);
+            }
+        }
+    }
+
+    /// Stop a running search, keeping its results. True if one was running.
+    pub fn stop_search(&mut self) -> bool {
+        match &mut self.search {
+            Some(s) if s.running() => {
+                s.job.stop();
+                s.done_ms = Some(s.started.elapsed().as_millis() as u64);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Leave search mode and show the folder again.
+    pub fn end_search(&mut self, out: &Outbox<Msg>) {
+        if self.search.is_none() {
+            return;
+        }
+        self.clear_search_state();
+        self.sort = SortSpec::default();
+        self.reload(out, false);
+    }
+
     /// Free memory held by this pane (closing a tab/pane).
     pub fn release(&mut self) {
+        self.search = None;
         self.list_job.stop();
         self.sort_job.stop();
         self.list = Listing::default();

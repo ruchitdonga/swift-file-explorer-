@@ -1,6 +1,8 @@
 //! Windows integration (cfg(windows) only). All Win32 calls that can block
 //! are invoked from worker threads by the callers.
 
+pub mod search_index;
+
 use super::{DriveInfo, DriveKind};
 use crate::model::flags;
 use std::ffi::OsStr;

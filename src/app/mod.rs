@@ -5,6 +5,7 @@ mod fonts;
 mod icons;
 mod keys;
 mod pane;
+mod search_ui;
 mod sidebar;
 mod toolbar;
 mod view;
@@ -25,6 +26,11 @@ pub enum Msg {
         pane: u64,
         generation: u64,
         ev: ListEvent,
+    },
+    Search {
+        pane: u64,
+        generation: u64,
+        ev: crate::fs::search::SearchEvent,
     },
     Sorted {
         pane: u64,
@@ -148,6 +154,7 @@ pub struct App {
     opts: Options,
     frames: u64,
     focus_search: bool,
+    search_opts: search_ui::SearchOpts,
     /// Script fallback fonts loaded or being loaded (fonts::CJK etc.).
     fonts_requested: u8,
 }
@@ -185,6 +192,7 @@ impl App {
             opts,
             frames: 0,
             focus_search: false,
+            search_opts: Default::default(),
             fonts_requested: 0,
         };
         let mut start_tabs: Vec<Location> = Vec::new();
@@ -346,6 +354,16 @@ impl App {
                         p.on_list(generation, ev, &out);
                     }
                 }
+                Msg::Search {
+                    pane,
+                    generation,
+                    ev,
+                } => {
+                    let out = self.out.clone();
+                    if let Some(p) = self.pane_by_id(pane) {
+                        p.on_search(generation, ev, &out);
+                    }
+                }
                 Msg::Sorted {
                     pane,
                     generation,
@@ -442,11 +460,6 @@ impl App {
     }
 
     pub(super) fn show_properties(&mut self) {}
-
-    /// Cancel a running search; true if there was one.
-    pub(super) fn cancel_search(&mut self) -> bool {
-        false
-    }
 
     pub(super) fn on_key_ops(
         &mut self,
@@ -618,7 +631,9 @@ impl App {
                 }
                 ui.label(s);
             }
-            if p.loading {
+            if p.search.is_some() {
+                self.search_status(ui);
+            } else if p.loading {
                 ui.add(egui::Spinner::new().size(12.0));
                 ui.label(if p.is_slow() {
                     "Waiting for slow drive…"
@@ -663,7 +678,9 @@ impl App {
         let show_hidden = self.settings.show_hidden;
         let show_ext = self.settings.show_extensions;
         let pane = &mut self.tabs[tab].panes[idx];
-        pane.rebuild_rows(show_hidden);
+        let is_search = pane.search.is_some();
+        // Search already filtered hidden files at the walker.
+        pane.rebuild_rows(show_hidden || is_search);
         match pane.loc.clone() {
             Location::Folder(_) => {
                 let type_name =
@@ -675,7 +692,7 @@ impl App {
                     columns: &mut self.settings.columns,
                     show_ext,
                     focused,
-                    is_search: false,
+                    is_search,
                     type_name: &type_name,
                     meta_text: &mut meta_text,
                     draw_icon: &mut draw_icon,
@@ -843,6 +860,7 @@ impl eframe::App for App {
         }
         self.pump();
         self.handle_keys(&ctx);
+        self.search_tick(&ctx);
         egui::Panel::top("toolbar").show(ui, |ui| {
             self.tab_bar(ui);
             self.toolbar(ui);
