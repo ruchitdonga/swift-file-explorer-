@@ -132,6 +132,22 @@ fn section(ui: &mut Ui, title: &str) {
     ui.label(egui::RichText::new(title).small().weak());
 }
 
+/// Section header that can carry a context menu.
+fn section_resp(ui: &mut Ui, title: &str) -> egui::Response {
+    ui.add(egui::Label::new(egui::RichText::new(title).small().weak()).sense(egui::Sense::click()))
+}
+
+trait SpaceAnd {
+    fn add_space_and<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R;
+}
+
+impl SpaceAnd for Ui {
+    fn add_space_and<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
+        self.add_space(8.0);
+        f(self)
+    }
+}
+
 impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         self.settings.sidebar_width = ui.available_width();
@@ -183,7 +199,21 @@ impl App {
                     }
                 }
 
-                section(ui, "This PC");
+                let r = ui.add_space_and(|ui| section_resp(ui, "This PC"));
+                if cfg!(windows) {
+                    r.context_menu(|ui| {
+                        if ui.button("Map network drive…").clicked() {
+                            self.actions
+                                .push(super::Action::Cmd(super::ops_ui::Cmd::MapDrive));
+                            ui.close();
+                        }
+                        if ui.button("Disconnect network drive…").clicked() {
+                            self.actions
+                                .push(super::Action::Cmd(super::ops_ui::Cmd::DisconnectDrive));
+                            ui.close();
+                        }
+                    });
+                }
                 let drives = self.drives.clone();
                 for d in &drives {
                     if let Some(loc) = self.drive_item(ui, d, &cur) {

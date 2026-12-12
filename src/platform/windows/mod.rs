@@ -3,6 +3,7 @@
 
 pub mod clipboard;
 pub mod search_index;
+pub mod shell;
 
 use super::{DriveInfo, DriveKind};
 use crate::model::flags;

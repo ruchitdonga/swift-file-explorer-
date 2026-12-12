@@ -9,6 +9,7 @@ mod pane;
 mod preview;
 mod search_ui;
 mod sidebar;
+mod sysicons;
 mod toolbar;
 mod view;
 
@@ -180,6 +181,9 @@ pub struct App {
     preview: preview::PreviewState,
     props: Option<preview::Props>,
     thumbs: crate::thumbs::Thumbs,
+    sysicons: sysicons::SysIcons,
+    /// Native main window handle (Windows; 0 until found).
+    hwnd: isize,
 }
 
 impl App {
@@ -221,6 +225,8 @@ impl App {
             preview: preview::PreviewState::default(),
             props: None,
             thumbs: crate::thumbs::Thumbs::default(),
+            sysicons: sysicons::SysIcons::default(),
+            hwnd: 0,
         };
         let mut start_tabs: Vec<Location> = Vec::new();
         if let Some(p) = app.opts.start.clone() {
@@ -603,6 +609,17 @@ impl App {
         let _ = std::thread::Builder::new()
             .name("open".into())
             .spawn(move || {
+                // A shortcut to a folder opens the folder here.
+                #[cfg(windows)]
+                if crate::model::ext_of(&path.to_string_lossy()).eq_ignore_ascii_case("lnk") {
+                    crate::platform::com_init();
+                    if let Some(t) = platform::windows::shell::resolve_lnk(&path)
+                        && t.is_dir()
+                    {
+                        out.send(Msg::GoTo(t));
+                        return;
+                    }
+                }
                 if let Err(e) = opener::open(&path) {
                     out.send(Msg::Toast(
                         ToastKind::Error,
@@ -749,9 +766,11 @@ impl App {
                 let mut meta_text = |_: &Pane, _: u32, _: crate::settings::Column| None;
                 let ctx = ui.ctx().clone();
                 let thumbs = &mut self.thumbs;
+                let sysicons = &mut self.sysicons;
                 let mut draw_icon =
                     |p: &egui::Painter, r: Rect, pane: &Pane, i: u32, large: bool| {
                         draw_thumb(thumbs, &ctx, p, r, pane, i, large)
+                            || draw_sysicon(sysicons, &ctx, p, r, pane, i, large)
                     };
                 let cut = |p: &Pane, i: u32| {
                     !cut_set.is_empty() && p.list.path_of(i).is_some_and(|x| cut_set.contains(&x))
@@ -862,6 +881,40 @@ fn draw_thumb(
     let s = t.resolution_vec2();
     let scale = (r.width() / s.x).min(r.height() / s.y).min(1.0);
     let rect = Rect::from_center_size(r.center(), s * scale);
+    p.image(
+        t.id(),
+        rect,
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+    true
+}
+
+/// Windows system icon for the entry (shared per extension).
+fn draw_sysicon(
+    icons: &mut sysicons::SysIcons,
+    ctx: &egui::Context,
+    p: &egui::Painter,
+    r: Rect,
+    pane: &Pane,
+    i: u32,
+    large: bool,
+) -> bool {
+    // Grid view keeps the crisp painted icons (system icons are 32 px).
+    if !sysicons::SysIcons::ENABLED || large {
+        return false;
+    }
+    let Some(e) = pane.list.entries.get(i as usize) else {
+        return false;
+    };
+    let Some(path) = pane.list.path_of(i) else {
+        return false;
+    };
+    let Some(t) = icons.get(ctx, e, &path, large) else {
+        return false;
+    };
+    let side = r.width().min(16.0);
+    let rect = Rect::from_center_size(r.center(), egui::vec2(side, side));
     p.image(
         t.id(),
         rect,
@@ -987,6 +1040,11 @@ impl eframe::App for App {
                 .show(ui, |ui| self.preview_ui(ui));
         }
         self.thumbs.pump(&ctx);
+        self.sysicons.pump(&ctx);
+        #[cfg(windows)]
+        if self.hwnd == 0 {
+            self.hwnd = platform::windows::shell::main_window();
+        }
         egui::CentralPanel::default().show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.toasts_ui(&ctx);

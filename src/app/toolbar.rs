@@ -301,6 +301,11 @@ impl App {
         let _ = std::thread::Builder::new()
             .name("goto".into())
             .spawn(move || {
+                // `\\server` has no metadata but lists its shares.
+                if cfg!(windows) && crate::fs::list::unc_server(&target).is_some() {
+                    out.send(Msg::GoTo(target));
+                    return;
+                }
                 match std::fs::metadata(&target) {
                     Ok(m) if m.is_dir() => out.send(Msg::GoTo(target)),
                     Ok(_) => out.send(Msg::OpenPath(target)),

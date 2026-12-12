@@ -220,3 +220,27 @@ pub fn open_terminal(dir: &Path) -> std::io::Result<()> {
         Err(std::io::Error::other("not supported"))
     }
 }
+
+/// Per-thread COM setup for shell calls (no-op off Windows).
+pub fn com_init() {
+    #[cfg(windows)]
+    windows::shell::com_init();
+}
+
+/// System icon as RGBA (Windows only; `None` elsewhere). Worker only.
+pub fn file_icon(
+    path: &Path,
+    by_ext: bool,
+    is_dir: bool,
+    large: bool,
+) -> Option<(Vec<u8>, [usize; 2])> {
+    #[cfg(windows)]
+    {
+        windows::shell::file_icon(path, by_ext, is_dir, large)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, by_ext, is_dir, large);
+        None
+    }
+}

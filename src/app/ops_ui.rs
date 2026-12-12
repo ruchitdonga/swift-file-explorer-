@@ -77,6 +77,10 @@ pub enum Cmd {
     Compress,
     Restore,
     EmptyBin,
+    /// Windows' own context menu ("Show more options").
+    MoreOptions,
+    MapDrive,
+    DisconnectDrive,
 }
 
 pub enum Dialog {
@@ -131,6 +135,8 @@ pub struct OpsState {
     pub drop_zones: Vec<(u64, Rect, Option<u32>)>,
     clip: Option<Clip>,
     undo_busy: bool,
+    /// Where the custom menu was, for "Show more options".
+    native_menu_at: Option<Pos2>,
 }
 
 impl OpsState {
@@ -331,6 +337,7 @@ impl App {
             Key::Z if ctrl => Cmd::Undo,
             Key::Y if ctrl => Cmd::Redo,
             Key::N if ctrl && m.shift => Cmd::NewFolder,
+            Key::F10 if m.shift && cfg!(windows) => Cmd::MoreOptions,
             _ => return,
         };
         self.run_cmd(ctx, cmd);
@@ -341,7 +348,6 @@ impl App {
             self.recycle_cmd(cmd);
             return;
         }
-        let _ = ctx;
         let sel = self.pane().selected_paths();
         match cmd {
             Cmd::Open => self.open_selection(),
@@ -498,6 +504,21 @@ impl App {
                 );
             }
             Cmd::Compress | Cmd::Restore | Cmd::EmptyBin => {}
+            Cmd::MoreOptions => {
+                let items = if sel.is_empty() {
+                    self.target_dir().into_iter().collect()
+                } else {
+                    sel
+                };
+                let pos = self
+                    .ops
+                    .native_menu_at
+                    .take()
+                    .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
+                    .unwrap_or_default();
+                self.native_menu(ctx, items, pos);
+            }
+            Cmd::MapDrive | Cmd::DisconnectDrive => self.network_drive_dialog(cmd == Cmd::MapDrive),
         }
     }
 
@@ -546,6 +567,72 @@ impl App {
             Cmd::SelectAll => self.pane_mut().select_all(),
             Cmd::Undo | Cmd::Redo => self.undo_redo(cmd == Cmd::Undo),
             _ => {}
+        }
+    }
+
+    /// Windows' own shell context menu, on its own thread (it is modal).
+    pub(super) fn native_menu(&mut self, ctx: &egui::Context, items: Vec<PathBuf>, pos: Pos2) {
+        #[cfg(windows)]
+        {
+            if items.is_empty() {
+                return;
+            }
+            let ppp = ctx.pixels_per_point();
+            let origin = ctx
+                .input(|i| i.viewport().inner_rect)
+                .map_or(Pos2::ZERO, |r| r.min);
+            let x = ((origin.x + pos.x) * ppp) as i32;
+            let y = ((origin.y + pos.y) * ppp) as i32;
+            let extended = ctx.input(|i| i.modifiers.shift);
+            let out = self.out.clone();
+            let dirs: Vec<PathBuf> = items
+                .iter()
+                .filter_map(|p| p.parent().map(Path::to_path_buf))
+                .collect();
+            let _ = std::thread::Builder::new()
+                .name("shellmenu".into())
+                .spawn(move || {
+                    if let Err(e) =
+                        crate::platform::windows::shell::native_context_menu(items, x, y, extended)
+                    {
+                        out.send(Msg::Toast(ToastKind::Error, e));
+                    }
+                    // The command may have changed things (delete, rename...).
+                    out.send(Msg::Changed(dirs));
+                });
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (ctx, items, pos);
+        }
+    }
+
+    fn network_drive_dialog(&mut self, map: bool) {
+        #[cfg(windows)]
+        {
+            let owner = self.hwnd;
+            let out = self.out.clone();
+            let _ = std::thread::Builder::new()
+                .name("netdrive".into())
+                .spawn(move || {
+                    use crate::platform::windows::shell;
+                    let r = if map {
+                        shell::map_drive_dialog(owner)
+                    } else {
+                        shell::disconnect_drive_dialog(owner)
+                    };
+                    if let Err(e) = r {
+                        out.send(Msg::Toast(ToastKind::Error, e));
+                    }
+                });
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = map;
+            self.toast(
+                ToastKind::Info,
+                "Network drives are mapped with your system's file manager or fstab on Linux",
+            );
         }
     }
 
@@ -785,6 +872,22 @@ impl App {
         match a {
             Action::ContextMenu { pane, pos, on_item } => {
                 self.ops.rename = None;
+                // Shift+right-click: straight to Windows' own menu.
+                if cfg!(windows)
+                    && ctx.input(|i| i.modifiers.shift)
+                    && self.pane().loc != Location::RecycleBin
+                {
+                    let a = self.active;
+                    if let Some(i) = self.tabs[a].panes.iter().position(|p| p.id == pane) {
+                        self.tabs[a].focus = i;
+                    }
+                    let mut items = self.pane().selected_paths();
+                    if !on_item || items.is_empty() {
+                        items = self.target_dir().into_iter().collect();
+                    }
+                    self.native_menu(ctx, items, pos);
+                    return;
+                }
                 self.ops.menu = Some(Menu {
                     pane,
                     pos,
@@ -872,6 +975,24 @@ impl App {
             }
         }
         let Some(drag) = &self.ops.drag else { return };
+        // Leaving the window hands the drag to Windows (drop into Explorer,
+        // the desktop, mail...). Blocks in OLE's modal loop until dropped.
+        #[cfg(windows)]
+        {
+            let inside = pos.is_some_and(|p| ctx.content_rect().shrink(2.0).contains(p));
+            if !inside && !released {
+                let paths = drag.paths.clone();
+                self.ops.drag = None;
+                let dirs = paths
+                    .iter()
+                    .filter_map(|p| p.parent().map(Path::to_path_buf))
+                    .collect::<Vec<_>>();
+                crate::platform::windows::shell::drag_out(self.hwnd, &paths);
+                // A move out removes the files here.
+                self.refresh_dirs(&dirs);
+                return;
+            }
+        }
         let Some(pos) = pos else { return };
         let target = self.drop_target(pos, &drag.paths);
         let src_dir = drag.paths[0].parent().map(Path::to_path_buf);
@@ -1047,6 +1168,10 @@ impl App {
                         }
                         item(ui, "Open terminal here", "", Cmd::Terminal, true);
                         item(ui, "Properties", "Alt+Enter", Cmd::Properties, true);
+                        if cfg!(windows) {
+                            ui.separator();
+                            item(ui, "Show more options", "Shift+F10", Cmd::MoreOptions, true);
+                        }
                     } else {
                         item(ui, "Paste", "Ctrl+V", Cmd::Paste, in_folder);
                         ui.separator();
@@ -1067,6 +1192,16 @@ impl App {
                         item(ui, "Refresh", "F5", Cmd::Refresh, true);
                         item(ui, "Copy folder path", "", Cmd::CopyPath, true);
                         item(ui, "Open terminal here", "", Cmd::Terminal, in_folder);
+                        if cfg!(windows) {
+                            ui.separator();
+                            item(
+                                ui,
+                                "Show more options",
+                                "Shift+F10",
+                                Cmd::MoreOptions,
+                                in_folder,
+                            );
+                        }
                     }
                 });
             });
@@ -1074,6 +1209,9 @@ impl App {
         let away = self.frames > opened && resp.response.clicked_elsewhere();
         if cmd.is_some() || esc || away {
             self.ops.menu = None;
+        }
+        if cmd == Some(Cmd::MoreOptions) {
+            self.ops.native_menu_at = Some(pos);
         }
         if let Some(c) = cmd {
             self.run_cmd(ctx, c);

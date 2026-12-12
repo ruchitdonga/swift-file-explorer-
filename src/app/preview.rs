@@ -349,6 +349,7 @@ impl App {
     pub(super) fn properties_ui(&mut self, ctx: &egui::Context) {
         let Some(p) = &self.props else { return };
         let mut open = true;
+        let mut native: Option<Option<&'static str>> = None;
         let title = match p.paths.as_slice() {
             [one] => format!(
                 "{} Properties",
@@ -449,7 +450,27 @@ impl App {
                             }
                         }
                     });
+                if cfg!(windows) && p.paths.len() == 1 {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Windows properties…").clicked() {
+                            native = Some(None);
+                        }
+                        if ui.button("Previous versions…").clicked() {
+                            native = Some(Some("Previous Versions"));
+                        }
+                    });
+                }
             });
+        #[cfg(windows)]
+        if let Some(page) = native
+            && let Some(path) = self.props.as_ref().and_then(|p| p.paths.first().cloned())
+            && !crate::platform::windows::shell::properties_dialog(self.hwnd, &path, page)
+        {
+            self.toast(super::ToastKind::Error, "Windows could not show the dialog");
+        }
+        #[cfg(not(windows))]
+        let _ = native;
         if !open {
             self.props = None;
         }
