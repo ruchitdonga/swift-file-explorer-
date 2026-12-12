@@ -29,7 +29,7 @@ pub struct Decoded {
 pub fn can_thumb(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "jfif" | "png" | "gif" | "bmp" | "webp" | "ico" | "tif" | "tiff"
+        "jpg" | "jpeg" | "jfif" | "png" | "gif" | "bmp" | "webp" | "ico"
     )
 }
 

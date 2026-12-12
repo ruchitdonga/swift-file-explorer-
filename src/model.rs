@@ -301,8 +301,86 @@ pub fn sort_order(entries: &[Entry], spec: SortSpec, cx: &SortCtx) -> Vec<u32> {
         let o = if spec.ascending { o } else { o.reverse() };
         o.then_with(|| natural_cmp(&ea.name, &eb.name))
     };
-    order.sort_unstable_by(cmp);
+    par_sort(&mut order, &cmp);
     order
+}
+
+/// Sort on several threads for big folders: sort chunks in parallel, then
+/// merge them pairwise. Small inputs sort in place on this thread.
+fn par_sort<F>(v: &mut Vec<u32>, cmp: &F)
+where
+    F: Fn(&u32, &u32) -> Ordering + Sync,
+{
+    const MIN_PAR: usize = 16_384;
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(8);
+    if v.len() < MIN_PAR || threads < 2 {
+        v.sort_unstable_by(cmp);
+        return;
+    }
+    let chunk = v.len().div_ceil(threads);
+    std::thread::scope(|s| {
+        for c in v.chunks_mut(chunk) {
+            s.spawn(move || c.sort_unstable_by(cmp));
+        }
+    });
+    let mut runs: Vec<Vec<u32>> = v.chunks(chunk).map(<[u32]>::to_vec).collect();
+    while runs.len() > 1 {
+        let mut next = Vec::with_capacity(runs.len().div_ceil(2));
+        // Pair up neighbours, merging each pair on its own thread.
+        let mut grouped = Vec::new();
+        let mut it = runs.into_iter();
+        while let Some(a) = it.next() {
+            grouped.push((a, it.next()));
+        }
+        std::thread::scope(|s| {
+            let hs: Vec<_> = grouped
+                .into_iter()
+                .map(|(a, b)| {
+                    s.spawn(move || match b {
+                        Some(b) => merge(&a, &b, cmp),
+                        None => a,
+                    })
+                })
+                .collect();
+            for h in hs {
+                if let Ok(r) = h.join() {
+                    next.push(r);
+                }
+            }
+        });
+        runs = next;
+    }
+    if let Some(r) = runs.pop()
+        && r.len() == v.len()
+    {
+        *v = r;
+    } else {
+        // A merge thread panicked (it can't, but never lose entries).
+        v.sort_unstable_by(cmp);
+    }
+}
+
+fn merge<F>(a: &[u32], b: &[u32], cmp: &F) -> Vec<u32>
+where
+    F: Fn(&u32, &u32) -> Ordering,
+{
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if cmp(&b[j], &a[i]) == Ordering::Less {
+            out.push(b[j]);
+            j += 1;
+        } else {
+            out.push(a[i]);
+            i += 1;
+        }
+    }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    out
 }
 
 /// A row in a (possibly grouped) view.
@@ -522,6 +600,35 @@ pub fn entry_path(dirs: &[Box<str>], e: &Entry) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_sort_matches_sequential() {
+        // Big enough to take the multi-threaded path; mixed ASCII, accents,
+        // CJK, emoji and digit runs.
+        let words = [
+            "report", "Résumé", "日本", "😀", "file", "File", "a10", "a9",
+        ];
+        let mut x: u64 = 42;
+        let mut v: Vec<u32> = (0..50_000u32).collect();
+        let names: Vec<String> = v
+            .iter()
+            .map(|i| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                format!("{}_{}_{}", words[(x % 8) as usize], x % 1000, i % 7)
+            })
+            .collect();
+        let cmp =
+            |a: &u32, b: &u32| crate::util::natural_cmp(&names[*a as usize], &names[*b as usize]);
+        let mut want = v.clone();
+        want.sort_by(cmp);
+        par_sort(&mut v, &cmp);
+        let got: Vec<&str> = v.iter().map(|i| names[*i as usize].as_str()).collect();
+        let exp: Vec<&str> = want.iter().map(|i| names[*i as usize].as_str()).collect();
+        assert_eq!(got, exp);
+        assert_eq!(v.len(), 50_000);
+    }
 
     fn e(name: &str, dir: bool, size: u64, mtime: i64) -> Entry {
         Entry {

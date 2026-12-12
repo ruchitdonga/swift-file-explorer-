@@ -88,6 +88,7 @@ use std::time::Instant;
 
 fn main() {
     let t0 = Instant::now();
+    platform::tune_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if bench_cli(&args) {
         return;

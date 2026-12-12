@@ -762,6 +762,8 @@ pub fn is_mounted(target: &Path) -> bool {
 /// Handle to the manager thread.
 pub struct Handle {
     tx: Sender<Cmd>,
+    /// Closed when the manager thread has stopped (mount cleaned up).
+    done: Receiver<()>,
 }
 
 impl Handle {
@@ -771,8 +773,11 @@ impl Handle {
 }
 
 impl Drop for Handle {
+    /// Closing Swift unmounts: wait (bounded) until rclone has been stopped,
+    /// so the process doesn't exit and leave the mount running.
     fn drop(&mut self) {
         let _ = self.tx.send(Cmd::Quit);
+        let _ = self.done.recv_timeout(Duration::from_secs(6));
     }
 }
 
@@ -782,9 +787,12 @@ pub fn spawn_manager(
     emit: impl Fn(Event) -> bool + Send + 'static,
 ) -> Handle {
     let (tx, rx): (Sender<Cmd>, Receiver<Cmd>) = unbounded();
+    let (done_tx, done) = crossbeam_channel::bounded::<()>(1);
     let _ = std::thread::Builder::new()
         .name("gdrive".into())
         .spawn(move || {
+            // Dropped when this thread ends, which wakes Handle::drop.
+            let _done = done_tx;
             let mut m = Manager::default();
             loop {
                 let evs = match rx.recv_timeout(Duration::from_secs(2)) {
@@ -809,7 +817,7 @@ pub fn spawn_manager(
                 }
             }
         });
-    Handle { tx }
+    Handle { tx, done }
 }
 
 #[cfg(test)]

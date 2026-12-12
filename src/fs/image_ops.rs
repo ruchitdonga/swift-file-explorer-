@@ -12,7 +12,7 @@ use std::path::Path;
 pub fn can_rotate(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "jpg" | "jpeg" | "jfif" | "png" | "bmp" | "tif" | "tiff"
+        "jpg" | "jpeg" | "jfif" | "png" | "bmp"
     )
 }
 
