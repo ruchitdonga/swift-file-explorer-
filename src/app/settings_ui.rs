@@ -417,7 +417,7 @@ impl App {
             State::Idle => String::new(),
             State::Checking => "Checking…".into(),
             State::UpToDate => "Swift is up to date.".into(),
-            State::Available(c) => format!("{} new changes are ready to install.", c.len()),
+            State::Available(c) => format!("{} ready to install.", crate::update::changes(c.len())),
             State::Working(s) => s.clone(),
             State::Ready(_) => "The new version is built. Restart Swift to use it.".into(),
             State::Failed(e) | State::Unavailable(e) => e.clone(),

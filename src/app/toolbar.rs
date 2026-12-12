@@ -1138,8 +1138,8 @@ impl App {
             State::Available(c) => (
                 "Update".to_string(),
                 format!(
-                    "{} new changes:\n{}",
-                    c.len(),
+                    "{}:\n{}",
+                    crate::update::changes(c.len()),
                     c.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
                 ),
                 true,
