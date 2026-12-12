@@ -814,9 +814,7 @@ impl App {
         let _ = std::thread::Builder::new()
             .name("update".into())
             .spawn(move || {
-                out.send(Msg::Update(crate::update::check(
-                    &crate::update::source_dir(),
-                )));
+                out.send(Msg::Update(crate::update::check_any()));
             });
     }
 
@@ -835,7 +833,7 @@ impl App {
                 let progress = move |s: String| {
                     o2.send(Msg::Update(crate::update::State::Working(s)));
                 };
-                let r = crate::update::update(&crate::update::source_dir(), &progress);
+                let r = crate::update::update_any(&progress);
                 out.send(Msg::Update(r));
             });
     }
@@ -851,10 +849,14 @@ impl App {
             {
                 self.toast(
                     ToastKind::Info,
-                    format!(
-                        "Update available ({}). Click Update in the tab bar.",
-                        crate::update::changes(c.len())
-                    ),
+                    if c.len() == 1 && c[0].starts_with("Swift ") {
+                        format!("{} is available. Click Update in the tab bar.", c[0])
+                    } else {
+                        format!(
+                            "Update available ({}). Click Update in the tab bar.",
+                            crate::update::changes(c.len())
+                        )
+                    },
                 );
             }
             State::Ready(_) => self.toast(

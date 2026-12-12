@@ -1,5 +1,10 @@
-//! Self-update from the git checkout Swift was built from.
+//! Self-update.
 //!
+//! Downloaded builds update from GitHub Releases: check the latest
+//! release, and on the user's click download the new executable with
+//! `curl` (built into Windows 10/11), swap it in and restart.
+//!
+//! Builds run from a git clone update from the clone instead:
 //! Check: `git fetch`, then compare HEAD with its upstream.
 //! Update (only when the user clicks): `git pull --ff-only`, move the
 //! running executable aside, `cargo build --release`, then offer a restart.
@@ -222,9 +227,266 @@ fn build(cargo: &Path, dir: &Path, progress: &dyn Fn(String)) -> Result<(), Stri
     }
 }
 
+/// GitHub repository the releases come from.
+pub const REPO: &str = "ruchitdonga/swift-file-explorer-";
+
+/// Running from the git clone it was built in? Then update with git.
+fn git_mode() -> bool {
+    let dir = source_dir();
+    dir.join(".git").exists()
+        && std::env::current_exe()
+            .ok()
+            .is_some_and(|e| crate::fs::paths::same_path(&e, &built_exe(&dir)))
+}
+
+/// Check for a new version (release or git, whichever applies).
+pub fn check_any() -> State {
+    if git_mode() {
+        check(&source_dir())
+    } else {
+        release::check()
+    }
+}
+
+/// Install the new version (only on the user's click).
+pub fn update_any(progress: &dyn Fn(String)) -> State {
+    if git_mode() {
+        update(&source_dir(), progress)
+    } else {
+        release::update(progress)
+    }
+}
+
+/// Where updates come from, for Settings.
+pub fn source_label() -> String {
+    if git_mode() {
+        format!("git clone at {}", source_dir().display())
+    } else {
+        format!("GitHub releases of {REPO}")
+    }
+}
+
+mod release {
+    use super::{State, aside, command};
+    use std::path::{Path, PathBuf};
+
+    /// Name of this platform's file in a release.
+    pub fn asset_name() -> &'static str {
+        if cfg!(windows) {
+            "swift-windows-x86_64.exe"
+        } else {
+            "swift-linux-x86_64"
+        }
+    }
+
+    fn curl() -> Option<PathBuf> {
+        let mut extra = Vec::new();
+        if cfg!(windows) {
+            extra.push(PathBuf::from(r"C:\Windows\System32"));
+        }
+        crate::platform::which("curl", &extra)
+    }
+
+    /// Text value of `"key": "..."` (first occurrence after `from`).
+    pub fn json_str(json: &str, key: &str, from: usize) -> Option<(String, usize)> {
+        let pat = format!("\"{key}\"");
+        let at = from + json.get(from..)?.find(&pat)?;
+        let rest = &json[at + pat.len()..];
+        let colon = rest.find(':')?;
+        let after = rest[colon + 1..].trim_start();
+        let body = after.strip_prefix('"')?;
+        let mut out = String::new();
+        let mut chars = body.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => {
+                    let end = json.len() - body.len() + i;
+                    return Some((out, end));
+                }
+                '\\' => match chars.next().map(|(_, c)| c) {
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some(c) => out.push(c),
+                    None => return None,
+                },
+                c => out.push(c),
+            }
+        }
+        None
+    }
+
+    /// (tag, download URL for this platform) of the latest release.
+    pub fn parse_latest(json: &str) -> Option<(String, Option<String>)> {
+        let (tag, _) = json_str(json, "tag_name", 0)?;
+        let mut url = None;
+        let mut from = 0;
+        while let Some((u, end)) = json_str(json, "browser_download_url", from) {
+            if u.ends_with(asset_name()) {
+                url = Some(u);
+                break;
+            }
+            from = end;
+        }
+        Some((tag, url))
+    }
+
+    /// "v0.10.1" > "0.9.3"?
+    pub fn newer(tag: &str, current: &str) -> bool {
+        let parse = |s: &str| -> Vec<u64> {
+            s.trim_start_matches(['v', 'V'])
+                .split(['.', '-', '+'])
+                .map_while(|p| p.parse().ok())
+                .collect()
+        };
+        parse(tag) > parse(current)
+    }
+
+    fn latest() -> Result<(String, Option<String>), String> {
+        let curl = curl().ok_or("curl was not found, so Swift can't check for updates.")?;
+        let url = format!(
+            "https://api.github.com/repos/{}/releases/latest",
+            super::REPO
+        );
+        let dir = std::env::temp_dir();
+        let out = command(&curl, &dir)
+            .args([
+                "-sS",
+                "-L",
+                "--max-time",
+                "20",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-w",
+                "\n%{http_code}",
+                &url,
+            ])
+            .output()
+            .map_err(|e| format!("curl: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let (body, code) = text.rsplit_once('\n').unwrap_or((&text, ""));
+        match code.trim() {
+            "200" => parse_latest(body).ok_or_else(|| "GitHub's answer could not be read.".into()),
+            "404" => Err("There is no release on GitHub yet.".into()),
+            "403" | "429" => Err("GitHub is rate-limiting update checks. Try again later.".into()),
+            _ if !out.status.success() => Err(format!(
+                "Could not reach GitHub: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )),
+            c => Err(format!("GitHub answered with status {c}.")),
+        }
+    }
+
+    pub fn check() -> State {
+        match latest() {
+            Ok((tag, Some(_))) if newer(&tag, env!("CARGO_PKG_VERSION")) => {
+                State::Available(vec![format!("Swift {tag}")])
+            }
+            Ok(_) => State::UpToDate,
+            Err(e) => State::Failed(e),
+        }
+    }
+
+    /// The file starts like an executable for this platform and isn't tiny.
+    fn looks_like_exe(p: &Path) -> bool {
+        use std::io::Read;
+        let big = std::fs::metadata(p).is_ok_and(|m| m.len() > 1_000_000);
+        let mut head = [0u8; 4];
+        let ok = std::fs::File::open(p)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok();
+        let magic = if cfg!(windows) {
+            head.starts_with(b"MZ")
+        } else {
+            head == *b"\x7fELF"
+        };
+        big && ok && magic
+    }
+
+    pub fn update(progress: &dyn Fn(String)) -> State {
+        let (tag, url) = match latest() {
+            Ok((tag, Some(url))) => (tag, url),
+            Ok((tag, None)) => {
+                return State::Failed(format!("Release {tag} has no {} file.", asset_name()));
+            }
+            Err(e) => return State::Failed(e),
+        };
+        let Some(curl) = curl() else {
+            return State::Failed("curl was not found.".into());
+        };
+        let Ok(cur) = std::env::current_exe() else {
+            return State::Failed("Could not find Swift's own executable.".into());
+        };
+        let Some(dir) = cur.parent().map(Path::to_path_buf) else {
+            return State::Failed("Could not find Swift's folder.".into());
+        };
+        let mut new = cur.as_os_str().to_owned();
+        new.push(".new");
+        let new = PathBuf::from(new);
+        progress(format!("Downloading Swift {tag}…"));
+        let ok = command(&curl, &dir)
+            .args(["-fsSL", "--max-time", "900", "-o"])
+            .arg(&new)
+            .arg(&url)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok || !looks_like_exe(&new) {
+            let _ = std::fs::remove_file(&new);
+            return State::Failed(format!("Downloading Swift {tag} failed. Try again later."));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
+        }
+        // The running file can be renamed (not overwritten) on Windows.
+        let old = aside(&cur);
+        let _ = std::fs::remove_file(&old);
+        if let Err(e) = std::fs::rename(&cur, &old) {
+            let _ = std::fs::remove_file(&new);
+            return State::Failed(format!(
+                "Could not replace {}: {e}. Is the folder read-only?",
+                cur.display()
+            ));
+        }
+        if let Err(e) = std::fs::rename(&new, &cur) {
+            let _ = std::fs::rename(&old, &cur);
+            let _ = std::fs::remove_file(&new);
+            return State::Failed(format!("Could not install the new version: {e}"));
+        }
+        State::Ready(cur)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_json() {
+        let j = r#"{"url":"x","tag_name":"v0.3.0","name":"Swift 0.3.0","assets":[
+            {"name":"swift-linux-x86_64","browser_download_url":"https://github.com/o/r/releases/download/v0.3.0/swift-linux-x86_64"},
+            {"name":"swift-windows-x86_64.exe","browser_download_url":"https://github.com/o/r/releases/download/v0.3.0/swift-windows-x86_64.exe"}]}"#;
+        let (tag, url) = release::parse_latest(j).unwrap();
+        assert_eq!(tag, "v0.3.0");
+        assert!(url.unwrap().ends_with(release::asset_name()));
+        assert_eq!(
+            release::json_str(r#"{"a": "x\"y\\z"}"#, "a", 0).map(|v| v.0),
+            Some(r#"x"y\z"#.to_string())
+        );
+        assert_eq!(
+            release::parse_latest(r#"{"tag_name":"v1","assets":[]}"#),
+            Some(("v1".into(), None))
+        );
+    }
+
+    #[test]
+    fn versions() {
+        assert!(release::newer("v0.2.0", "0.1.0"));
+        assert!(release::newer("v0.10.0", "0.9.9"));
+        assert!(!release::newer("v0.1.0", "0.1.0"));
+        assert!(!release::newer("v0.0.9", "0.1.0"));
+        assert!(release::newer("1.0.0", "0.99.0"));
+    }
 
     #[test]
     fn aside_name() {

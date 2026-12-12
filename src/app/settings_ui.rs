@@ -407,7 +407,7 @@ impl App {
         ui.strong("Updates");
         if ui
             .checkbox(&mut self.settings.check_updates, "Check for updates when Swift starts")
-            .on_hover_text("Runs git fetch in the folder Swift was built from. Nothing is installed until you click Update.")
+            .on_hover_text("Asks GitHub (or your git clone) whether a newer version exists. Nothing is downloaded or installed until you click Update.")
             .changed()
         {
             self.settings_dirty = true;
@@ -447,8 +447,8 @@ impl App {
         }
         ui.label(
             RichText::new(format!(
-                "Source folder: {}",
-                crate::update::source_dir().display()
+                "Updates come from: {}",
+                crate::update::source_label()
             ))
             .small()
             .color(pal.text3),
