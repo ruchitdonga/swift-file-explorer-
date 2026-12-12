@@ -2,6 +2,7 @@
 //! The UI thread never touches the disk; it only drains worker messages.
 
 mod compare;
+mod dupes_ui;
 mod fonts;
 mod fx;
 mod gdrive_ui;
@@ -75,6 +76,17 @@ pub enum Msg {
     QuickLook {
         generation: u64,
         data: quicklook::QlData,
+    },
+    Dups {
+        pane: u64,
+        generation: u64,
+        sets: Vec<crate::fs::dupes::DupSet>,
+    },
+    Tagged {
+        pane: u64,
+        generation: u64,
+        entries: Vec<crate::model::Entry>,
+        dirs: Vec<Box<str>>,
     },
     Recycle {
         pane: u64,
@@ -488,6 +500,26 @@ impl App {
                 Msg::GDriveDetect { d, auto } => self.on_gdrive_detect(d, auto),
                 Msg::GDriveConnected(r) => self.on_gdrive_connected(r),
                 Msg::QuickLook { generation, data } => self.on_quicklook(generation, data),
+                Msg::Dups {
+                    pane,
+                    generation,
+                    sets,
+                } => {
+                    if let Some(p) = self.pane_by_id(pane) {
+                        p.on_dups(generation, sets);
+                    }
+                }
+                Msg::Tagged {
+                    pane,
+                    generation,
+                    entries,
+                    dirs,
+                } => {
+                    let out = self.out.clone();
+                    if let Some(p) = self.pane_by_id(pane) {
+                        p.on_tagged(generation, entries, dirs, &out);
+                    }
+                }
                 Msg::Recycle {
                     pane,
                     generation,
@@ -849,7 +881,8 @@ impl App {
             Location::Folder(_)
             | Location::RecycleBin
             | Location::Gallery
-            | Location::Archive { .. } => {
+            | Location::Archive { .. }
+            | Location::Tagged(_) => {
                 let recycle = pane.loc == Location::RecycleBin;
                 if recycle {
                     let n = pane.list.len();
@@ -921,14 +954,21 @@ impl App {
                     }
                 };
                 let compare = &self.compare;
-                let mark = |p: &Pane, i: u32| compare::compare_mark(compare, p, i);
+                let mark = |p: &Pane, i: u32| {
+                    compare::compare_mark(compare, p, i).or_else(|| {
+                        p.list
+                            .path_of(i)
+                            .and_then(|x| crate::tags::tag_of(&x))
+                            .map(crate::tags::color)
+                    })
+                };
                 let mut cx = view::ViewCtx {
                     dir_size: &mut dir_size,
                     mark: &mark,
                     columns: &mut self.settings.columns,
                     show_ext,
                     focused,
-                    is_search: is_search || recycle,
+                    is_search: is_search || recycle || matches!(pane.loc, Location::Tagged(_)),
                     recycle,
                     type_name: &type_name,
                     meta_text: &mut meta_text,
@@ -939,6 +979,31 @@ impl App {
                 view::show(ui, pane, &mut cx, &mut self.actions);
             }
             Location::Home => self.home_ui(ui),
+            Location::Duplicates(_) => {
+                let pane = &mut self.tabs[tab].panes[idx];
+                if let Some(paths) = dupes_ui::show(ui, pane, &mut self.actions) {
+                    // Drop them from the view now; the bin keeps them.
+                    if let Some(sets) = &pane.dups {
+                        let gone: std::collections::HashSet<&PathBuf> = paths.iter().collect();
+                        let left: Vec<crate::fs::dupes::DupSet> = sets
+                            .iter()
+                            .map(|s| crate::fs::dupes::DupSet {
+                                size: s.size,
+                                files: s
+                                    .files
+                                    .iter()
+                                    .filter(|(p, _)| !gone.contains(p))
+                                    .cloned()
+                                    .collect(),
+                            })
+                            .filter(|s| s.files.len() > 1)
+                            .collect();
+                        pane.dups = Some(std::sync::Arc::new(left));
+                    }
+                    pane.dup_checked.clear();
+                    self.trash_paths(paths);
+                }
+            }
             Location::DiskUsage(_) => {
                 let pane = &mut self.tabs[tab].panes[idx];
                 treemap::show(ui, pane, &mut self.actions);
@@ -1306,6 +1371,11 @@ impl eframe::App for App {
         self.search_tick(&ctx);
         let pal = theme::pal_ctx(&ctx);
         fx::set_enabled(&ctx, self.settings.animations);
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            crate::fs::ops::QUEUE_ON.store(self.settings.queue_transfers, Relaxed);
+            crate::fs::ops::VERIFY.store(self.settings.verify_copies, Relaxed);
+        }
         let g = theme::GAP;
         let card = egui::Frame::new()
             .fill(pal.chrome)

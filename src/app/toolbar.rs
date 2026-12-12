@@ -941,3 +941,53 @@ fn row_item(
     }
     resp.clicked()
 }
+
+/// Submenu row styled like [`menu_row`], with a right arrow.
+pub(super) fn submenu_row<R>(
+    ui: &mut Ui,
+    g: Option<Glyph>,
+    label: &str,
+    width: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) {
+    use egui::containers::menu::SubMenuButton;
+    let pal = theme::pal(ui);
+    let w = ui.available_width().max(180.0);
+    let btn = egui::Button::new("").frame(false).min_size(vec2(w, 30.0));
+    let (resp, _) = SubMenuButton::from_button(btn).ui(ui, |ui| {
+        ui.set_min_width(width);
+        ui.set_max_width(width);
+        add(ui)
+    });
+    let rect = resp.rect;
+    let p = ui.painter();
+    if let Some(g) = g {
+        super::icons::glyph(
+            p,
+            Rect::from_min_size(
+                egui::pos2(rect.left() + 8.0, rect.center().y - 8.0),
+                vec2(16.0, 16.0),
+            ),
+            g,
+            pal.text,
+        );
+    }
+    super::view::paint_text(
+        p,
+        Rect::from_min_max(
+            egui::pos2(rect.left() + 34.0, rect.top()),
+            egui::pos2(rect.right() - 24.0, rect.bottom()),
+        ),
+        label,
+        egui::FontId::proportional(14.0),
+        pal.text,
+        false,
+    );
+    p.add(SubMenuButton::arrow_shape(
+        Rect::from_center_size(
+            egui::pos2(rect.right() - 14.0, rect.center().y),
+            vec2(12.0, 12.0),
+        ),
+        pal.text3,
+    ));
+}

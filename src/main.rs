@@ -13,6 +13,7 @@ mod model;
 mod msg;
 mod platform;
 mod settings;
+mod tags;
 mod thumbs;
 mod util;
 
@@ -101,7 +102,10 @@ fn main() {
         match a.to_str() {
             Some("--bench-startup") => bench_startup = true,
             Some(s) if s.starts_with("--") => {}
-            _ => start = Some(PathBuf::from(a)),
+            _ => {
+                let p = PathBuf::from(a);
+                start = Some(std::path::absolute(&p).unwrap_or(p));
+            }
         }
     }
     let settings = settings::Settings::load();

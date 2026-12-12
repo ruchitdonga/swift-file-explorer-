@@ -23,6 +23,10 @@ pub enum Location {
     RecycleBin,
     /// Disk usage map of a folder.
     DiskUsage(PathBuf),
+    /// Everything with a colour tag.
+    Tagged(u8),
+    /// Duplicate files under a folder.
+    Duplicates(PathBuf),
     /// Inside an archive: `inner` is the folder path in it ("" = root).
     Archive {
         file: PathBuf,
@@ -40,6 +44,13 @@ impl Location {
             Location::Home => "Home".into(),
             Location::Gallery => "Gallery".into(),
             Location::RecycleBin => "Recycle Bin".into(),
+            Location::Tagged(t) => format!("{} tag", crate::tags::name(*t)),
+            Location::Duplicates(p) => format!(
+                "Duplicates · {}",
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| crate::fs::paths::display(p))
+            ),
             Location::DiskUsage(p) => format!(
                 "Disk usage · {}",
                 p.file_name()
@@ -170,6 +181,10 @@ pub struct Pane {
     pub search_dirty_at: Option<Instant>,
     /// Recycle Bin items, parallel to `list.entries`.
     pub trash: Option<Arc<Vec<trash::TrashItem>>>,
+    /// Duplicate finder results (Location::Duplicates).
+    pub dups: Option<Arc<Vec<crate::fs::dupes::DupSet>>>,
+    pub dup_checked: std::collections::HashSet<PathBuf>,
+    pub dup_stats: Arc<crate::fs::dupes::DupStats>,
 }
 
 impl Pane {
@@ -213,6 +228,9 @@ impl Pane {
             search_text: String::new(),
             search_dirty_at: None,
             trash: None,
+            dups: None,
+            dup_checked: Default::default(),
+            dup_stats: Default::default(),
         }
     }
 
@@ -429,6 +447,81 @@ impl Pane {
                 });
             return;
         }
+        if let Location::Duplicates(root) = &self.loc {
+            let root = root.clone();
+            self.list = Listing::default();
+            self.dups = None;
+            self.dup_checked.clear();
+            self.dup_stats = Arc::default();
+            let stats = self.dup_stats.clone();
+            let (generation, cancel) = self.list_job.start();
+            self.loading = true;
+            let pane = self.id;
+            let out = out.clone();
+            let _ = std::thread::Builder::new()
+                .name("dupes".into())
+                .spawn(move || {
+                    let sets = crate::fs::dupes::find(&root, &cancel, &stats);
+                    if !cancel.is_cancelled() {
+                        out.send(Msg::Dups {
+                            pane,
+                            generation,
+                            sets,
+                        });
+                    }
+                });
+            return;
+        }
+        if let Location::Tagged(tag) = self.loc {
+            self.list = Listing::default();
+            let (generation, cancel) = self.list_job.start();
+            self.loading = true;
+            self.load_started = Instant::now();
+            self.last_batch = self.load_started;
+            let pane = self.id;
+            let out = out.clone();
+            let _ = std::thread::Builder::new()
+                .name("tagged".into())
+                .spawn(move || {
+                    let mut dirs: Vec<Box<str>> = Vec::new();
+                    let mut index: HashMap<Box<str>, u32> = HashMap::new();
+                    let mut entries = Vec::new();
+                    for p in crate::tags::tagged(tag) {
+                        if cancel.is_cancelled() {
+                            return;
+                        }
+                        let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else {
+                            continue;
+                        };
+                        let Ok(md) = std::fs::symlink_metadata(crate::fs::paths::long_path(&p))
+                        else {
+                            continue;
+                        };
+                        let pd: Box<str> = parent.to_string_lossy().into();
+                        let d = *index.entry(pd.clone()).or_insert_with(|| {
+                            dirs.push(pd);
+                            (dirs.len() - 1) as u32
+                        });
+                        let name = name.to_string_lossy().into_owned();
+                        entries.push(Entry {
+                            flags: crate::fs::list::flags_from_meta(&name, &md, false),
+                            size: md.len(),
+                            mtime: crate::fs::list::mtime_of(&md),
+                            name: name.into_boxed_str(),
+                            dir: d,
+                        });
+                    }
+                    if !cancel.is_cancelled() {
+                        out.send(Msg::Tagged {
+                            pane,
+                            generation,
+                            entries,
+                            dirs,
+                        });
+                    }
+                });
+            return;
+        }
         if let Location::DiskUsage(dir) = &self.loc {
             let dir = dir.clone();
             self.list = Listing::for_folder(&dir);
@@ -552,6 +645,33 @@ impl Pane {
                 ev,
             })
         });
+    }
+
+    pub fn on_dups(&mut self, generation: u64, sets: Vec<crate::fs::dupes::DupSet>) {
+        if !self.list_job.is_current(generation) {
+            return;
+        }
+        self.list_job.finish(generation);
+        self.loading = false;
+        self.dups = Some(Arc::new(sets));
+    }
+
+    /// A multi-folder listing (tagged items) arrived.
+    pub fn on_tagged(
+        &mut self,
+        generation: u64,
+        entries: Vec<Entry>,
+        dirs: Vec<Box<str>>,
+        out: &Outbox<Msg>,
+    ) {
+        if !self.list_job.is_current(generation) {
+            return;
+        }
+        self.list_job.finish(generation);
+        self.list.entries = Arc::new(entries);
+        self.list.dirs = Arc::new(dirs);
+        self.loading = false;
+        self.resort(out);
     }
 
     pub fn on_list(&mut self, generation: u64, ev: ListEvent, out: &Outbox<Msg>) {
