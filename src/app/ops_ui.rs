@@ -139,6 +139,8 @@ pub enum Cmd {
     DiskUsage,
     /// Find duplicate files under the selected / current folder.
     FindDuplicates,
+    Checksums,
+    WhoLocks,
 }
 
 pub enum Dialog {
@@ -317,6 +319,17 @@ impl App {
             let mut text = res.errors[..n.min(3)].join("\n");
             if n > 3 {
                 text.push_str(&format!("\n…and {} more", n - 3));
+            }
+            let in_use = res.errors.iter().any(|e| {
+                let e = e.to_ascii_lowercase();
+                e.contains("os error 32")
+                    || e.contains("used by another process")
+                    || e.contains("text file busy")
+            });
+            if in_use {
+                text.push_str(
+                    "\nA file is open in another program: right-click it › What's using this?",
+                );
             }
             self.toast(ToastKind::Error, text);
         }
@@ -620,6 +633,14 @@ impl App {
             Cmd::ExtractSelected => {}
             Cmd::Compare => self.toggle_compare(),
             Cmd::CopyDifferences => self.copy_differences(),
+            Cmd::Checksums => {
+                if let [one] = sel.as_slice()
+                    && one.is_file()
+                {
+                    self.open_checksums(one.clone());
+                }
+            }
+            Cmd::WhoLocks => self.open_locks(sel.clone()),
             Cmd::FindDuplicates => {
                 let p = self.pane();
                 let target = p
@@ -1509,6 +1530,12 @@ impl App {
                         ui.separator();
                         if any_dir {
                             item(ui, "Pin to Quick access", "", Cmd::Pin, true);
+                        }
+                        if n == 1 && !single_dir {
+                            item(ui, "Checksums…", "", Cmd::Checksums, true);
+                        }
+                        if n > 0 {
+                            item(ui, "What's using this?", "", Cmd::WhoLocks, true);
                         }
                         if single_dir {
                             item(ui, "Disk usage map", "", Cmd::DiskUsage, true);

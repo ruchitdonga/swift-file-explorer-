@@ -247,10 +247,24 @@ impl Default for Settings {
     }
 }
 
-/// Where settings live. `SWIFT_CONFIG_DIR` overrides it (tests, benchmarks).
+/// Portable mode: a `portable.txt` next to the executable keeps settings
+/// in a `SwiftData` folder beside it (USB sticks, no installation).
+pub fn portable_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    dir.join("portable.txt")
+        .is_file()
+        .then(|| dir.join("SwiftData"))
+}
+
+/// Where settings live. `SWIFT_CONFIG_DIR` overrides it (tests, benchmarks),
+/// then portable mode, then the usual per-user folder.
 pub fn config_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("SWIFT_CONFIG_DIR") {
         return Some(PathBuf::from(d));
+    }
+    if let Some(d) = portable_dir() {
+        return Some(d);
     }
     directories::ProjectDirs::from("", "", "Swift").map(|p| p.config_dir().to_path_buf())
 }

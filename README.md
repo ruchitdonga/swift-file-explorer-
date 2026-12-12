@@ -199,6 +199,20 @@ cargo test
   See [docs/shiftdial-prompt.md](docs/shiftdial-prompt.md) for the details
   and a PowerShell test.
 
+**Handy tools**
+- **What's using this?** (right-click): lists the programs that have a
+  file, or anything in a folder, open, and can ask them to close (they get
+  the normal "please close" request, so unsaved work prompts you). When a
+  copy, move or delete fails because a file is in use, the error points
+  here. Windows uses the Restart Manager API; Linux reads `/proc`.
+- **Checksums** (right-click a file): SHA-256, MD5 and BLAKE3 in one pass,
+  with a box to paste the checksum from a download page and check it.
+- **Portable mode**: put an empty `portable.txt` next to `swift.exe` (or
+  click Settings › Portable mode) and settings, tags and pinned folders
+  live in a `SwiftData` folder beside it.
+- **Taskbar progress** (Windows): the taskbar button fills up during copies
+  and moves.
+
 **Look and feel**
 - Workbench theme with rounded panels, dark and light.
 - 8 accent colours and 3 row densities (Compact, Comfortable, Roomy).

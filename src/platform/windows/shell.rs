@@ -904,3 +904,45 @@ pub fn run_app_command(paths: Vec<PathBuf>, label_path: Vec<String>) -> Result<(
         cm.InvokeCommand(&info).map_err(|e| e.to_string())
     })?
 }
+
+thread_local! {
+    static TASKBAR: std::cell::RefCell<Option<Option<windows::Win32::UI::Shell::ITaskbarList3>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Taskbar button progress (UI thread). `None` clears it.
+pub fn taskbar_progress(hwnd: isize, progress: Option<(u64, u64)>, paused: bool) {
+    use windows::Win32::UI::Shell::{
+        ITaskbarList3, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList,
+    };
+    if hwnd == 0 {
+        return;
+    }
+    TASKBAR.with(|t| {
+        let mut t = t.borrow_mut();
+        let list = t.get_or_insert_with(|| {
+            com_init();
+            // SAFETY: COM is initialised on this thread.
+            unsafe {
+                let l: Option<ITaskbarList3> =
+                    CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER).ok();
+                l.filter(|l| l.HrInit().is_ok())
+            }
+        });
+        let Some(list) = list.as_ref() else { return };
+        let h = HWND(hwnd as *mut core::ffi::c_void);
+        // SAFETY: h is our own top-level window.
+        unsafe {
+            match progress {
+                None => {
+                    let _ = list.SetProgressState(h, TBPF_NOPROGRESS);
+                }
+                Some((done, total)) => {
+                    let _ =
+                        list.SetProgressState(h, if paused { TBPF_PAUSED } else { TBPF_NORMAL });
+                    let _ = list.SetProgressValue(h, done.min(total), total.max(1));
+                }
+            }
+        }
+    });
+}

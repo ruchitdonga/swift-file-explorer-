@@ -20,6 +20,7 @@ mod sidebar;
 mod sysicons;
 mod theme;
 mod toolbar;
+mod tools_ui;
 mod treemap;
 mod view;
 mod watch;
@@ -233,6 +234,9 @@ pub struct App {
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
     update: crate::update::State,
+    checksum: Option<tools_ui::ChecksumWin>,
+    locks: Option<tools_ui::LocksWin>,
+    taskbar_last: Option<(u64, bool)>,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -290,6 +294,9 @@ impl App {
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
             update: crate::update::State::Idle,
+            checksum: None,
+            locks: None,
+            taskbar_last: None,
             update_manual: false,
             hwnd: 0,
         };
@@ -881,6 +888,27 @@ impl App {
                 format!("Could not start the new version: {e}"),
             ),
         }
+    }
+
+    /// Mirror copy/move progress on the taskbar button (Windows).
+    fn taskbar_tick(&mut self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (mut done, mut total, mut paused) = (0u64, 0u64, false);
+        for op in &self.ops.running {
+            let p = &op.progress;
+            done += p.done_bytes.load(Relaxed);
+            total += p.total_bytes.load(Relaxed);
+            paused |= p.paused.load(Relaxed);
+        }
+        let state = (!self.ops.running.is_empty() && total > 0).then_some((done, total));
+        // Only call into the shell when it changes by a visible step.
+        let key = state.map(|(d, t)| (d * 200 / t.max(1), paused));
+        if key == self.taskbar_last {
+            return;
+        }
+        self.taskbar_last = key;
+        #[cfg(windows)]
+        platform::windows::shell::taskbar_progress(self.hwnd, state, paused);
     }
 
     /// Requests from other apps (see `ipc.rs`).
@@ -1627,6 +1655,8 @@ impl eframe::App for App {
         self.settings_window(&ctx);
         self.palette_ui(&ctx);
         self.quicklook_ui(&ctx);
+        self.tool_windows(&ctx);
+        self.taskbar_tick();
         self.toasts_ui(&ctx);
         self.handle_actions(&ctx);
         if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {

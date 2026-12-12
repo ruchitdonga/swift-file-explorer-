@@ -200,6 +200,8 @@ impl App {
                 ui.separator();
                 self.updates_ui(ui);
                 ui.separator();
+                self.portable_ui(ui);
+                ui.separator();
                 ui.strong("Default file manager");
                 if cfg!(windows) {
                     ui.label(
@@ -401,6 +403,37 @@ impl App {
         changed
     }
 
+    /// Settings location and portable mode.
+    fn portable_ui(&mut self, ui: &mut Ui) {
+        let pal = super::theme::pal(ui);
+        ui.strong("Portable mode");
+        let dir = crate::settings::config_dir();
+        if crate::settings::portable_dir().is_some() {
+            ui.label("On: settings, tags and pinned folders are kept next to swift.exe, so the whole folder can move to another PC or a USB stick. Delete portable.txt to turn it off.");
+        } else {
+            ui.label("Keep settings next to swift.exe instead of in your user profile, so the folder can move to another PC or a USB stick.");
+            if ui.button("Turn on portable mode").clicked() {
+                match turn_on_portable() {
+                    Ok(()) => self.toast(
+                        ToastKind::Info,
+                        "Portable mode is on. Restart Swift to use it.",
+                    ),
+                    Err(e) => self.toast(
+                        ToastKind::Error,
+                        format!("Could not turn on portable mode: {e}"),
+                    ),
+                }
+            }
+        }
+        if let Some(d) = dir {
+            ui.label(
+                RichText::new(format!("Settings folder: {}", d.display()))
+                    .small()
+                    .color(pal.text3),
+            );
+        }
+    }
+
     /// "Updates" section.
     fn updates_ui(&mut self, ui: &mut Ui) {
         use crate::update::State;
@@ -454,4 +487,27 @@ impl App {
             .color(pal.text3),
         );
     }
+}
+
+/// Create portable.txt beside the executable and copy the current settings
+/// into SwiftData so nothing is lost.
+fn turn_on_portable() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no folder"))?;
+    let data = dir.join("SwiftData");
+    std::fs::create_dir_all(&data)?;
+    if let Some(cur) = crate::settings::config_dir() {
+        for name in ["settings.toml", "tags.toml"] {
+            let from = cur.join(name);
+            if from.is_file() && !data.join(name).exists() {
+                std::fs::copy(&from, data.join(name))?;
+            }
+        }
+    }
+    std::fs::write(
+        dir.join("portable.txt"),
+        "Swift keeps its settings in the SwiftData folder next to this file.\nDelete this file to use your user profile again.\n",
+    )
 }
