@@ -100,6 +100,9 @@ impl App {
             .open(&mut open)
             .collapsible(false)
             .default_width(460.0)
+            .vscroll(true)
+            .default_height((ctx.content_rect().height() - 60.0).min(720.0))
+            .max_height(ctx.content_rect().height() - 40.0)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
@@ -213,11 +216,6 @@ impl App {
             let _ = on;
             self.toast(ToastKind::Info, "Not available on this platform");
         }
-    }
-
-    /// Google Drive section (filled in by M8).
-    fn gdrive_settings(&mut self, ui: &mut Ui) {
-        let _ = ui;
     }
 
     pub(super) fn on_default_fm(&mut self, now: bool) {

@@ -1,6 +1,6 @@
 # Swift: progress
 
-**Status:** M7 done (Explorer extras). Starting M8 (Google Drive).
+**Status:** M8 done (Google Drive). Starting M9 (measure, tune, README).
 
 ## Done
 - [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
@@ -10,7 +10,7 @@
 - [x] M5 Details/List/Grid switcher (toolbar + Ctrl+Shift+6/5/2), Grid thumbnails (128 px, 2 decode workers, newest-first bounded queue, 32 MB texture LRU, never for cloud files), preview pane (Alt+P: images, text, folder counts), Properties window (Alt+Enter: size computed on a worker, dates, attributes), zip compress / Extract all (progress, cancel, zip-slip refused, timestamps kept, undoable), dual pane button (a742183)
 - [x] M6 Recycle Bin view (list with original location / date deleted, restore (undoable), delete and empty only after confirmation; works on Linux Trash too, verified). Windows: system file-type icons (one lookup per extension, own icons for exe/ico/lnk), "Show more options" + Shift+right-click / Shift+F10 open the native shell menu (with Send to / Open with submenus), native Properties and Previous Versions pages, .lnk to folders navigates, drag out to Explorer/other apps (OLE), `\\server` lists shares, Map / Disconnect network drive dialogs (right-click "This PC"), OneDrive/online-only cloud badges via file attributes (6688322, b6a9bd1). **The Windows parts compile and pass clippy for x86_64-pc-windows-msvc but are not run-tested (no Windows here).**
 - [x] M7 Home page (Quick access tiles, recent folders/files), Gallery (Pictures as a month-grouped thumbnail grid), Settings window (theme, text size, default view, files options, default file manager), View menu (sort key/direction, group by, hidden items, extensions), metadata columns (Dimensions from image headers on all platforms; Length / Authors / Tags / Date taken from the Windows property system; one lazy worker, 2 MB LRU, never for cloud files), image Rotate right/left (JPEG lossless via EXIF orientation, PNG/BMP/TIFF re-encoded losslessly; undoable; thumbnails honour orientation), Set as desktop background, Mount ISO/IMG (Windows Virtual Disk API, VHD/VHDX too; Linux udisksctl), Windows Search index for content search when the folder is indexed (OLE DB, falls back to grep), **default file manager: opt-in toggle in Settings, off by default, registry written only on click, original values backed up and restored on disable** (2f040c2)
-- [ ] M8 Google Drive
+- [x] M8 Google Drive: detects Google Drive for desktop (uses its drive directly; online-only files get the cloud badge and are never read by search) and otherwise walks through rclone: checks for rclone + WinFsp (Windows) / FUSE (Linux) and shows the install commands (Copy, or on Windows "Run in a terminal", which opens a *visible* winget window; nothing is installed silently), "Connect Google account…" runs `rclone config create gdrive drive` so sign-in happens on Google's page and the token stays in rclone's config (its output is discarded, never logged), Mount/Unmount (`G:` on Windows, `~/GoogleDrive` on Linux, cache limit, mount at startup), the exact command shown, random per-mount remote-control login passed through environment variables (never on the command line), status dot in the sidebar and Settings (grey / amber / green / red), auto-reconnect with backoff (2, 5, 15, 30, 60 s) and toasts. Unit tests use a mock rclone; the UI flow was checked end to end against a fake `rclone` script, never a real account (COMMIT)
 - [ ] M9 Measure and tune
 
 ## Numbers (Linux container, Xvfb + Mesa llvmpipe software GL; preliminary)
@@ -33,5 +33,7 @@
 
 5. FYI (M7): "Set as desktop background" calls Windows' SystemParametersInfo, which itself stores the path in `HKCU\Control Panel\Desktop\Wallpaper`. That only happens when you click the menu item, and the README lists it with the other keys. Mounting a VHD/VHDX needs administrator rights (ISO does not).
 
+6. FYI (M8): when you want Google Drive through rclone, you'll install rclone (and WinFsp on Windows) yourself from the commands shown in Settings, then click "Connect Google account…" and sign in on Google's page. I could only test this against a fake rclone here.
+
 ## Next
-- M8: detect Google Drive for desktop; rclone + WinFsp flow (show commands, never install silently), mount/unmount, status dot, auto-reconnect toast, Linux mount to ~/GoogleDrive; tests with a mocked rclone runner.
+- M9: benchmarks (bench/README.md), binary size and RAM tuning, full README (build, features, shortcuts, Google Drive setup, registry keys, benchmark results), remove the crate-wide dead_code allowance.

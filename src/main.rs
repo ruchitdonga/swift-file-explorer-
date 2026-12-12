@@ -5,6 +5,7 @@
 
 mod app;
 mod fs;
+mod gdrive;
 mod jobs;
 mod meta;
 mod model;

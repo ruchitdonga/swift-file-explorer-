@@ -220,6 +220,7 @@ impl App {
                         nav = Some(loc);
                     }
                 }
+                self.gdrive_sidebar_row(ui);
 
                 ui.add_space(6.0);
                 if item(
@@ -260,6 +261,12 @@ impl App {
         }
         let ir = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 5.0), vec2(16.0, 16.0));
         icons::drive(&p, ir, d.kind, d.google_drive);
+        if d.google_drive {
+            // Status dot on the icon's corner.
+            let c = pos2(ir.right() - 1.0, ir.bottom() - 1.0);
+            p.circle_filled(c, 4.0, v.panel_fill);
+            p.circle_filled(c, 3.0, self.gdrive_drive_dot());
+        }
         let eject_w = if d.ejectable() { 22.0 } else { 0.0 };
         let text_r = Rect::from_min_max(
             pos2(ir.right() + 8.0, rect.top() + 2.0),
