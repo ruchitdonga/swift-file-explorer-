@@ -15,6 +15,7 @@ mod preview;
 mod quicklook;
 mod search_ui;
 mod settings_ui;
+mod shortcuts;
 mod sidebar;
 mod sysicons;
 mod theme;
@@ -157,6 +158,10 @@ pub struct Toast {
 pub struct Tab {
     panes: Vec<Pane>,
     focus: usize,
+    /// Pinned tabs sit first, narrow, and survive Ctrl+W and restarts.
+    pinned: bool,
+    /// Stable id for drag-reordering.
+    uid: u64,
 }
 
 impl Tab {
@@ -281,16 +286,26 @@ impl App {
             settings_ui: settings_ui::SettingsUi::default(),
             hwnd: 0,
         };
+        for p in app.settings.pinned_tabs.clone() {
+            app.open_tab(Location::Folder(p), false);
+            if let Some(t) = app.tabs.last_mut() {
+                t.pinned = true;
+            }
+        }
+        let pinned_n = app.tabs.len();
         let mut start_tabs: Vec<Location> = Vec::new();
         if let Some(p) = app.opts.start.clone() {
             start_tabs.push(Location::Folder(p));
         } else if !app.settings.tabs.is_empty() {
             start_tabs.extend(app.settings.tabs.iter().cloned().map(Location::Folder));
-            app.active = app.settings.active_tab.min(start_tabs.len() - 1);
+            app.active = pinned_n + app.settings.active_tab.min(start_tabs.len() - 1);
         } else if let Some(p) = app.settings.last_folder.clone() {
             start_tabs.push(Location::Folder(p));
         } else {
             start_tabs.push(Location::Folder(home));
+        }
+        if app.opts.start.is_some() {
+            app.active = pinned_n;
         }
         for loc in start_tabs {
             app.open_tab(loc, false);
@@ -314,9 +329,12 @@ impl App {
 
     fn open_tab(&mut self, loc: Location, activate: bool) {
         let p = self.new_pane(loc);
+        self.next_pane_id += 1;
         self.tabs.push(Tab {
             panes: vec![p],
             focus: 0,
+            pinned: false,
+            uid: self.next_pane_id,
         });
         if activate {
             self.active = self.tabs.len() - 1;
@@ -324,7 +342,7 @@ impl App {
     }
 
     fn close_tab(&mut self, i: usize) {
-        if self.tabs.len() <= 1 || i >= self.tabs.len() {
+        if self.tabs.len() <= 1 || i >= self.tabs.len() || self.tabs[i].pinned {
             return;
         }
         let mut t = self.tabs.remove(i);
@@ -770,12 +788,20 @@ impl App {
     }
 
     fn capture_session(&mut self) {
+        let pinned = self.tabs.iter().filter(|t| t.pinned).count();
+        self.settings.pinned_tabs = self
+            .tabs
+            .iter()
+            .filter(|t| t.pinned)
+            .filter_map(|t| t.pane().path().map(Path::to_path_buf))
+            .collect();
         self.settings.tabs = self
             .tabs
             .iter()
+            .filter(|t| !t.pinned)
             .filter_map(|t| t.pane().path().map(Path::to_path_buf))
             .collect();
-        self.settings.active_tab = self.active;
+        self.settings.active_tab = self.active.saturating_sub(pinned);
         self.settings.last_folder = self.pane().path().map(Path::to_path_buf);
     }
 

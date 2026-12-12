@@ -71,7 +71,47 @@ pub fn mix(base: Color32, c: Color32, t: f32) -> Color32 {
     Color32::from_rgb(l(base.r(), c.r()), l(base.g(), c.g()), l(base.b(), c.b()))
 }
 
+/// Custom accent: 0 = default, else 0x01RRGGBB.
+static ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn set_accent(c: Option<[u8; 3]>) {
+    let v = c.map_or(0, |[r, g, b]| {
+        0x0100_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
+    });
+    ACCENT.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Accent presets offered in Settings (the first is the default).
+pub const ACCENTS: [(&str, [u8; 3]); 8] = [
+    ("Orange", [0xFF, 0x8A, 0x1F]),
+    ("Amber", [0xF5, 0xB7, 0x00]),
+    ("Lime", [0x8B, 0xC3, 0x4A]),
+    ("Teal", [0x1F, 0xB8, 0xA6]),
+    ("Blue", [0x3B, 0x8E, 0xF0]),
+    ("Violet", [0x9B, 0x6B, 0xF2]),
+    ("Pink", [0xEC, 0x5B, 0x9C]),
+    ("Red", [0xE5, 0x48, 0x4D]),
+];
+
 pub fn palette(dark: bool) -> Pal {
+    let mut p = base_palette(dark);
+    let v = ACCENT.load(std::sync::atomic::Ordering::Relaxed);
+    if v != 0 {
+        let c = rgb(v & 0xFF_FFFF);
+        let lum = 0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32;
+        p.accent = c;
+        p.on_accent = if lum > 140.0 {
+            rgb(0x18191B)
+        } else {
+            rgb(0xFFFFFF)
+        };
+        p.selected = if dark { c } else { mix(c, rgb(0xFFFFFF), 0.18) };
+        p.selected_hover = mix(p.selected, rgb(0xFFFFFF), 0.12);
+    }
+    p
+}
+
+fn base_palette(dark: bool) -> Pal {
     if dark {
         Pal {
             dark,
@@ -163,7 +203,8 @@ fn visuals(p: &Pal) -> Visuals {
     v.warn_fg_color = rgb(0xF7B955);
     v.error_fg_color = p.danger;
     v.selection.bg_fill = p.accent;
-    v.selection.stroke = Stroke::new(1.0, p.accent);
+    // egui draws selected text (and selected-button text) in this colour.
+    v.selection.stroke = Stroke::new(1.0, p.on_accent);
     v.button_frame = true;
     v.collapsing_header_frame = false;
     v.indent_has_left_vline = false;
@@ -211,6 +252,8 @@ fn visuals(p: &Pal) -> Visuals {
 
 /// Apply theme, sizes and spacing for both light and dark mode.
 pub fn apply(ctx: &egui::Context, s: &Settings) {
+    set_accent(s.accent);
+    super::view::set_row_height(s.density.row_height());
     ctx.set_theme(match s.theme {
         Theme::Dark => egui::ThemePreference::Dark,
         Theme::Light => egui::ThemePreference::Light,

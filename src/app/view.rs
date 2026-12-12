@@ -13,7 +13,16 @@ use eframe::egui::{
 };
 use eframe::epaint::text::{LayoutJob, TextFormat, TextWrapping};
 
-pub const ROW_H: f32 = 28.0;
+static ROW_H_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x41E0_0000); // 28.0
+
+/// Details row height (set from Settings › Density).
+pub fn row_h() -> f32 {
+    f32::from_bits(ROW_H_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_row_height(h: f32) {
+    ROW_H_BITS.store(h.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
 pub const HEADER_H: f32 = 26.0;
 
 /// Per-pane scrolling / rubber band state.
@@ -544,13 +553,21 @@ fn details(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Act
     let full = ui.available_rect_before_wrap();
     let cols = layout_columns(&cols_spec, full.left(), full.width());
     header(ui, pane, cx, actions, &cols);
-    row_body(ui, pane, cx, actions, &cols, ROW_H, false);
+    row_body(ui, pane, cx, actions, &cols, row_h(), false);
 }
 
 fn list(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
     let full = ui.available_rect_before_wrap();
     let cols = vec![(Column::Name, full.left(), full.right())];
-    row_body(ui, pane, cx, actions, &cols, 22.0, true);
+    row_body(
+        ui,
+        pane,
+        cx,
+        actions,
+        &cols,
+        (row_h() - 6.0).max(20.0),
+        true,
+    );
 }
 
 /// Body for Details/List: one row per entry, virtualized with show_rows.
@@ -927,7 +944,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         }
         lines.push((start, r));
     }
-    let header_h = ROW_H + 6.0;
+    let header_h = row_h() + 6.0;
     // Variable line heights; ScrollArea::show_viewport with manual layout.
     let mut tops = Vec::with_capacity(lines.len() + 1);
     let mut y = 0.0;
@@ -981,7 +998,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
             let top = origin.y + tops[li];
             if let Row::Header(g) = pane.rows[s] {
                 let rect =
-                    Rect::from_min_size(pos2(origin.x, top + 4.0), vec2(body.width(), ROW_H));
+                    Rect::from_min_size(pos2(origin.x, top + 4.0), vec2(body.width(), row_h()));
                 let resp =
                     ui.interact(rect, ui.scope_id().with(("gh", pane.id, g)), Sense::click());
                 let p = ui.painter_at(rect);

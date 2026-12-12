@@ -165,6 +165,7 @@ pub struct Settings {
     pub window_size: [f32; 2],
     pub last_folder: Option<PathBuf>,
     pub tabs: Vec<PathBuf>,
+    pub pinned_tabs: Vec<PathBuf>,
     pub active_tab: usize,
     pub sidebar_width: f32,
     pub preview_open: bool,
@@ -181,6 +182,31 @@ pub struct Settings {
     pub queue_transfers: bool,
     /// Re-read copied files and compare hashes.
     pub verify_copies: bool,
+    /// Custom accent colour; `None` = Workbench orange.
+    pub accent: Option<[u8; 3]>,
+    /// Row height in Details and List views.
+    pub density: Density,
+    /// Rebound keys: action id -> "Ctrl+Shift+N" ("" = no key).
+    pub shortcuts: std::collections::BTreeMap<String, String>,
+}
+
+/// How tightly rows are packed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Density {
+    Compact,
+    #[default]
+    Comfortable,
+    Roomy,
+}
+
+impl Density {
+    pub fn row_height(self) -> f32 {
+        match self {
+            Density::Compact => 23.0,
+            Density::Comfortable => 28.0,
+            Density::Roomy => 34.0,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -199,6 +225,7 @@ impl Default for Settings {
             window_size: [1200.0, 760.0],
             last_folder: None,
             tabs: Vec::new(),
+            pinned_tabs: Vec::new(),
             active_tab: 0,
             sidebar_width: 220.0,
             preview_open: false,
@@ -210,6 +237,9 @@ impl Default for Settings {
             instant_search: false,
             queue_transfers: true,
             verify_copies: false,
+            accent: None,
+            density: Density::Comfortable,
+            shortcuts: Default::default(),
         }
     }
 }

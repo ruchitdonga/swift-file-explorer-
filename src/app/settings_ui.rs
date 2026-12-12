@@ -4,7 +4,7 @@
 use super::{App, ToastKind};
 use crate::model::{GroupBy, SortKey};
 use crate::settings::{Theme, ViewMode};
-use egui::Ui;
+use egui::{RichText, Ui};
 
 #[derive(Default)]
 pub struct SettingsUi {
@@ -12,6 +12,9 @@ pub struct SettingsUi {
     /// Registry state as last read (Windows).
     pub fm_enabled: Option<bool>,
     pub fm_busy: bool,
+    /// Shortcut being recorded: waits for the next key press.
+    pub recording: Option<super::shortcuts::Act>,
+    pub shortcut_note: Option<String>,
 }
 
 impl App {
@@ -119,6 +122,33 @@ impl App {
                             }
                         });
                         ui.end_row();
+                        ui.label("Accent colour");
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let text = super::theme::pal(ui).text;
+                            for (i, (name, c)) in super::theme::ACCENTS.iter().enumerate() {
+                                let on = s.accent.map_or(i == 0, |a| a == *c);
+                                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                                let col = egui::Color32::from_rgb(c[0], c[1], c[2]);
+                                ui.painter().circle_filled(r.center(), if resp.hovered() { 9.0 } else { 8.0 }, col);
+                                if on {
+                                    ui.painter().circle_stroke(r.center(), 10.5, egui::Stroke::new(1.5, text));
+                                }
+                                if resp.on_hover_text(*name).clicked() && !on {
+                                    s.accent = if i == 0 { None } else { Some(*c) };
+                                    dirty = true;
+                                }
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("Row density");
+                        ui.horizontal(|ui| {
+                            use crate::settings::Density;
+                            for (d, l) in [(Density::Compact, "Compact"), (Density::Comfortable, "Comfortable"), (Density::Roomy, "Roomy")] {
+                                dirty |= ui.radio_value(&mut s.density, d, l).changed();
+                            }
+                        });
+                        ui.end_row();
                         ui.label("Text size");
                         dirty |= ui
                             .add(egui::Slider::new(&mut s.ui_scale, 0.8..=1.6).step_by(0.05))
@@ -162,6 +192,10 @@ impl App {
                 if dirty {
                     self.settings_dirty = true;
                     super::apply_style(ui.ctx(), &self.settings);
+                }
+                ui.separator();
+                if self.shortcuts_ui(ui) {
+                    self.settings_dirty = true;
                 }
                 ui.separator();
                 ui.strong("Default file manager");
@@ -255,5 +289,113 @@ impl App {
                 "Folders open in Explorer again"
             },
         );
+    }
+
+    /// "Keyboard shortcuts" section. Returns true when a binding changed.
+    fn shortcuts_ui(&mut self, ui: &mut Ui) -> bool {
+        use super::shortcuts::{ALL, Binding, binding, conflict};
+        let mut changed = false;
+        // Capture the key for the row being recorded.
+        if let Some(a) = self.settings_ui.recording {
+            let pressed = ui.ctx().input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+            });
+            if let Some((key, m)) = pressed {
+                if key == egui::Key::Escape && !m.any() {
+                    self.settings_ui.recording = None;
+                } else {
+                    let b = Binding::from_event(key, m);
+                    if !b.usable() {
+                        self.settings_ui.shortcut_note = Some(format!(
+                            "{} can't be used alone. Add Ctrl or Alt.",
+                            b.text()
+                        ));
+                    } else if let Some(other) = conflict(&self.settings.shortcuts, b, a) {
+                        self.settings_ui.shortcut_note = Some(format!(
+                            "{} is already used by {}.",
+                            b.text(),
+                            other.label()
+                        ));
+                    } else {
+                        let map = &mut self.settings.shortcuts;
+                        if b == a.default_binding() {
+                            map.remove(a.id());
+                        } else {
+                            map.insert(a.id().into(), b.text());
+                        }
+                        self.settings_ui.recording = None;
+                        self.settings_ui.shortcut_note = None;
+                        changed = true;
+                    }
+                }
+                ui.ctx().input_mut(|i| i.events.clear());
+            }
+        }
+        egui::CollapsingHeader::new(RichText::new("Keyboard shortcuts").strong())
+            .id_salt("shortcuts")
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(
+                        "Click a key to change it, then press the new combination. Esc cancels.",
+                    )
+                    .color(super::theme::pal(ui).text3),
+                );
+                if let Some(n) = &self.settings_ui.shortcut_note {
+                    ui.colored_label(super::theme::pal(ui).danger, n);
+                }
+                egui::Grid::new("shortcut-grid")
+                    .num_columns(3)
+                    .spacing(egui::vec2(12.0, 4.0))
+                    .show(ui, |ui| {
+                        for a in ALL {
+                            ui.label(a.label());
+                            let recording = self.settings_ui.recording == Some(a);
+                            let text = if recording {
+                                "Press keys…".to_string()
+                            } else {
+                                binding(&self.settings.shortcuts, a)
+                                    .map_or("None".into(), |b| b.text())
+                            };
+                            let mut rt = RichText::new(text).monospace();
+                            if recording {
+                                rt = rt.color(super::theme::pal(ui).on_accent);
+                            }
+                            let btn = egui::Button::new(rt)
+                                .min_size(egui::vec2(150.0, 24.0))
+                                .selected(recording);
+                            if ui.add(btn).clicked() {
+                                self.settings_ui.recording = if recording { None } else { Some(a) };
+                                self.settings_ui.shortcut_note = None;
+                            }
+                            ui.horizontal(|ui| {
+                                let custom = self.settings.shortcuts.contains_key(a.id());
+                                if ui.add_enabled(custom, egui::Button::new("Reset")).clicked() {
+                                    self.settings.shortcuts.remove(a.id());
+                                    changed = true;
+                                }
+                                let bound = binding(&self.settings.shortcuts, a).is_some();
+                                if ui.add_enabled(bound, egui::Button::new("Clear")).clicked() {
+                                    self.settings.shortcuts.insert(a.id().into(), String::new());
+                                    changed = true;
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+                if !self.settings.shortcuts.is_empty() && ui.button("Reset all shortcuts").clicked()
+                {
+                    self.settings.shortcuts.clear();
+                    changed = true;
+                }
+            });
+        changed
     }
 }
