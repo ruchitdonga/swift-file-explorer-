@@ -10,6 +10,7 @@ mod model;
 mod msg;
 mod platform;
 mod settings;
+mod thumbs;
 mod util;
 
 /// Headless benchmarks (no window): `--bench-list DIR`, `--bench-search DIR QUERY [--contents]`.

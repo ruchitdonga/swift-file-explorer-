@@ -73,6 +73,8 @@ pub enum Cmd {
     Pin,
     Terminal,
     Properties,
+    Extract,
+    Compress,
 }
 
 pub enum Dialog {
@@ -456,6 +458,27 @@ impl App {
                 }
             }
             Cmd::Properties => self.show_properties(),
+            Cmd::Extract => {
+                for z in sel.into_iter().filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| crate::fs::archive::is_zip(&n.to_string_lossy()))
+                }) {
+                    let title = format!("Extracting {}", file_name(&z));
+                    self.spawn_op(title, JMode::Record, After::Select, move |p, c, _| {
+                        crate::fs::archive::extract(&z, p, c)
+                    });
+                }
+            }
+            Cmd::Compress if !sel.is_empty() => {
+                let title = format!("Compressing {}", plural(sel.len()));
+                self.spawn_op(
+                    title,
+                    JMode::Record,
+                    After::Rename(self.pane().id),
+                    move |p, c, _| crate::fs::archive::compress(&sel, p, c),
+                );
+            }
+            Cmd::Compress => {}
         }
     }
 
@@ -877,6 +900,12 @@ impl App {
         let any_dir = sel
             .iter()
             .any(|i| p.list.entries.get(*i as usize).is_some_and(|e| e.is_dir()));
+        let any_zip = sel.iter().any(|i| {
+            p.list
+                .entries
+                .get(*i as usize)
+                .is_some_and(|e| crate::fs::archive::is_zip(&e.name))
+        });
         let in_folder = self.target_dir().is_some();
         let (can_undo, can_redo) = (
             self.ops.journal.peek_undo().map(|u| u.describe()),
@@ -912,6 +941,10 @@ impl App {
                             item(ui, "Paste into folder", "", Cmd::PasteInto, true);
                         }
                         item(ui, "Copy as path", "Ctrl+Shift+C", Cmd::CopyPath, true);
+                        if any_zip {
+                            item(ui, "Extract all", "", Cmd::Extract, true);
+                        }
+                        item(ui, "Compress to ZIP", "", Cmd::Compress, true);
                         ui.separator();
                         item(
                             ui,
