@@ -55,6 +55,18 @@ pub struct ViewCtx<'a> {
     pub draw_icon: &'a mut dyn FnMut(&egui::Painter, Rect, &Pane, u32, bool) -> bool,
     pub renaming: Option<u32>,
     pub cut: &'a dyn Fn(&Pane, u32) -> bool,
+    /// Folder size for the Size column.
+    pub dir_size: &'a mut dyn FnMut(&Pane, u32) -> DirSize,
+    /// Compare mode: a colour mark for the entry (only here, newer…).
+    pub mark: &'a dyn Fn(&Pane, u32) -> Option<Color32>,
+}
+
+/// What the Size column shows for a folder.
+pub enum DirSize {
+    /// Not computed here (network / cloud / setting off).
+    Blank,
+    Pending,
+    Bytes(u64),
 }
 
 pub fn display_name(e: &Entry, show_ext: bool) -> &str {
@@ -690,10 +702,15 @@ fn row_body(
                                 if e.flags & flags::SYMLINK != 0 {
                                     icons::link_badge(&p, icon);
                                 }
-                                let text_r = Rect::from_min_max(
+                                let mut text_r = Rect::from_min_max(
                                     pos2(icon.right() + 8.0, cell.top()),
                                     pos2(cell.right() - 6.0, cell.bottom()),
                                 );
+                                if let Some(mc) = (cx.mark)(pane, i) {
+                                    let c = pos2(cell.right() - 12.0, cell.center().y);
+                                    p.circle_filled(c, 4.5, mc);
+                                    text_r.max.x -= 16.0;
+                                }
                                 if cx.renaming == Some(i) {
                                     actions.push(Action::RenameEditor { rect: text_r });
                                 } else {
@@ -722,35 +739,57 @@ fn row_body(
                                 }
                             }
                             _ if compact => {}
-                            Column::Size if !e.is_dir() && cell.width() > 120.0 => {
+                            Column::Size if cell.width() > 120.0 => {
                                 // Bar + number, like a level meter.
-                                let txt = crate::util::fmt_size(e.size);
-                                let bar = Rect::from_min_size(
-                                    pos2(cell.left() + 8.0, cell.center().y - 3.0),
-                                    vec2(48.0, 6.0),
-                                );
-                                p.rect_filled(
-                                    bar,
-                                    CornerRadius::same(3),
-                                    if solid {
-                                        super::theme::mix(pal.accent, pal.on_accent, 0.25)
-                                    } else {
-                                        pal.field
-                                    },
-                                );
-                                p.rect_filled(
-                                    Rect::from_min_size(
-                                        bar.min,
-                                        vec2(bar.width() * size_fraction(e.size), bar.height()),
-                                    ),
-                                    CornerRadius::same(3),
-                                    if solid { pal.on_accent } else { pal.text3 },
-                                );
-                                let r = Rect::from_min_max(
-                                    pos2(bar.right() + 6.0, cell.top()),
-                                    pos2(cell.right() - 8.0, cell.bottom()),
-                                );
-                                paint_text(&p, r, &txt, super::theme::mono(11.5), weak, true);
+                                let size = if e.is_dir() {
+                                    match (cx.dir_size)(pane, i) {
+                                        DirSize::Bytes(b) => Some(b),
+                                        DirSize::Pending => {
+                                            let r = cell.shrink2(vec2(8.0, 0.0));
+                                            paint_text(
+                                                &p,
+                                                r,
+                                                "…",
+                                                super::theme::mono(11.5),
+                                                weak,
+                                                true,
+                                            );
+                                            None
+                                        }
+                                        DirSize::Blank => None,
+                                    }
+                                } else {
+                                    Some(e.size)
+                                };
+                                if let Some(size) = size {
+                                    let txt = crate::util::fmt_size(size);
+                                    let bar = Rect::from_min_size(
+                                        pos2(cell.left() + 8.0, cell.center().y - 3.0),
+                                        vec2(48.0, 6.0),
+                                    );
+                                    p.rect_filled(
+                                        bar,
+                                        CornerRadius::same(3),
+                                        if solid {
+                                            super::theme::mix(pal.accent, pal.on_accent, 0.25)
+                                        } else {
+                                            pal.field
+                                        },
+                                    );
+                                    p.rect_filled(
+                                        Rect::from_min_size(
+                                            bar.min,
+                                            vec2(bar.width() * size_fraction(size), bar.height()),
+                                        ),
+                                        CornerRadius::same(3),
+                                        if solid { pal.on_accent } else { pal.text3 },
+                                    );
+                                    let r = Rect::from_min_max(
+                                        pos2(bar.right() + 6.0, cell.top()),
+                                        pos2(cell.right() - 8.0, cell.bottom()),
+                                    );
+                                    paint_text(&p, r, &txt, super::theme::mono(11.5), weak, true);
+                                }
                             }
                             col => {
                                 let txt = cell_text(pane, cx, e, i, col);

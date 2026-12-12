@@ -888,7 +888,116 @@ pub fn apply_pattern(pattern: &str, original: &str, n: usize, is_dir: bool) -> S
 
 /// Batch rename `paths` with a pattern, numbering from `start`.
 /// Two-phase (via temporary names) so swaps like a→b, b→a work.
+/// Letter case applied to the name (the extension keeps its case).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaseMode {
+    #[default]
+    Keep,
+    Lower,
+    Upper,
+    Title,
+}
+
+/// A batch-rename rule: pattern, then find & replace, then case.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenameRule {
+    pub pattern: String,
+    pub start: usize,
+    pub find: String,
+    pub replace: String,
+    pub match_case: bool,
+    pub case: CaseMode,
+}
+
+impl Default for RenameRule {
+    fn default() -> Self {
+        Self {
+            pattern: "{name}".into(),
+            start: 1,
+            find: String::new(),
+            replace: String::new(),
+            match_case: false,
+            case: CaseMode::Keep,
+        }
+    }
+}
+
+fn replace_text(s: &str, find: &str, with: &str, match_case: bool) -> String {
+    if find.is_empty() {
+        return s.to_string();
+    }
+    if match_case {
+        return s.replace(find, with);
+    }
+    let lower = s.to_lowercase();
+    let f = find.to_lowercase();
+    // Lower-casing may change byte lengths for some scripts: fall back.
+    if lower.len() != s.len() || f.len() != find.len() {
+        return s.replace(find, with);
+    }
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(pos) = lower[i..].find(&f) {
+        out.push_str(&s[i..i + pos]);
+        out.push_str(with);
+        i += pos + f.len();
+    }
+    out.push_str(&s[i..]);
+    out
+}
+
+fn apply_case(s: &str, c: CaseMode) -> String {
+    match c {
+        CaseMode::Keep => s.to_string(),
+        CaseMode::Lower => s.to_lowercase(),
+        CaseMode::Upper => s.to_uppercase(),
+        CaseMode::Title => {
+            let mut out = String::with_capacity(s.len());
+            let mut start = true;
+            for ch in s.chars() {
+                if start {
+                    out.extend(ch.to_uppercase());
+                } else {
+                    out.extend(ch.to_lowercase());
+                }
+                start = !ch.is_alphanumeric();
+            }
+            out
+        }
+    }
+}
+
+/// The new name for item number `n` under `rule`.
+pub fn rule_name(rule: &RenameRule, original: &str, n: usize, is_dir: bool) -> String {
+    let base = if rule.pattern.trim().is_empty() {
+        original.to_string()
+    } else {
+        apply_pattern(&rule.pattern, original, n, is_dir)
+    };
+    // Find & replace and case act on the name, not the extension.
+    let (stem, ext) = if is_dir {
+        (base.as_str(), "")
+    } else {
+        match base.rfind('.') {
+            Some(i) if i > 0 => (&base[..i], &base[i..]),
+            _ => (base.as_str(), ""),
+        }
+    };
+    let stem = replace_text(stem, &rule.find, &rule.replace, rule.match_case);
+    format!("{}{ext}", apply_case(&stem, rule.case))
+}
+
+#[cfg(test)]
 pub fn batch_rename(paths: &[PathBuf], pattern: &str, start: usize) -> (Option<Undo>, Vec<String>) {
+    let rule = RenameRule {
+        pattern: pattern.into(),
+        start,
+        ..Default::default()
+    };
+    batch_rename_rule(paths, &rule)
+}
+
+pub fn batch_rename_rule(paths: &[PathBuf], rule: &RenameRule) -> (Option<Undo>, Vec<String>) {
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut errors = Vec::new();
     for (k, p) in paths.iter().enumerate() {
@@ -896,7 +1005,7 @@ pub fn batch_rename(paths: &[PathBuf], pattern: &str, start: usize) -> (Option<U
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let new = apply_pattern(pattern, &name, start + k, p.is_dir());
+        let new = rule_name(rule, &name, rule.start + k, p.is_dir());
         if let Err(e) = validate_name(&new) {
             errors.push(format!("{new}: {e}"));
             continue;
@@ -1014,6 +1123,38 @@ impl OpHandle {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn rename_rules() {
+        let r = RenameRule {
+            find: "img".into(),
+            replace: "Photo".into(),
+            case: CaseMode::Keep,
+            ..Default::default()
+        };
+        assert_eq!(rule_name(&r, "IMG_001.JPG", 1, false), "Photo_001.JPG");
+        let r = RenameRule {
+            case: CaseMode::Title,
+            ..Default::default()
+        };
+        assert_eq!(
+            rule_name(&r, "my holiday pics.png", 1, false),
+            "My Holiday Pics.png"
+        );
+        let r = RenameRule {
+            pattern: "Trip_{n:2}".into(),
+            case: CaseMode::Lower,
+            ..Default::default()
+        };
+        assert_eq!(rule_name(&r, "A.JPG", 3, false), "trip_03.JPG");
+        let r = RenameRule {
+            find: "a".into(),
+            replace: "b".into(),
+            match_case: true,
+            ..Default::default()
+        };
+        assert_eq!(rule_name(&r, "Aa.txt", 1, false), "Ab.txt");
+    }
 
     /// Test trash: moves into a temp folder, never the real Recycle Bin.
     pub struct TempTrash {

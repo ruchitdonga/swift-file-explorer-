@@ -4,6 +4,7 @@
 
 mod app;
 mod audio;
+mod dirsize;
 mod fs;
 mod gdrive;
 mod jobs;

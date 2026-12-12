@@ -1,6 +1,7 @@
 //! The egui application: tabs, panes, sidebar, toolbar, status bar.
 //! The UI thread never touches the disk; it only drains worker messages.
 
+mod compare;
 mod fonts;
 mod fx;
 mod gdrive_ui;
@@ -206,6 +207,8 @@ pub struct App {
     palette: palette::Palette,
     quicklook: quicklook::QuickLook,
     audio: crate::audio::Audio,
+    dirsizes: crate::dirsize::DirSizes,
+    compare: Option<compare::Compare>,
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
     /// Native main window handle (Windows; 0 until found).
@@ -259,6 +262,8 @@ impl App {
             palette: palette::Palette::default(),
             quicklook: quicklook::QuickLook::default(),
             audio: crate::audio::Audio::default(),
+            dirsizes: crate::dirsize::DirSizes::default(),
+            compare: None,
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
             hwnd: 0,
@@ -500,6 +505,9 @@ impl App {
             }
         }
         if !changed.is_empty() {
+            for d in &changed {
+                self.dirsizes.invalidate(d);
+            }
             self.refresh_dirs(&changed);
         }
         self.request_fonts();
@@ -885,7 +893,37 @@ impl App {
                 let cut = |p: &Pane, i: u32| {
                     !cut_set.is_empty() && p.list.path_of(i).is_some_and(|x| cut_set.contains(&x))
                 };
+                // Folder sizes: local drives only (never network / cloud).
+                let sizes_ok = !pane.cloud_volume
+                    && !recycle
+                    && pane.path().is_some_and(|pp| {
+                        !self.drives.iter().any(|d| {
+                            matches!(
+                                d.kind,
+                                platform::DriveKind::Network | platform::DriveKind::Cloud
+                            ) && d.root.as_os_str().len() > 1
+                                && crate::fs::paths::is_within(pp, &d.root)
+                        })
+                    });
+                let dirsizes = &mut self.dirsizes;
+                let ctx2 = ui.ctx().clone();
+                let mut dir_size = |p: &Pane, i: u32| {
+                    if !sizes_ok {
+                        return view::DirSize::Blank;
+                    }
+                    match p.list.path_of(i) {
+                        Some(path) => match dirsizes.get(&ctx2, &path) {
+                            Some(s) => view::DirSize::Bytes(s.bytes),
+                            None => view::DirSize::Pending,
+                        },
+                        None => view::DirSize::Blank,
+                    }
+                };
+                let compare = &self.compare;
+                let mark = |p: &Pane, i: u32| compare::compare_mark(compare, p, i);
                 let mut cx = view::ViewCtx {
+                    dir_size: &mut dir_size,
+                    mark: &mark,
                     columns: &mut self.settings.columns,
                     show_ext,
                     focused,
@@ -1332,6 +1370,8 @@ impl eframe::App for App {
         self.watch.set(shown);
         self.thumbs.pump(&ctx);
         self.meta.pump();
+        self.dirsizes.pump();
+        self.compare_tick();
         self.sysicons.pump(&ctx);
         #[cfg(windows)]
         if self.hwnd == 0 {
