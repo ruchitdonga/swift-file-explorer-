@@ -8,26 +8,48 @@ use eframe::egui::{self, Color32, CornerRadius, Key, Modifiers, Rect, RichText, 
 
 pub const PATH_ID: &str = "pathbar";
 
+#[derive(Clone, Copy)]
+enum TabMenu {
+    TogglePin,
+    Duplicate,
+    Close,
+    CloseOthers,
+}
+
 impl App {
     pub(super) fn tab_bar(&mut self, ui: &mut Ui) {
         let pal = theme::pal(ui);
         let mut close = None;
         let mut activate = None;
+        let mut menu: Option<(usize, TabMenu)> = None;
         let n = self.tabs.len();
-        let room = ui.available_width() - 40.0;
-        let tab_w = (room / n as f32 - 2.0).clamp(110.0, 210.0);
+        let n_pinned = self.tabs.iter().filter(|t| t.pinned).count();
+        let room = ui.available_width() - 40.0 - n_pinned as f32 * 48.0;
+        let tab_w = (room / (n - n_pinned).max(1) as f32 - 4.0).clamp(110.0, 210.0);
         let mut sel_rect: Option<Rect> = None;
+        let mut rects: Vec<Rect> = Vec::with_capacity(n);
+        let mut dragging: Option<usize> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, t) in self.tabs.iter().enumerate() {
                 let title = t.pane().loc.title();
                 let sel = i == self.active;
-                let (rect, resp) = ui.allocate_exact_size(vec2(tab_w, 30.0), egui::Sense::click());
+                let w = if t.pinned { 44.0 } else { tab_w };
+                let (rect, _) = ui.allocate_exact_size(vec2(w, 30.0), egui::Sense::hover());
+                let resp = ui.interact(
+                    rect,
+                    ui.scope_id().with(("tab", t.uid)),
+                    egui::Sense::click_and_drag(),
+                );
+                rects.push(rect);
+                if resp.dragged() && n > 1 {
+                    dragging = Some(i);
+                }
                 let painter = ui.painter_at(rect);
                 let hovered = resp.hovered();
                 let hov = super::fx::fade(
                     ui.ctx(),
-                    ui.scope_id().with(("tabhov", i)),
+                    ui.scope_id().with(("tabhov", t.uid)),
                     hovered && !sel,
                     0.12,
                 );
@@ -47,74 +69,116 @@ impl App {
                 if sel {
                     sel_rect = Some(rect);
                 }
-                let ir = Rect::from_min_size(
-                    egui::pos2(rect.left() + 10.0, rect.center().y - 7.0),
-                    vec2(14.0, 14.0),
-                );
+                let ir = if t.pinned {
+                    Rect::from_center_size(rect.center(), vec2(14.0, 14.0))
+                } else {
+                    Rect::from_min_size(
+                        egui::pos2(rect.left() + 10.0, rect.center().y - 7.0),
+                        vec2(14.0, 14.0),
+                    )
+                };
                 match t.pane().loc {
                     Location::Home => super::icons::home(&painter, ir, pal.accent),
                     _ => super::icons::folder(&painter, ir, false),
                 }
-                let show_close = n > 1 && (sel || hovered);
-                let text_right = rect.right() - if show_close { 30.0 } else { 8.0 };
-                super::view::paint_text(
-                    &painter,
-                    Rect::from_min_max(
-                        egui::pos2(ir.right() + 8.0, rect.top()),
-                        egui::pos2(text_right, rect.bottom()),
-                    ),
-                    &title,
-                    if sel {
-                        theme::semibold(13.0)
-                    } else {
-                        egui::FontId::proportional(13.0)
-                    },
-                    if sel { pal.text } else { pal.text3 },
-                    false,
-                );
+                if t.pinned {
+                    painter.circle_filled(
+                        egui::pos2(rect.right() - 7.0, rect.top() + 7.0),
+                        2.5,
+                        pal.accent,
+                    );
+                }
                 let mut closed = false;
-                if show_close {
-                    let cr = Rect::from_center_size(
-                        egui::pos2(rect.right() - 15.0, rect.center().y),
-                        vec2(20.0, 20.0),
-                    );
-                    let cresp = ui
-                        .interact(
-                            cr,
-                            ui.scope_id().with(("tabclose", i)),
-                            egui::Sense::click(),
-                        )
-                        .on_hover_text("Close tab (Ctrl+W)");
-                    if cresp.hovered() {
-                        painter.rect_filled(cr, CornerRadius::same(5), pal.hover);
-                    }
-                    super::icons::glyph(
+                if !t.pinned {
+                    let show_close = n > 1 && (sel || hovered);
+                    let text_right = rect.right() - if show_close { 30.0 } else { 8.0 };
+                    super::view::paint_text(
                         &painter,
-                        Rect::from_center_size(cr.center(), vec2(10.0, 10.0)),
-                        Glyph::Close,
-                        if cresp.hovered() { pal.text } else { pal.text3 },
+                        Rect::from_min_max(
+                            egui::pos2(ir.right() + 8.0, rect.top()),
+                            egui::pos2(text_right, rect.bottom()),
+                        ),
+                        &title,
+                        if sel {
+                            theme::semibold(13.0)
+                        } else {
+                            egui::FontId::proportional(13.0)
+                        },
+                        if sel { pal.text } else { pal.text3 },
+                        false,
                     );
-                    if cresp.clicked() {
-                        close = Some(i);
-                        closed = true;
+                    if show_close {
+                        let cr = Rect::from_center_size(
+                            egui::pos2(rect.right() - 15.0, rect.center().y),
+                            vec2(20.0, 20.0),
+                        );
+                        let cresp = ui
+                            .interact(
+                                cr,
+                                ui.scope_id().with(("tabclose", t.uid)),
+                                egui::Sense::click(),
+                            )
+                            .on_hover_text("Close tab (Ctrl+W)");
+                        if cresp.hovered() {
+                            painter.rect_filled(cr, CornerRadius::same(5), pal.hover);
+                        }
+                        super::icons::glyph(
+                            &painter,
+                            Rect::from_center_size(cr.center(), vec2(10.0, 10.0)),
+                            Glyph::Close,
+                            if cresp.hovered() { pal.text } else { pal.text3 },
+                        );
+                        if cresp.clicked() {
+                            close = Some(i);
+                            closed = true;
+                        }
                     }
                 }
-                if !closed && resp.clicked() {
+                if !closed && (resp.clicked() || resp.drag_started()) {
                     activate = Some(i);
                 }
                 if resp.middle_clicked() {
                     close = Some(i);
                 }
-                resp.on_hover_text(&title);
+                let pinned = t.pinned;
+                resp.on_hover_text(&title).context_menu(|ui| {
+                    ui.set_min_width(210.0);
+                    ui.set_max_width(210.0);
+                    let pin_label = if pinned { "Unpin tab" } else { "Pin tab" };
+                    if menu_row(ui, None, pin_label, "", true) {
+                        menu = Some((i, TabMenu::TogglePin));
+                        ui.close();
+                    }
+                    if menu_row(ui, None, "Duplicate tab", "", true) {
+                        menu = Some((i, TabMenu::Duplicate));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if menu_row(
+                        ui,
+                        Some(Glyph::Close),
+                        "Close tab",
+                        "Ctrl+W",
+                        !pinned && n > 1,
+                    ) {
+                        menu = Some((i, TabMenu::Close));
+                        ui.close();
+                    }
+                    if menu_row(ui, None, "Close other tabs", "", n > 1) {
+                        menu = Some((i, TabMenu::CloseOthers));
+                        ui.close();
+                    }
+                });
             }
             // Accent underline glides to the active tab.
             if let Some(t) = sel_rect {
                 let x = super::fx::glide(ui.ctx(), super::fx::id("tab-x"), t.left(), 0.2);
                 let w = super::fx::glide(ui.ctx(), super::fx::id("tab-w"), t.width(), 0.2);
+                let inset = if t.width() < 60.0 { 8.0 } else { 12.0 };
                 ui.painter().rect_filled(
                     Rect::from_min_size(
-                        egui::pos2(x + 12.0, t.bottom() - 3.0),
-                        vec2((w - 24.0).max(8.0), 3.0),
+                        egui::pos2(x + inset, t.bottom() - 3.0),
+                        vec2((w - 2.0 * inset).max(8.0), 3.0),
                     ),
                     CornerRadius::same(2),
                     pal.accent,
@@ -139,9 +203,81 @@ impl App {
             self.active = i;
             self.pathbar.editing = false;
         }
+        // Drag to reorder: swap with the neighbour the pointer moved over,
+        // staying within the pinned or the unpinned group.
+        if let (Some(i), Some(x)) = (dragging, ui.ctx().pointer_latest_pos().map(|p| p.x)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            let pinned = self.tabs[i].pinned;
+            let j = if i + 1 < n && x > rects[i + 1].center().x {
+                Some(i + 1)
+            } else if i > 0 && x < rects[i - 1].center().x {
+                Some(i - 1)
+            } else {
+                None
+            };
+            if let Some(j) = j
+                && self.tabs[j].pinned == pinned
+            {
+                self.tabs.swap(i, j);
+                if self.active == i {
+                    self.active = j;
+                } else if self.active == j {
+                    self.active = i;
+                }
+            }
+        }
         if let Some(i) = close {
             self.close_tab(i);
         }
+        if let Some((i, m)) = menu {
+            self.tab_menu(i, m);
+        }
+    }
+
+    fn tab_menu(&mut self, i: usize, m: TabMenu) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        let uid = self.tabs[i].uid;
+        let active_uid = self.tabs[self.active].uid;
+        match m {
+            TabMenu::TogglePin => {
+                let mut t = self.tabs.remove(i);
+                t.pinned = !t.pinned;
+                // Pinned tabs go to the end of the pinned group; unpinned
+                // ones to the start of the rest.
+                let at = self.tabs.iter().filter(|t| t.pinned).count();
+                self.tabs.insert(at, t);
+            }
+            TabMenu::Duplicate => {
+                let loc = self.tabs[i].pane().loc.clone();
+                self.open_tab(loc, true);
+                return;
+            }
+            TabMenu::Close => {
+                self.close_tab(i);
+                return;
+            }
+            TabMenu::CloseOthers => {
+                let tabs = std::mem::take(&mut self.tabs);
+                for mut t in tabs {
+                    if t.uid == uid || t.pinned {
+                        self.tabs.push(t);
+                    } else {
+                        for p in &mut t.panes {
+                            p.release();
+                        }
+                    }
+                }
+            }
+        }
+        self.settings_dirty = true;
+        self.active = self
+            .tabs
+            .iter()
+            .position(|t| t.uid == active_uid)
+            .or_else(|| self.tabs.iter().position(|t| t.uid == uid))
+            .unwrap_or(0);
     }
 
     pub(super) fn new_tab_here(&mut self) {

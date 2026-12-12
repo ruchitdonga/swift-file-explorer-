@@ -83,7 +83,7 @@ pub fn type_ahead(pane: &mut Pane, text: &str) {
 impl App {
     /// Global and list shortcuts. Text fields keep their own keys.
     pub(super) fn handle_keys(&mut self, ctx: &egui::Context) {
-        if self.ops.modal() {
+        if self.ops.modal() || self.settings_ui.recording.is_some() {
             return; // the dialog handles its own keys
         }
         let typing = ctx.egui_wants_keyboard_input() || self.ops.rename.is_some();
@@ -114,6 +114,9 @@ impl App {
     fn on_key(&mut self, ctx: &egui::Context, key: Key, m: Modifiers, typing: bool) {
         let ctrl = m.command && !m.alt;
         if !typing && self.quicklook_key(key, m) {
+            return;
+        }
+        if self.custom_shortcut(ctx, key, m, typing) {
             return;
         }
         // Shortcuts that work even while a text field has focus.
@@ -183,7 +186,7 @@ impl App {
         }
         let grid = self.pane().view == crate::settings::ViewMode::Grid;
         let cols = self.pane().grid_cols.max(1) as isize;
-        let page = ((self.pane().vs.view_h / super::view::ROW_H) as isize).max(1);
+        let page = ((self.pane().vs.view_h / super::view::row_h()) as isize).max(1);
         match key {
             Key::ArrowDown => move_cursor(self.pane_mut(), if grid { cols } else { 1 }, m),
             Key::ArrowUp => move_cursor(self.pane_mut(), if grid { -cols } else { -1 }, m),

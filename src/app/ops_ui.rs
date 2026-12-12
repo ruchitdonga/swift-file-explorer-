@@ -192,6 +192,8 @@ pub struct OpsState {
     pub cut: HashSet<PathBuf>,
     pub drag: Option<Drag>,
     pub drop_zones: Vec<(u64, Rect, Option<u32>)>,
+    /// Sidebar "Quick access" area: dropping folders there pins them.
+    pub pin_zone: Option<Rect>,
     clip: Option<Clip>,
     undo_busy: bool,
     /// Where the custom menu was, for "Show more options".
@@ -1242,6 +1244,47 @@ impl App {
             }
         }
         let Some(pos) = pos else { return };
+        if self.ops.pin_zone.is_some_and(|z| z.contains(pos)) {
+            let dirs: Vec<PathBuf> = drag.paths.iter().filter(|p| p.is_dir()).cloned().collect();
+            if released {
+                self.ops.drag = None;
+                let mut added = 0;
+                for d in dirs {
+                    if !self.settings.pinned.contains(&d) {
+                        self.settings.pinned.push(d);
+                        added += 1;
+                    }
+                }
+                if added > 0 {
+                    self.settings_dirty = true;
+                    self.toast(
+                        ToastKind::Info,
+                        format!("Pinned {} to Quick access", plural(added)),
+                    );
+                }
+                return;
+            }
+            ctx.set_cursor_icon(if dirs.is_empty() {
+                egui::CursorIcon::NoDrop
+            } else {
+                egui::CursorIcon::Grabbing
+            });
+            let label = if dirs.is_empty() {
+                "Only folders can be pinned".to_string()
+            } else {
+                format!("Pin {} to Quick access", plural(dirs.len()))
+            };
+            egui::Area::new(egui::Id::unique("drag-label"))
+                .fixed_pos(pos + vec2(14.0, 16.0))
+                .order(egui::Order::Tooltip)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.add(egui::Label::new(label).extend());
+                    });
+                });
+            return;
+        }
         let target = self.drop_target(pos, &drag.paths);
         let src_dir = drag.paths[0].parent().map(Path::to_path_buf);
         let same_dir = target
@@ -1289,7 +1332,7 @@ impl App {
             .rect_stroke(
                 *r,
                 egui::CornerRadius::same(3),
-                egui::Stroke::new(1.5, ctx.global_style().visuals.selection.stroke.color),
+                egui::Stroke::new(1.5, ctx.global_style().visuals.selection.bg_fill),
                 egui::StrokeKind::Inside,
             );
         }

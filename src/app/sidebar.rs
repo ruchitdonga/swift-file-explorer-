@@ -226,6 +226,12 @@ impl App {
                     nav = Some(Location::Gallery);
                 }
 
+                let zone_top = ui.cursor().top();
+                let folder_drag = self
+                    .ops
+                    .drag
+                    .as_ref()
+                    .is_some_and(|d| d.paths.iter().take(16).any(|p| p.is_dir()));
                 section(ui, "Quick access");
                 for p in self.settings.pinned.clone() {
                     let label = Location::Folder(p.clone()).title();
@@ -241,6 +247,39 @@ impl App {
                                 ui.close();
                             }
                         });
+                }
+                self.ops.pin_zone = None;
+                if folder_drag {
+                    let pal = super::theme::pal(ui);
+                    let (r, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 30.0),
+                        egui::Sense::hover(),
+                    );
+                    let zone = egui::Rect::from_x_y_ranges(r.x_range(), zone_top..=r.bottom());
+                    let over = ui
+                        .ctx()
+                        .pointer_latest_pos()
+                        .is_some_and(|p| zone.contains(p));
+                    let box_r = r.shrink2(egui::vec2(8.0, 2.0));
+                    ui.painter().rect(
+                        box_r,
+                        egui::CornerRadius::same(6),
+                        if over {
+                            pal.hover
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        },
+                        egui::Stroke::new(1.0, if over { pal.accent } else { pal.text3 }),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        box_r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Drop here to pin",
+                        egui::FontId::proportional(12.5),
+                        if over { pal.accent } else { pal.text3 },
+                    );
+                    self.ops.pin_zone = Some(zone);
                 }
                 let u = self.user.clone();
                 let folders = [
