@@ -10,6 +10,7 @@ mod ops_ui;
 mod palette;
 mod pane;
 mod preview;
+mod quicklook;
 mod search_ui;
 mod settings_ui;
 mod sidebar;
@@ -69,6 +70,10 @@ pub enum Msg {
         auto: bool,
     },
     GDriveConnected(Result<(), String>),
+    QuickLook {
+        generation: u64,
+        data: quicklook::QlData,
+    },
     Recycle {
         pane: u64,
         generation: u64,
@@ -199,6 +204,8 @@ pub struct App {
     gdrive: gdrive_ui::GDriveUi,
     watch: watch::FolderWatch,
     palette: palette::Palette,
+    quicklook: quicklook::QuickLook,
+    audio: crate::audio::Audio,
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
     /// Native main window handle (Windows; 0 until found).
@@ -250,6 +257,8 @@ impl App {
             gdrive: gdrive_ui::GDriveUi::default(),
             watch: watch::FolderWatch::new(out.clone()),
             palette: palette::Palette::default(),
+            quicklook: quicklook::QuickLook::default(),
+            audio: crate::audio::Audio::default(),
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
             hwnd: 0,
@@ -472,6 +481,7 @@ impl App {
                 Msg::GDrive(e) => self.on_gdrive_event(e),
                 Msg::GDriveDetect { d, auto } => self.on_gdrive_detect(d, auto),
                 Msg::GDriveConnected(r) => self.on_gdrive_connected(r),
+                Msg::QuickLook { generation, data } => self.on_quicklook(generation, data),
                 Msg::Recycle {
                     pane,
                     generation,
@@ -625,11 +635,41 @@ impl App {
             return;
         };
         let is_dir = e.is_dir();
+        let name = e.name.to_string();
+        // Inside an archive: folders navigate, files are extracted to a
+        // temporary folder and opened from there.
+        if let Location::Archive { file, inner } = p.loc.clone() {
+            if is_dir {
+                let inner = if inner.is_empty() {
+                    name
+                } else {
+                    format!("{inner}/{name}")
+                };
+                self.navigate(Location::Archive { file, inner });
+            } else {
+                let out = self.out.clone();
+                let _ = std::thread::Builder::new()
+                    .name("archive-open".into())
+                    .spawn(move || {
+                        match crate::fs::archive_view::extract_for_open(&file, &inner, &name) {
+                            Ok(t) => out.send(Msg::OpenPath(t)),
+                            Err(e) => out.send(Msg::Toast(ToastKind::Error, e)),
+                        };
+                    });
+            }
+            return;
+        }
         let Some(path) = p.list.path_of(idx) else {
             return;
         };
         if is_dir {
             self.navigate(Location::Folder(path));
+        } else if crate::fs::archive::is_zip(&name) {
+            // Zip files open like folders (as in Explorer).
+            self.navigate(Location::Archive {
+                file: path,
+                inner: String::new(),
+            });
         } else {
             self.open_file(path);
         }
@@ -797,7 +837,10 @@ impl App {
         // Search already filtered hidden files at the walker.
         pane.rebuild_rows(show_hidden || is_search);
         match pane.loc.clone() {
-            Location::Folder(_) | Location::RecycleBin | Location::Gallery => {
+            Location::Folder(_)
+            | Location::RecycleBin
+            | Location::Gallery
+            | Location::Archive { .. } => {
                 let recycle = pane.loc == Location::RecycleBin;
                 if recycle {
                     let n = pane.list.len();
@@ -1305,6 +1348,7 @@ impl eframe::App for App {
         self.properties_ui(&ctx);
         self.settings_window(&ctx);
         self.palette_ui(&ctx);
+        self.quicklook_ui(&ctx);
         self.toasts_ui(&ctx);
         self.handle_actions(&ctx);
         if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {

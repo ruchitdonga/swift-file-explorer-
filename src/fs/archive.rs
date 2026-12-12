@@ -152,6 +152,13 @@ pub fn extract_into(
     Ok(())
 }
 
+/// Zip local time -> unix seconds.
+pub(super) fn zip_time_to_unix(t: zip::DateTime) -> Option<i64> {
+    zip_time_to_system(t)
+        .and_then(|s| s.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+}
+
 fn zip_time_to_system(t: zip::DateTime) -> Option<std::time::SystemTime> {
     let days = crate::util::days_from_civil(t.year() as i64, t.month() as u32, t.day() as u32);
     let secs = days * 86400 + t.hour() as i64 * 3600 + t.minute() as i64 * 60 + t.second() as i64;

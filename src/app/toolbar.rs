@@ -268,7 +268,8 @@ impl App {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.view_menu(ui));
         vsep(ui, &pal);
-        let on = has_sel && !recycle;
+        let in_archive = matches!(self.pane().loc, Location::Archive { .. });
+        let on = has_sel && !recycle && !in_archive;
         for (g, label, c, en, col) in [
             (Glyph::Delete, "Delete", Cmd::Trash, on, Some(pal.danger)),
             (Glyph::Rename, "Rename", Cmd::Rename, on, None),
@@ -437,6 +438,66 @@ impl App {
                     {
                         self.actions
                             .push(Action::Navigate(Location::Folder(path.clone())));
+                    }
+                }
+            }
+            Location::Archive { file, inner } => {
+                // Folder crumbs, then the archive, then folders inside it.
+                let mut crumbs: Vec<(String, Location)> = Vec::new();
+                if let Some(dir) = file.parent() {
+                    for (label, path) in crate::fs::paths::breadcrumbs(dir) {
+                        crumbs.push((label, Location::Folder(path)));
+                    }
+                }
+                crumbs.push((
+                    file.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    Location::Archive {
+                        file: file.clone(),
+                        inner: String::new(),
+                    },
+                ));
+                let mut acc = String::new();
+                for part in inner.split('/').filter(|s| !s.is_empty()) {
+                    if !acc.is_empty() {
+                        acc.push('/');
+                    }
+                    acc.push_str(part);
+                    crumbs.push((
+                        part.to_string(),
+                        Location::Archive {
+                            file: file.clone(),
+                            inner: acc.clone(),
+                        },
+                    ));
+                }
+                let skip = crumbs.len().saturating_sub(6);
+                let last = crumbs.len().saturating_sub(1);
+                for (i, (label, loc)) in crumbs.into_iter().enumerate().skip(skip) {
+                    if i > skip {
+                        chevron(ui, &pal);
+                    }
+                    let is_archive =
+                        matches!(&loc, Location::Archive { inner, .. } if inner.is_empty());
+                    let text = RichText::new(label)
+                        .font(theme::mono(12.0))
+                        .color(if i == last {
+                            pal.text
+                        } else if is_archive {
+                            pal.accent
+                        } else {
+                            pal.text3
+                        });
+                    if ui
+                        .add(
+                            egui::Button::new(text)
+                                .frame(false)
+                                .min_size(vec2(0.0, 24.0)),
+                        )
+                        .clicked()
+                    {
+                        self.actions.push(Action::Navigate(loc));
                     }
                 }
             }

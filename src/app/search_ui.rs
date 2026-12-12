@@ -238,6 +238,7 @@ impl App {
         q.max_size = parse_mb(&o.max_mb);
         q.include_hidden = self.settings.show_hidden;
         q.cloud_volume = self.pane().cloud_volume;
+        q.instant = self.search_opts.whole_drive && self.settings.instant_search;
         let content = o.contents && !text.is_empty();
         self.pane_mut().start_search(q, root, content, &out);
     }

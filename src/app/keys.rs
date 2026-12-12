@@ -113,6 +113,9 @@ impl App {
 
     fn on_key(&mut self, ctx: &egui::Context, key: Key, m: Modifiers, typing: bool) {
         let ctrl = m.command && !m.alt;
+        if !typing && self.quicklook_key(key, m) {
+            return;
+        }
         // Shortcuts that work even while a text field has focus.
         match key {
             Key::L if ctrl => {
@@ -196,6 +199,7 @@ impl App {
             Key::Num2 | Key::Num3 | Key::Num4 if ctrl && m.shift => {
                 self.set_view(crate::settings::ViewMode::Grid)
             }
+            Key::Space if !ctrl && !m.shift && !m.alt => self.open_quicklook(),
             Key::Space if ctrl => {
                 let p = self.pane_mut();
                 if let Some(i) = p.focused_entry() {

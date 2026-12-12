@@ -3,6 +3,7 @@
 // Helpers for later milestones are written ahead of their UI wiring.
 
 mod app;
+mod audio;
 mod fs;
 mod gdrive;
 mod jobs;
