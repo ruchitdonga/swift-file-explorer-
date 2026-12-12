@@ -16,7 +16,9 @@ pub enum DriveKind {
     Optical,
     /// Google Drive for desktop, rclone mounts, OneDrive...
     Cloud,
+    #[cfg_attr(not(windows), allow(dead_code))]
     Ram,
+    #[cfg_attr(not(windows), allow(dead_code))]
     Unknown,
 }
 
@@ -110,7 +112,6 @@ pub fn capacity(root: &Path) -> Option<(u64, u64)> {
 /// Well-known user folders.
 #[derive(Clone, Debug, Default)]
 pub struct UserFolders {
-    pub home: Option<PathBuf>,
     pub desktop: Option<PathBuf>,
     pub downloads: Option<PathBuf>,
     pub documents: Option<PathBuf>,
@@ -150,7 +151,6 @@ pub fn user_folders() -> UserFolders {
         pictures: or(u.picture_dir(), "Pictures"),
         music: or(u.audio_dir(), "Music"),
         videos: or(u.video_dir(), "Videos"),
-        home: Some(home),
     }
 }
 
@@ -183,6 +183,7 @@ pub fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<std::p
 }
 
 /// Run a command hidden and capture its output.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn run_hidden(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
     #[cfg(windows)]
     {

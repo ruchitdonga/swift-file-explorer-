@@ -211,10 +211,6 @@ impl Thumbs {
             }
         }
     }
-
-    pub fn bytes(&self) -> usize {
-        self.cache.cost()
-    }
 }
 
 #[cfg(test)]

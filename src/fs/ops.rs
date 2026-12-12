@@ -188,6 +188,7 @@ impl Journal {
             self.undo.pop_front();
         }
     }
+    #[cfg(test)]
     pub fn len(&self) -> (usize, usize) {
         (self.undo.len(), self.redo.len())
     }
@@ -386,7 +387,6 @@ pub enum Choice {
 
 /// Question sent to the UI when a target already exists.
 pub struct ConflictAsk {
-    pub src: PathBuf,
     pub dst: PathBuf,
     pub is_dir: bool,
     /// (size, mtime) of both sides, read on the worker.
@@ -443,7 +443,6 @@ impl Ctx<'_> {
         }
         let (tx, rx) = bounded(1);
         if !(self.ask)(ConflictAsk {
-            src: src.to_path_buf(),
             dst: dst.to_path_buf(),
             is_dir,
             src_meta: size_mtime(src),

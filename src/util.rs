@@ -185,21 +185,6 @@ pub fn fmt_time_full(t: i64) -> String {
     )
 }
 
-pub const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 /// Case-insensitive "natural" comparison: digit runs compare numerically,
 /// like Windows Explorer's StrCmpLogicalW.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -320,6 +305,7 @@ impl<K: Hash + Eq + Clone, V> Lru<K, V> {
         self.map.get(k).map(|(v, _, _)| v)
     }
 
+    #[cfg(test)]
     pub fn contains(&self, k: &K) -> bool {
         self.map.contains_key(k)
     }
@@ -349,25 +335,9 @@ impl<K: Hash + Eq + Clone, V> Lru<K, V> {
         Some(v)
     }
 
-    pub fn clear(&mut self) {
-        self.map.clear();
-        self.order.clear();
-        self.cost = 0;
-    }
-
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-
+    #[cfg(test)]
     pub fn cost(&self) -> usize {
         self.cost
-    }
-
-    pub fn retain(&mut self, mut f: impl FnMut(&K) -> bool) {
-        let keys: Vec<K> = self.map.keys().filter(|k| !f(k)).cloned().collect();
-        for k in keys {
-            self.remove(&k);
-        }
     }
 }
 

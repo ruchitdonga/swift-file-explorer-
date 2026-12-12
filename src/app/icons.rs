@@ -249,25 +249,13 @@ pub enum Glyph {
     Forward,
     Up,
     Refresh,
-    Search,
-    Close,
-    Plus,
     Details,
     List,
     Grid,
-    Cut,
-    Copy,
-    Paste,
-    Rename,
-    Delete,
-    NewFolder,
     Sort,
     Preview,
     Dual,
     Settings,
-    More,
-    Undo,
-    Redo,
     Group,
 }
 
@@ -300,32 +288,15 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
             p.line_segment([tip, tip - dir * u * 0.6 + perp * u * 0.6], s);
             p.line_segment([tip, tip - dir * u * 0.6 - perp * u * 0.6], s);
         }
-        Glyph::Refresh | Glyph::Undo | Glyph::Redo => {
-            let (a0, a1, flip) = match g {
-                Glyph::Refresh => (-PI * 0.35, PI * 1.45, false),
-                Glyph::Undo => (PI * 1.1, PI * 2.1, true),
-                _ => (PI * 0.9, -PI * 0.1, false),
-            };
+        Glyph::Refresh => {
+            let (a0, a1) = (-PI * 0.35, PI * 1.45);
             arc(p, c, u * 0.85, a0, a1, s);
             let end = pos2(c.x + u * 0.85 * a1.cos(), c.y + u * 0.85 * a1.sin());
-            let tangent = vec2(-a1.sin(), a1.cos()) * if a1 > a0 { 1.0 } else { -1.0 };
+            let tangent = vec2(-a1.sin(), a1.cos());
             let normal = vec2(a1.cos(), a1.sin());
             let back = -tangent * u * 0.45;
-            let _ = flip;
             p.line_segment([end, end + back + normal * u * 0.35], s);
             p.line_segment([end, end + back - normal * u * 0.35], s);
-        }
-        Glyph::Search => {
-            p.circle_stroke(c - vec2(u * 0.2, u * 0.2), u * 0.55, s);
-            p.line_segment([c + vec2(u * 0.2, u * 0.2), c + vec2(u * 0.8, u * 0.8)], s);
-        }
-        Glyph::Close => {
-            p.line_segment([c - vec2(u, u) * 0.6, c + vec2(u, u) * 0.6], s);
-            p.line_segment([c + vec2(-u, u) * 0.6, c + vec2(u, -u) * 0.6], s);
-        }
-        Glyph::Plus => {
-            p.line_segment([c - vec2(u, 0.0), c + vec2(u, 0.0)], s);
-            p.line_segment([c - vec2(0.0, u), c + vec2(0.0, u)], s);
         }
         Glyph::Details | Glyph::List => {
             for i in -1..=1 {
@@ -346,74 +317,6 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
                 );
                 p.rect_stroke(q, CornerRadius::same(1), s, StrokeKind::Middle);
             }
-        }
-        Glyph::Cut => {
-            p.circle_stroke(c + vec2(-u * 0.45, u * 0.55), u * 0.3, s);
-            p.circle_stroke(c + vec2(u * 0.45, u * 0.55), u * 0.3, s);
-            p.line_segment([c + vec2(-u * 0.25, u * 0.3), c + vec2(u * 0.4, -u)], s);
-            p.line_segment([c + vec2(u * 0.25, u * 0.3), c + vec2(-u * 0.4, -u)], s);
-        }
-        Glyph::Copy => {
-            p.rect_stroke(
-                Rect::from_min_size(c + vec2(-u * 0.8, -u * 0.8), vec2(u * 1.1, u * 1.2)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-            p.rect_stroke(
-                Rect::from_min_size(c + vec2(-u * 0.3, -u * 0.35), vec2(u * 1.1, u * 1.2)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-        }
-        Glyph::Paste => {
-            p.rect_stroke(
-                Rect::from_center_size(c + vec2(0.0, u * 0.1), vec2(u * 1.5, u * 1.7)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-            p.rect_filled(
-                Rect::from_center_size(c + vec2(0.0, -u * 0.75), vec2(u * 0.7, u * 0.35)),
-                CornerRadius::same(1),
-                color,
-            );
-        }
-        Glyph::Rename => {
-            p.rect_stroke(
-                Rect::from_center_size(c, vec2(u * 1.9, u * 1.0)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-            p.line_segment([c + vec2(u * 0.3, -u * 0.8), c + vec2(u * 0.3, u * 0.8)], s);
-        }
-        Glyph::Delete => {
-            p.line_segment([c + vec2(-u, -u * 0.6), c + vec2(u, -u * 0.6)], s);
-            p.line_segment(
-                [c + vec2(-u * 0.3, -u * 0.9), c + vec2(u * 0.3, -u * 0.9)],
-                s,
-            );
-            let body = vec![
-                c + vec2(-u * 0.75, -u * 0.6),
-                c + vec2(-u * 0.55, u),
-                c + vec2(u * 0.55, u),
-                c + vec2(u * 0.75, -u * 0.6),
-            ];
-            p.add(egui::Shape::line(body, s));
-        }
-        Glyph::NewFolder => {
-            folder(
-                p,
-                Rect::from_center_size(c - vec2(u * 0.2, 0.0), vec2(u * 1.8, u * 1.8)),
-                false,
-            );
-            let pc = c + vec2(u * 0.65, u * 0.55);
-            p.circle_filled(pc, u * 0.45, Color32::from_rgb(0x16, 0xA3, 0x4A));
-            let w = Stroke::new(1.4, Color32::WHITE);
-            p.line_segment([pc - vec2(u * 0.25, 0.0), pc + vec2(u * 0.25, 0.0)], w);
-            p.line_segment([pc - vec2(0.0, u * 0.25), pc + vec2(0.0, u * 0.25)], w);
         }
         Glyph::Sort => {
             let x0 = c.x - u * 0.45;
@@ -463,11 +366,6 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
                 );
             }
             p.circle_stroke(c, u * 0.68, s);
-        }
-        Glyph::More => {
-            for i in -1..=1 {
-                p.circle_filled(c + vec2(i as f32 * u * 0.7, 0.0), 1.6, color);
-            }
         }
     }
 }

@@ -70,10 +70,6 @@ impl JobSlot {
     pub fn is_running(&self) -> bool {
         self.cancel.is_some()
     }
-
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
 }
 
 impl Drop for JobSlot {

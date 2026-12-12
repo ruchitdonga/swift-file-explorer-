@@ -118,7 +118,6 @@ pub struct Menu {
 }
 
 pub struct Drag {
-    pub pane: u64,
     pub paths: Vec<PathBuf>,
     pub start: Instant,
 }
@@ -960,7 +959,6 @@ impl App {
                     let paths = p.selected_paths();
                     if !paths.is_empty() {
                         self.ops.drag = Some(Drag {
-                            pane,
                             paths,
                             start: Instant::now(),
                         });

@@ -81,18 +81,6 @@ impl Column {
             Column::Author | Column::Tags => 130.0,
         }
     }
-    /// Needs lazily loaded metadata (meta module).
-    pub fn is_meta(self) -> bool {
-        matches!(
-            self,
-            Column::Created
-                | Column::Dimensions
-                | Column::Duration
-                | Column::Author
-                | Column::Tags
-                | Column::DateTaken
-        )
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,7 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 //! Swift: a fast, low-RAM file explorer.
 // Helpers for later milestones are written ahead of their UI wiring.
-#![allow(dead_code)]
 
 mod app;
 mod fs;

@@ -31,13 +31,6 @@ impl<M> Outbox<M> {
         }
         ok
     }
-
-    pub fn map<N>(&self, tx: Sender<N>) -> Outbox<N> {
-        Outbox {
-            tx,
-            ctx: self.ctx.clone(),
-        }
-    }
 }
 
 pub fn channel<M>(ctx: Option<eframe::egui::Context>) -> (Outbox<M>, Receiver<M>) {

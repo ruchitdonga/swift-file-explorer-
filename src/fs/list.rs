@@ -57,23 +57,6 @@ pub fn mtime_of(md: &fs::Metadata) -> i64 {
         .unwrap_or(i64::MIN)
 }
 
-/// Build an entry from a path (single stat). Used after renames etc.
-pub fn entry_for(path: &Path, dir: u32) -> io::Result<Entry> {
-    let md = fs::symlink_metadata(path)?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned());
-    let follow = md.file_type().is_symlink() && fs::metadata(path).is_ok_and(|m| m.is_dir());
-    Ok(Entry {
-        flags: flags_from_meta(&name, &md, follow),
-        size: if md.is_dir() { 0 } else { md.len() },
-        mtime: mtime_of(&md),
-        name: name.into_boxed_str(),
-        dir,
-    })
-}
-
 /// List `path`, calling `emit` with batches. Returns an error only if the
 /// folder itself cannot be opened. Stops early when cancelled.
 /// `\\server` (no share) -> "\\server".
