@@ -135,6 +135,8 @@ pub enum Cmd {
     Compare,
     /// Compare mode: copy only-here and newer files to the other side.
     CopyDifferences,
+    /// Open the disk usage map for the selected / current folder.
+    DiskUsage,
 }
 
 pub enum Dialog {
@@ -614,6 +616,23 @@ impl App {
             Cmd::ExtractSelected => {}
             Cmd::Compare => self.toggle_compare(),
             Cmd::CopyDifferences => self.copy_differences(),
+            Cmd::DiskUsage => {
+                let p = self.pane();
+                let target = p
+                    .selected()
+                    .first()
+                    .and_then(|i| {
+                        p.list
+                            .entries
+                            .get(*i as usize)
+                            .filter(|e| e.is_dir())
+                            .and_then(|_| p.list.path_of(*i))
+                    })
+                    .or_else(|| p.path().map(Path::to_path_buf));
+                if let Some(t) = target {
+                    self.actions.push(Action::Navigate(Location::DiskUsage(t)));
+                }
+            }
             Cmd::Mount => {
                 if let Some(img) = sel.into_iter().next() {
                     let out = self.out.clone();
@@ -1416,6 +1435,9 @@ impl App {
                         ui.separator();
                         if any_dir {
                             item(ui, "Pin to Quick access", "", Cmd::Pin, true);
+                        }
+                        if single_dir {
+                            item(ui, "Disk usage map", "", Cmd::DiskUsage, true);
                         }
                         item(ui, "Open terminal here", "", Cmd::Terminal, true);
                         item(ui, "Properties", "Alt+Enter", Cmd::Properties, true);

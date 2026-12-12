@@ -174,6 +174,12 @@ impl App {
                 Glyph::Dual,
                 Do::Cmd(Cmd::Compare),
             ),
+            e(
+                "Disk usage map of this folder",
+                "",
+                Glyph::Grid,
+                Do::Cmd(Cmd::DiskUsage),
+            ),
             e("Batch rename…", "F2", Glyph::Rename, Do::Cmd(Cmd::Rename)),
             e("Settings", "", Glyph::Settings, Do::Settings),
             e("Go to Home", "", Glyph::Up, Do::Go(Location::Home)),

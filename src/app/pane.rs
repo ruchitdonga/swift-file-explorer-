@@ -21,6 +21,8 @@ pub enum Location {
     Home,
     Gallery,
     RecycleBin,
+    /// Disk usage map of a folder.
+    DiskUsage(PathBuf),
     /// Inside an archive: `inner` is the folder path in it ("" = root).
     Archive {
         file: PathBuf,
@@ -38,6 +40,12 @@ impl Location {
             Location::Home => "Home".into(),
             Location::Gallery => "Gallery".into(),
             Location::RecycleBin => "Recycle Bin".into(),
+            Location::DiskUsage(p) => format!(
+                "Disk usage · {}",
+                p.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| crate::fs::paths::display(p))
+            ),
             Location::Archive { file, inner } => match inner.rsplit('/').next() {
                 Some(last) if !last.is_empty() => last.to_string(),
                 _ => file
@@ -294,6 +302,13 @@ impl Pane {
         settings: &Settings,
         cloud: impl Fn(&Location) -> bool,
     ) {
+        if let Location::DiskUsage(p) = &self.loc {
+            if let Some(parent) = p.parent() {
+                let loc = Location::DiskUsage(parent.to_path_buf());
+                self.navigate(loc, true, out, settings, false);
+            }
+            return;
+        }
         if let Location::Archive { file, inner } = &self.loc {
             let (file, inner) = (file.clone(), inner.clone());
             let loc = match inner.rsplit_once('/') {
@@ -409,6 +424,65 @@ impl Pane {
                             pane,
                             generation,
                             result,
+                        });
+                    }
+                });
+            return;
+        }
+        if let Location::DiskUsage(dir) = &self.loc {
+            let dir = dir.clone();
+            self.list = Listing::for_folder(&dir);
+            let (generation, cancel) = self.list_job.start();
+            self.loading = true;
+            self.load_started = Instant::now();
+            self.last_batch = self.load_started;
+            let pane = self.id;
+            let out = out.clone();
+            let _ = std::thread::Builder::new()
+                .name("disk-usage".into())
+                .spawn(move || {
+                    let t0 = Instant::now();
+                    let stop = std::sync::atomic::AtomicBool::new(false);
+                    let mut entries = Vec::new();
+                    let mut err = None;
+                    match std::fs::read_dir(crate::fs::paths::long_path(&dir)) {
+                        Ok(rd) => {
+                            for de in rd.flatten() {
+                                if cancel.is_cancelled() {
+                                    return;
+                                }
+                                let Ok(md) = de.metadata() else { continue };
+                                let name = de.file_name().to_string_lossy().into_owned();
+                                let size = if md.is_dir() {
+                                    crate::dirsize::measure(&de.path(), &stop)
+                                        .map_or(0, |s| s.bytes)
+                                } else {
+                                    md.len()
+                                };
+                                entries.push(Entry {
+                                    flags: crate::fs::list::flags_from_meta(&name, &md, false),
+                                    name: name.into_boxed_str(),
+                                    size,
+                                    mtime: crate::fs::list::mtime_of(&md),
+                                    dir: 0,
+                                });
+                            }
+                        }
+                        Err(e) => err = Some(crate::fs::paths::describe_io_error(&e, &dir)),
+                    }
+                    if !cancel.is_cancelled() {
+                        out.send(Msg::List {
+                            pane,
+                            generation,
+                            ev: ListEvent::Batch(entries),
+                        });
+                        out.send(Msg::List {
+                            pane,
+                            generation,
+                            ev: ListEvent::Done {
+                                error: err,
+                                ms: t0.elapsed().as_millis() as u64,
+                            },
                         });
                     }
                 });

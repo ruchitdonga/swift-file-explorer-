@@ -31,18 +31,17 @@ pub fn diff_color(d: Diff) -> Color32 {
     }
 }
 
-/// Marks for both sides from two listings: name -> (size, mtime, is_dir).
-pub fn diff_sides(
-    a: &[(Box<str>, u64, i64, bool)],
-    b: &[(Box<str>, u64, i64, bool)],
-) -> (Vec<(Box<str>, Diff)>, Vec<(Box<str>, Diff)>) {
+/// (name, size, mtime, is_dir) of one entry.
+pub type Item = (Box<str>, u64, i64, bool);
+/// Marked names of one side.
+pub type Marks = Vec<(Box<str>, Diff)>;
+
+/// Marks for both sides from two listings.
+pub fn diff_sides(a: &[Item], b: &[Item]) -> (Marks, Marks) {
     let key = |n: &str| n.to_lowercase();
-    let mb: HashMap<String, &(Box<str>, u64, i64, bool)> =
-        b.iter().map(|e| (key(&e.0), e)).collect();
-    let ma: HashMap<String, &(Box<str>, u64, i64, bool)> =
-        a.iter().map(|e| (key(&e.0), e)).collect();
-    let side = |x: &[(Box<str>, u64, i64, bool)],
-                other: &HashMap<String, &(Box<str>, u64, i64, bool)>| {
+    let mb: HashMap<String, &Item> = b.iter().map(|e| (key(&e.0), e)).collect();
+    let ma: HashMap<String, &Item> = a.iter().map(|e| (key(&e.0), e)).collect();
+    let side = |x: &[(Box<str>, u64, i64, bool)], other: &HashMap<String, &Item>| {
         x.iter()
             .filter_map(|e| match other.get(&key(&e.0)) {
                 None => Some((e.0.clone(), Diff::OnlyHere)),
@@ -58,7 +57,7 @@ pub fn diff_sides(
     (side(a, &mb), side(b, &ma))
 }
 
-fn rows(p: &Pane) -> Vec<(Box<str>, u64, i64, bool)> {
+fn rows(p: &Pane) -> Vec<Item> {
     p.list
         .entries
         .iter()

@@ -228,6 +228,9 @@ impl App {
         let recycle = self.pane().loc == Location::RecycleBin;
         let mut cmd: Option<Cmd> = None;
         ui.spacing_mut().item_spacing.x = 1.0;
+        let compact = ui.available_width() < 700.0;
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("strip-compact"), compact));
         use crate::settings::ViewMode;
         let view = self.pane().view;
         let view_btn = strip_button(ui, &pal, Glyph::Grid, "View", true, None, true);
@@ -278,8 +281,8 @@ impl App {
             {
                 cmd = Some(Cmd::Compare);
             }
-            if let Some((only, newer)) = self.compare_counts() {
-                if strip_button(
+            if let Some((only, newer)) = self.compare_counts()
+                && strip_button(
                     ui,
                     &pal,
                     Glyph::Copy,
@@ -290,9 +293,8 @@ impl App {
                 )
                 .on_hover_text("Copy files that are only here or newer here to the other side")
                 .clicked()
-                {
-                    cmd = Some(Cmd::CopyDifferences);
-                }
+            {
+                cmd = Some(Cmd::CopyDifferences);
             }
             vsep(ui, &pal);
         }
@@ -771,12 +773,24 @@ fn strip_button(
     menu: bool,
 ) -> egui::Response {
     let font = theme::semibold(11.0);
-    let text = label.to_uppercase();
-    let tw = ui
-        .painter()
-        .layout_no_wrap(text.clone(), font.clone(), pal.text)
-        .size()
-        .x;
+    // Narrow panes (dual pane) show icons only; the label is the tooltip.
+    let compact = ui.ctx().data(|d| {
+        d.get_temp::<bool>(egui::Id::unique("strip-compact"))
+            .unwrap_or(false)
+    });
+    let text = if compact {
+        String::new()
+    } else {
+        label.to_uppercase()
+    };
+    let tw = if compact {
+        -6.0
+    } else {
+        ui.painter()
+            .layout_no_wrap(text.clone(), font.clone(), pal.text)
+            .size()
+            .x
+    };
     let w = 8.0 + 13.0 + 6.0 + tw + if menu { 14.0 } else { 0.0 } + 8.0;
     let sense = if enabled {
         egui::Sense::click()
@@ -825,7 +839,11 @@ fn strip_button(
             c,
         );
     }
-    resp
+    if compact {
+        resp.on_hover_text(label)
+    } else {
+        resp
+    }
 }
 
 /// Menu row with an icon, label and shortcut. Returns true when clicked.
