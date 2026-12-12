@@ -2,6 +2,8 @@
 //! are invoked from worker threads by the callers.
 
 pub mod clipboard;
+pub mod default_fm;
+pub mod props;
 pub mod search_index;
 pub mod shell;
 

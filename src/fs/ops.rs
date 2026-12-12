@@ -101,6 +101,11 @@ pub enum Undo {
     Trash { paths: Vec<PathBuf>, at: i64 },
     /// Restored from trash (redo of Trash undo).
     Restore(Vec<PathBuf>),
+    /// Images turned a quarter turn (undone by turning back).
+    Rotate {
+        paths: Vec<PathBuf>,
+        clockwise: bool,
+    },
 }
 
 impl Undo {
@@ -119,6 +124,7 @@ impl Undo {
             Undo::New(_) => "new item".into(),
             Undo::Trash { paths, .. } => format!("delete of {}", n(paths.len())),
             Undo::Restore(v) => format!("restore of {}", n(v.len())),
+            Undo::Rotate { paths, .. } => format!("rotate of {}", n(paths.len())),
         }
     }
 
@@ -137,7 +143,9 @@ impl Undo {
                 add(a);
                 add(b);
             }),
-            Undo::Copy(p) | Undo::Restore(p) => p.iter().for_each(|x| add(x)),
+            Undo::Copy(p) | Undo::Restore(p) | Undo::Rotate { paths: p, .. } => {
+                p.iter().for_each(|x| add(x))
+            }
             Undo::Trash { paths, .. } => paths.iter().for_each(|x| add(x)),
             Undo::New(p) => add(p),
         }
@@ -241,7 +249,50 @@ pub fn invert(u: &Undo, trasher: &dyn Trasher) -> Result<Undo, String> {
                 at,
             })
         }
+        Undo::Rotate { paths, clockwise } => {
+            for p in paths {
+                crate::fs::image_ops::rotate(p, !clockwise)
+                    .map_err(|e| describe_io_error(&e, p))?;
+            }
+            Ok(Undo::Rotate {
+                paths: paths.clone(),
+                clockwise: !clockwise,
+            })
+        }
     }
+}
+
+/// Rotate images a quarter turn; the ones that worked go in the journal.
+pub fn run_rotate(paths: &[PathBuf], clockwise: bool, p: &Progress, cancel: &Cancel) -> OpResult {
+    let mut res = OpResult::default();
+    p.total_files.store(paths.len() as u64, Ordering::Relaxed);
+    let mut done = Vec::new();
+    for path in paths {
+        if cancel.is_cancelled() {
+            res.cancelled = true;
+            break;
+        }
+        if let Ok(mut c) = p.current.lock() {
+            *c = path.display().to_string();
+        }
+        match crate::fs::image_ops::rotate(path, clockwise) {
+            Ok(()) => done.push(path.clone()),
+            Err(e) => res.errors.push(describe_io_error(&e, path)),
+        }
+        p.done_files.fetch_add(1, Ordering::Relaxed);
+    }
+    res.changed = done
+        .iter()
+        .filter_map(|x| x.parent().map(Path::to_path_buf))
+        .collect();
+    res.changed.dedup();
+    if !done.is_empty() {
+        res.undo = Some(Undo::Rotate {
+            paths: done,
+            clockwise,
+        });
+    }
+    res
 }
 
 fn swap(pairs: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, PathBuf)> {

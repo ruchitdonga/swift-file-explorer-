@@ -119,6 +119,23 @@ pub struct UserFolders {
     pub videos: Option<PathBuf>,
 }
 
+impl UserFolders {
+    /// (name, path) for the folders that exist, in Explorer's order.
+    pub fn list(&self) -> Vec<(&'static str, PathBuf)> {
+        [
+            ("Desktop", &self.desktop),
+            ("Downloads", &self.downloads),
+            ("Documents", &self.documents),
+            ("Pictures", &self.pictures),
+            ("Music", &self.music),
+            ("Videos", &self.videos),
+        ]
+        .into_iter()
+        .filter_map(|(n, p)| p.clone().map(|p| (n, p)))
+        .collect()
+    }
+}
+
 pub fn user_folders() -> UserFolders {
     let Some(u) = directories::UserDirs::new() else {
         return UserFolders::default();
@@ -242,5 +259,46 @@ pub fn file_icon(
     {
         let _ = (path, by_ext, is_dir, large);
         None
+    }
+}
+
+/// Mount a disk image (ISO/IMG, and VHD/VHDX on Windows). Worker only.
+/// Returns the mount point when it is known.
+pub fn mount_image(file: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        windows::shell::mount_image(file)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::mount_image(file).map(Some)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = file;
+        Err("not supported".into())
+    }
+}
+
+/// Extensions `mount_image` accepts on this platform.
+pub fn is_disk_image(ext: &str) -> bool {
+    let e = ext.to_ascii_lowercase();
+    matches!(e.as_str(), "iso" | "img") || (cfg!(windows) && matches!(e.as_str(), "vhd" | "vhdx"))
+}
+
+/// Set the desktop background. Worker only; explicit click only.
+pub fn set_wallpaper(file: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::shell::set_wallpaper(file)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::set_wallpaper(file)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = file;
+        Err("not supported".into())
     }
 }

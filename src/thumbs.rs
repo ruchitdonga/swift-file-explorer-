@@ -47,7 +47,14 @@ pub fn decode(path: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
     limits.max_alloc = Some(256 * 1024 * 1024);
     let mut reader = reader;
     reader.limits(limits);
-    let img = reader.decode().ok()?;
+    // Honour the EXIF orientation (also what lossless JPEG rotate writes).
+    use image::ImageDecoder;
+    let mut dec = reader.into_decoder().ok()?;
+    let o = dec
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec).ok()?;
+    img.apply_orientation(o);
     let t = if img.width() > px || img.height() > px {
         img.thumbnail(px, px)
     } else {

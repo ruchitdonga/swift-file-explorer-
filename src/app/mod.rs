@@ -8,6 +8,7 @@ mod ops_ui;
 mod pane;
 mod preview;
 mod search_ui;
+mod settings_ui;
 mod sidebar;
 mod sysicons;
 mod toolbar;
@@ -54,6 +55,8 @@ pub enum Msg {
         candidates: Vec<(String, bool)>,
     },
     Toast(ToastKind, String),
+    /// Default-file-manager registry state after a toggle.
+    DefaultFm(bool),
     Recycle {
         pane: u64,
         generation: u64,
@@ -181,7 +184,9 @@ pub struct App {
     preview: preview::PreviewState,
     props: Option<preview::Props>,
     thumbs: crate::thumbs::Thumbs,
+    meta: crate::meta::MetaCache,
     sysicons: sysicons::SysIcons,
+    settings_ui: settings_ui::SettingsUi,
     /// Native main window handle (Windows; 0 until found).
     hwnd: isize,
 }
@@ -225,7 +230,9 @@ impl App {
             preview: preview::PreviewState::default(),
             props: None,
             thumbs: crate::thumbs::Thumbs::default(),
+            meta: crate::meta::MetaCache::default(),
             sysicons: sysicons::SysIcons::default(),
+            settings_ui: settings_ui::SettingsUi::default(),
             hwnd: 0,
         };
         let mut start_tabs: Vec<Location> = Vec::new();
@@ -438,6 +445,7 @@ impl App {
                 }
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
+                Msg::DefaultFm(now) => self.on_default_fm(now),
                 Msg::Recycle {
                     pane,
                     generation,
@@ -739,7 +747,7 @@ impl App {
         // Search already filtered hidden files at the walker.
         pane.rebuild_rows(show_hidden || is_search);
         match pane.loc.clone() {
-            Location::Folder(_) | Location::RecycleBin => {
+            Location::Folder(_) | Location::RecycleBin | Location::Gallery => {
                 let recycle = pane.loc == Location::RecycleBin;
                 if recycle {
                     let n = pane.list.len();
@@ -763,8 +771,17 @@ impl App {
                 let pane = &mut self.tabs[tab].panes[idx];
                 let type_name =
                     |e: &crate::model::Entry| crate::model::type_name(&e.name, e.is_dir());
-                let mut meta_text = |_: &Pane, _: u32, _: crate::settings::Column| None;
                 let ctx = ui.ctx().clone();
+                let meta = &mut self.meta;
+                let mut meta_text = |pane: &Pane, i: u32, col: crate::settings::Column| {
+                    use crate::model::flags;
+                    let e = pane.list.entries.get(i as usize)?;
+                    if e.flags & (flags::CLOUD | flags::DIR | flags::ERR) != 0 {
+                        return None;
+                    }
+                    let path = pane.list.path_of(i)?;
+                    meta.get(&ctx, &path, e.mtime)?.text(col)
+                };
                 let thumbs = &mut self.thumbs;
                 let sysicons = &mut self.sysicons;
                 let mut draw_icon =
@@ -790,21 +807,112 @@ impl App {
                 view::show(ui, pane, &mut cx, &mut self.actions);
             }
             Location::Home => self.home_ui(ui),
-            Location::Gallery => {
-                ui.centered_and_justified(|ui| ui.weak("Coming soon"));
-            }
         }
     }
 
     fn home_ui(&mut self, ui: &mut Ui) {
-        ui.heading("Home");
-        ui.add_space(8.0);
-        ui.label("Quick access");
-        let pinned: Vec<PathBuf> = self.settings.pinned.clone();
-        for p in pinned {
-            if ui.link(crate::fs::paths::display(&p)).clicked() {
-                self.actions.push(Action::Navigate(Location::Folder(p)));
-            }
+        let mut open_file: Option<PathBuf> = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                ui.heading("Home");
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("Quick access").strong());
+                ui.add_space(4.0);
+                let mut tiles: Vec<(String, PathBuf)> = self
+                    .settings
+                    .pinned
+                    .iter()
+                    .map(|p| (Location::Folder(p.clone()).title(), p.clone()))
+                    .collect();
+                for (name, p) in self.user.list() {
+                    if !tiles.iter().any(|(_, t)| *t == p) {
+                        tiles.push((name.to_string(), p));
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for (name, p) in tiles {
+                        let (r, resp) =
+                            ui.allocate_exact_size(egui::vec2(120.0, 84.0), egui::Sense::click());
+                        let hovered = resp.hovered();
+                        if hovered {
+                            ui.painter().rect_filled(
+                                r,
+                                CornerRadius::same(6),
+                                ui.visuals().widgets.hovered.weak_bg_fill,
+                            );
+                        }
+                        icons::folder(
+                            ui.painter(),
+                            icons::icon_rect(r.translate(egui::vec2(0.0, -10.0)), 44.0),
+                            false,
+                        );
+                        ui.painter().text(
+                            egui::pos2(r.center().x, r.bottom() - 12.0),
+                            egui::Align2::CENTER_CENTER,
+                            &name,
+                            egui::FontId::proportional(13.0),
+                            ui.visuals().text_color(),
+                        );
+                        let resp = resp.on_hover_text(crate::fs::paths::display(&p));
+                        if resp.clicked() {
+                            self.actions.push(Action::Navigate(Location::Folder(p)));
+                        }
+                    }
+                });
+                ui.add_space(14.0);
+                ui.label(egui::RichText::new("Recent folders").strong());
+                ui.add_space(4.0);
+                if self.settings.recent_folders.is_empty() {
+                    ui.weak("Folders you open appear here.");
+                }
+                for p in self.settings.recent_folders.iter().take(12) {
+                    if ui
+                        .add(
+                            egui::Label::new(crate::fs::paths::display(p))
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.actions
+                            .push(Action::Navigate(Location::Folder(p.clone())));
+                    }
+                }
+                ui.add_space(14.0);
+                ui.label(egui::RichText::new("Recent files").strong());
+                ui.add_space(4.0);
+                if self.settings.recent_files.is_empty() {
+                    ui.weak("Files you open from Swift appear here.");
+                }
+                egui::Grid::new("recent-files")
+                    .num_columns(2)
+                    .spacing(egui::vec2(16.0, 4.0))
+                    .show(ui, |ui| {
+                        for p in self.settings.recent_files.iter().take(20) {
+                            let name = p
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            if ui
+                                .add(egui::Label::new(&name).sense(egui::Sense::click()))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                open_file = Some(p.clone());
+                            }
+                            ui.weak(
+                                p.parent()
+                                    .map(crate::fs::paths::display)
+                                    .unwrap_or_default(),
+                            );
+                            ui.end_row();
+                        }
+                    });
+            });
+        if let Some(p) = open_file {
+            self.open_file(p);
         }
     }
 
@@ -1040,6 +1148,7 @@ impl eframe::App for App {
                 .show(ui, |ui| self.preview_ui(ui));
         }
         self.thumbs.pump(&ctx);
+        self.meta.pump();
         self.sysicons.pump(&ctx);
         #[cfg(windows)]
         if self.hwnd == 0 {
@@ -1047,6 +1156,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
+        self.settings_window(&ctx);
         self.toasts_ui(&ctx);
         self.handle_actions(&ctx);
         if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {
