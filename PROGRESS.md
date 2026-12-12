@@ -16,9 +16,9 @@
 ## Numbers (final, Linux container, software GL; details in bench/README.md)
 | Metric | Goal | Result |
 |---|---|---|
-| Cold start (`main()` to first frame with the folder listed) | < 150 ms | 82–120 ms (median 97 ms); 131–168 ms wall clock including process start and exit |
-| Idle RAM, core features (private) | < 40 MB | **34.8 MB** |
-| Idle RAM, everything on (thumbnails, preview, dual pane, 2 tabs, search) | < 60 MB | **39.8 MB** |
+| Cold start (`main()` to first frame with the folder listed) | < 150 ms | 87–104 ms (median 100 ms); 152–186 ms wall clock including process start and exit |
+| Idle RAM, core features (private) | < 40 MB | **36.4 MB** |
+| Idle RAM, everything on (thumbnails, preview, dual pane, 2 tabs, search) | < 60 MB | **41.8 MB** |
 | RAM with the 100k-file folder open | — | 61 MB (includes ~16 MB for the CJK font its names need) |
 | Release binary (Linux x86-64) | < 15 MB | 13.6 MB |
 | List + sort a 100,000-file folder, warm cache | < 300 ms | 187–213 ms (list ~150 ms, sort ~45 ms) |

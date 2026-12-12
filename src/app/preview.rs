@@ -196,13 +196,35 @@ impl App {
             self.preview.key = None;
             self.preview.job.stop();
             self.preview.content = Content::None;
-            ui.centered_and_justified(|ui| {
-                ui.weak(if n > 1 {
+            let pal = super::theme::pal(ui);
+            let r = ui.available_rect_before_wrap();
+            let c = r.center();
+            super::icons::glyph(
+                ui.painter(),
+                egui::Rect::from_center_size(c - egui::vec2(0.0, 28.0), egui::vec2(40.0, 40.0)),
+                super::icons::Glyph::Preview,
+                pal.text3,
+            );
+            ui.painter().text(
+                c + egui::vec2(0.0, 10.0),
+                egui::Align2::CENTER_CENTER,
+                if n > 1 {
                     format!("{n} items selected")
                 } else {
                     "Select a file to preview".into()
-                })
-            });
+                },
+                super::theme::semibold(14.0),
+                pal.text2,
+            );
+            if n <= 1 {
+                ui.painter().text(
+                    c + egui::vec2(0.0, 32.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Images, text and folders show here",
+                    egui::FontId::proportional(12.5),
+                    pal.text3,
+                );
+            }
             return;
         };
         let key = (path.clone(), e.mtime);

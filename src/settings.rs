@@ -69,12 +69,21 @@ impl Column {
             Column::DateTaken => "Date taken",
         }
     }
+    /// Narrowest width that fits typical contents in the UI font.
+    pub fn min_width(self) -> f32 {
+        match self {
+            Column::Size => 100.0,
+            Column::Modified | Column::Created | Column::DateTaken => 140.0,
+            _ => 40.0,
+        }
+    }
+
     pub fn default_width(self) -> f32 {
         match self {
             Column::Name => 300.0,
-            Column::Modified | Column::Created | Column::DateTaken => 135.0,
-            Column::Type => 130.0,
-            Column::Size => 90.0,
+            Column::Modified | Column::Created | Column::DateTaken => 150.0,
+            Column::Type => 140.0,
+            Column::Size => 110.0,
             Column::Path => 260.0,
             Column::Dimensions => 95.0,
             Column::Duration => 75.0,
