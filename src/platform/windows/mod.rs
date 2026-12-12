@@ -1,0 +1,302 @@
+//! Windows integration (cfg(windows) only). All Win32 calls that can block
+//! are invoked from worker threads by the callers.
+
+use super::{DriveInfo, DriveKind};
+use crate::model::flags;
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+};
+use windows::core::PCWSTR;
+
+/// NUL-terminated UTF-16 for Win32 calls.
+pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+pub fn from_wide(buf: &[u16]) -> String {
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..n])
+}
+
+pub const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+pub const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+pub const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+pub const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+pub const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
+pub const FILE_ATTRIBUTE_PINNED: u32 = 0x8_0000;
+pub const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+
+/// Is this file an online-only cloud placeholder (OneDrive, Dropbox,
+/// Google Drive streaming...)? Opening it would download it.
+pub fn is_online_only(attrs: u32) -> bool {
+    attrs
+        & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_OFFLINE)
+        != 0
+}
+
+/// Map Win32 file attributes to our flag byte (hidden/system/cloud).
+pub fn attr_flags(a: u32) -> u8 {
+    let mut f = 0;
+    if a & FILE_ATTRIBUTE_HIDDEN != 0 {
+        f |= flags::HIDDEN;
+    }
+    if a & FILE_ATTRIBUTE_SYSTEM != 0 {
+        f |= flags::SYSTEM | flags::HIDDEN;
+    }
+    if is_online_only(a) {
+        f |= flags::CLOUD;
+    }
+    if a & FILE_ATTRIBUTE_PINNED != 0 {
+        f |= flags::PINNED;
+    }
+    f
+}
+
+const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
+
+fn systemtime_to_secs(st: &SYSTEMTIME) -> i64 {
+    let days = crate::util::days_from_civil(st.wYear as i64, st.wMonth as u32, st.wDay as u32);
+    days * 86_400 + st.wHour as i64 * 3600 + st.wMinute as i64 * 60 + st.wSecond as i64
+}
+
+/// Local UTC offset at time `t` (unix secs), honouring the DST rules for
+/// that date like Explorer does.
+pub fn local_offset_secs(t: i64) -> i64 {
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let ticks = t
+        .saturating_mul(10_000_000)
+        .saturating_add(EPOCH_DIFF_100NS);
+    if ticks < 0 {
+        return 0;
+    }
+    let ft = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: all pointers reference valid stack values.
+    unsafe {
+        if FileTimeToSystemTime(&ft, &mut utc).is_err() {
+            return 0;
+        }
+        if SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err() {
+            return 0;
+        }
+    }
+    systemtime_to_secs(&local) - systemtime_to_secs(&utc)
+}
+
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
+const DRIVE_REMOTE: u32 = 4;
+const DRIVE_CDROM: u32 = 5;
+const DRIVE_RAMDISK: u32 = 6;
+
+/// Volume label and file system name. Can block on optical / network
+/// drives, so it is skipped for those.
+pub fn volume_info(root: &Path) -> Option<(String, String)> {
+    let w = wide(root);
+    let mut name = [0u16; 261];
+    let mut fs = [0u16; 261];
+    // SAFETY: buffers are valid for their full length.
+    unsafe {
+        GetVolumeInformationW(
+            PCWSTR(w.as_ptr()),
+            Some(&mut name),
+            None,
+            None,
+            None,
+            Some(&mut fs),
+        )
+        .ok()?;
+    }
+    Some((from_wide(&name), from_wide(&fs)))
+}
+
+/// "\\server\share" for a mapped drive letter.
+pub fn remote_name(letter: char) -> Option<String> {
+    use windows::Win32::NetworkManagement::WNet::WNetGetConnectionW;
+    let local = wide(format!("{letter}:"));
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: buffer and length are valid.
+    let r = unsafe {
+        WNetGetConnectionW(
+            PCWSTR(local.as_ptr()),
+            Some(windows::core::PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    (r.0 == 0).then(|| from_wide(&buf))
+}
+
+pub fn list_drives() -> Vec<DriveInfo> {
+    // SAFETY: no arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = Vec::new();
+    for i in 0..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = (b'A' + i as u8) as char;
+        let root = PathBuf::from(format!("{letter}:\\"));
+        let w = wide(&root);
+        // SAFETY: valid NUL-terminated string.
+        let t = unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) };
+        let mut kind = match t {
+            DRIVE_REMOVABLE => DriveKind::Removable,
+            DRIVE_FIXED => DriveKind::Fixed,
+            DRIVE_REMOTE => DriveKind::Network,
+            DRIVE_CDROM => DriveKind::Optical,
+            DRIVE_RAMDISK => DriveKind::Ram,
+            _ => DriveKind::Unknown,
+        };
+        let (mut label, mut fs) = (String::new(), String::new());
+        let mut google = false;
+        match kind {
+            DriveKind::Network => {
+                if let Some(r) = remote_name(letter) {
+                    let r2 = r.trim_start_matches('\\');
+                    let mut parts = r2.splitn(2, '\\');
+                    let server = parts.next().unwrap_or("");
+                    let share = parts.next().unwrap_or(server);
+                    label = format!("{share} (\\\\{server})");
+                    if r.to_ascii_lowercase().contains("rclone")
+                        || share.eq_ignore_ascii_case("gdrive")
+                    {
+                        kind = DriveKind::Cloud;
+                    }
+                }
+            }
+            DriveKind::Fixed | DriveKind::Removable | DriveKind::Ram => {
+                if let Some((l, f)) = volume_info(&root) {
+                    label = l;
+                    fs = f;
+                }
+            }
+            _ => {}
+        }
+        if label == "Google Drive" || label.starts_with("Google Drive") {
+            google = true;
+            kind = DriveKind::Cloud;
+        }
+        if label.is_empty() {
+            label = match kind {
+                DriveKind::Fixed => "Local Disk",
+                DriveKind::Removable => "USB Drive",
+                DriveKind::Network => "Network Drive",
+                DriveKind::Optical => "DVD Drive",
+                DriveKind::Ram => "RAM Disk",
+                DriveKind::Cloud => "Cloud Drive",
+                DriveKind::Unknown => "Drive",
+            }
+            .into();
+        }
+        let mut d = DriveInfo::new(root, format!("{label} ({letter}:)"), kind, fs);
+        d.google_drive = google;
+        out.push(d);
+    }
+    out
+}
+
+pub fn capacity(root: &Path) -> Option<(u64, u64)> {
+    let w = wide(root);
+    let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+    // SAFETY: out pointers are valid.
+    unsafe {
+        GetDiskFreeSpaceExW(
+            PCWSTR(w.as_ptr()),
+            Some(&mut avail),
+            Some(&mut total),
+            Some(&mut free),
+        )
+        .ok()?;
+    }
+    Some((total, avail))
+}
+
+/// Eject removable media: lock, dismount, allow removal, eject.
+pub fn eject(root: &Path) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::{
+        FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, IOCTL_STORAGE_EJECT_MEDIA,
+        IOCTL_STORAGE_MEDIA_REMOVAL, PREVENT_MEDIA_REMOVAL,
+    };
+    let s = root.to_string_lossy();
+    let letter = s
+        .chars()
+        .next()
+        .filter(|c| c.is_ascii_alphabetic())
+        .ok_or("not a drive letter")?;
+    let dev = wide(format!("\\\\.\\{letter}:"));
+    // SAFETY: standard volume handle sequence; handle closed below.
+    unsafe {
+        let h = CreateFileW(
+            PCWSTR(dev.as_ptr()),
+            (GENERIC_READ | GENERIC_WRITE).0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )
+        .map_err(|e| e.message())?;
+        let mut ret = 0u32;
+        let r = (|| -> windows::core::Result<()> {
+            DeviceIoControl(h, FSCTL_LOCK_VOLUME, None, 0, None, 0, Some(&mut ret), None)?;
+            DeviceIoControl(
+                h,
+                FSCTL_DISMOUNT_VOLUME,
+                None,
+                0,
+                None,
+                0,
+                Some(&mut ret),
+                None,
+            )?;
+            let pmr = PREVENT_MEDIA_REMOVAL {
+                PreventMediaRemoval: false.into(),
+            };
+            DeviceIoControl(
+                h,
+                IOCTL_STORAGE_MEDIA_REMOVAL,
+                Some(&pmr as *const _ as *const _),
+                std::mem::size_of::<PREVENT_MEDIA_REMOVAL>() as u32,
+                None,
+                0,
+                Some(&mut ret),
+                None,
+            )?;
+            DeviceIoControl(
+                h,
+                IOCTL_STORAGE_EJECT_MEDIA,
+                None,
+                0,
+                None,
+                0,
+                Some(&mut ret),
+                None,
+            )?;
+            Ok(())
+        })();
+        let _ = CloseHandle(h);
+        r.map_err(|e| {
+            if e.code().0 as u32 == 0x8007_0005 {
+                "the drive is in use; close open files and try again".to_string()
+            } else {
+                e.message()
+            }
+        })
+    }
+}

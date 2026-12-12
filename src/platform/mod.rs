@@ -1,0 +1,193 @@
+//! OS integration. Everything that blocks runs on worker threads.
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(windows)]
+pub mod windows;
+
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DriveKind {
+    Fixed,
+    Removable,
+    Network,
+    Optical,
+    /// Google Drive for desktop, rclone mounts, OneDrive...
+    Cloud,
+    Ram,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriveInfo {
+    pub root: PathBuf,
+    pub label: String,
+    pub kind: DriveKind,
+    /// File system name (NTFS, ext4, fuse.rclone...).
+    pub fs: String,
+    pub total: u64,
+    pub free: u64,
+    /// Capacity has been fetched at least once.
+    pub has_capacity: bool,
+    /// Is this a Google Drive volume (desktop app or rclone)?
+    pub google_drive: bool,
+    /// Mounted disk image (ISO/VHD) that can be ejected.
+    pub image: bool,
+}
+
+impl DriveInfo {
+    pub fn new(root: PathBuf, label: String, kind: DriveKind, fs: String) -> Self {
+        Self {
+            root,
+            label,
+            kind,
+            fs,
+            total: 0,
+            free: 0,
+            has_capacity: false,
+            google_drive: false,
+            image: false,
+        }
+    }
+
+    pub fn used_fraction(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            1.0 - self.free as f32 / self.total as f32
+        }
+    }
+
+    pub fn low_space(&self) -> bool {
+        self.total > 0 && (self.free as f64) < self.total as f64 * 0.10
+    }
+
+    pub fn ejectable(&self) -> bool {
+        self.kind == DriveKind::Removable || self.kind == DriveKind::Optical || self.image
+    }
+}
+
+/// Enumerate drives / mount points. May block briefly: call on a worker.
+pub fn list_drives() -> Vec<DriveInfo> {
+    #[cfg(windows)]
+    {
+        windows::list_drives()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::list_drives()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        vec![DriveInfo::new(
+            PathBuf::from("/"),
+            "File System".into(),
+            DriveKind::Fixed,
+            String::new(),
+        )]
+    }
+}
+
+/// (total, free) bytes. Can hang on dead network drives: worker only.
+pub fn capacity(root: &Path) -> Option<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        windows::capacity(root)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::capacity(root)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = root;
+        None
+    }
+}
+
+/// Well-known user folders.
+#[derive(Clone, Debug, Default)]
+pub struct UserFolders {
+    pub home: Option<PathBuf>,
+    pub desktop: Option<PathBuf>,
+    pub downloads: Option<PathBuf>,
+    pub documents: Option<PathBuf>,
+    pub pictures: Option<PathBuf>,
+    pub music: Option<PathBuf>,
+    pub videos: Option<PathBuf>,
+}
+
+pub fn user_folders() -> UserFolders {
+    let Some(u) = directories::UserDirs::new() else {
+        return UserFolders::default();
+    };
+    let home = u.home_dir().to_path_buf();
+    let or =
+        |p: Option<&Path>, name: &str| Some(p.map(Path::to_path_buf).unwrap_or(home.join(name)));
+    UserFolders {
+        desktop: or(u.desktop_dir(), "Desktop"),
+        downloads: or(u.download_dir(), "Downloads"),
+        documents: or(u.document_dir(), "Documents"),
+        pictures: or(u.picture_dir(), "Pictures"),
+        music: or(u.audio_dir(), "Music"),
+        videos: or(u.video_dir(), "Videos"),
+        home: Some(home),
+    }
+}
+
+/// Find an executable on PATH (plus extra well-known directories).
+pub fn which(name: &str, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
+    let exts: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(extra_dirs.iter().cloned())
+        .flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}"))))
+        .find(|p| p.is_file())
+}
+
+/// Spawn a command without a console window (Windows) and without waiting.
+pub fn spawn_detached(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+}
+
+/// Run a command hidden and capture its output.
+pub fn run_hidden(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.stdin(std::process::Stdio::null()).output()
+}
+
+/// Eject a removable drive / unmount a disk image. Worker only.
+pub fn eject(root: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::eject(root)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::eject(root)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = root;
+        Err("not supported on this platform".into())
+    }
+}

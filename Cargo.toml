@@ -1,0 +1,42 @@
+[package]
+name = "swift"
+version = "0.1.0"
+edition = "2024"
+description = "Swift: a fast, low-RAM desktop file explorer"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+# Same egui eframe uses; listed only to enable the bundled monochrome emoji fonts.
+egui = { version = "0.38", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
+ignore = "0.4"
+grep-searcher = "0.1"
+grep-regex = "0.1"
+opener = "0.9"
+arboard = "3.7"
+trash = "5.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "ico", "tiff"] }
+crossbeam-channel = "0.5"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+directories = "6"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Time",
+    "Win32_NetworkManagement_WNet",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

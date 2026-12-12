@@ -1,0 +1,934 @@
+//! The file list: virtualized Details view (rows painted directly, only the
+//! visible ones are laid out), plus List and Grid views.
+
+use super::Action;
+use super::icons;
+use super::pane::Pane;
+use crate::model::{Entry, Row, SortKey, flags};
+use crate::settings::{Column, ColumnSpec, ViewMode};
+use crate::util;
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2,
+    vec2,
+};
+use eframe::epaint::text::{LayoutJob, TextFormat, TextWrapping};
+
+pub const ROW_H: f32 = 24.0;
+pub const HEADER_H: f32 = 26.0;
+
+/// Per-pane scrolling / rubber band state.
+pub struct ViewState {
+    pub scroll_y: f32,
+    pub view_h: f32,
+    /// Rubber band start in content coordinates, plus whether it adds to
+    /// the existing selection (Ctrl held).
+    pub band: Option<(Pos2, bool)>,
+    pub band_base: Vec<u32>,
+    /// Content-space rect of the list body (for drop targets etc.).
+    pub body: Rect,
+}
+
+impl Default for ViewState {
+    fn default() -> Self {
+        Self {
+            scroll_y: 0.0,
+            view_h: 0.0,
+            band: None,
+            band_base: Vec::new(),
+            body: Rect::NOTHING,
+        }
+    }
+}
+
+/// Per-frame inputs from the app.
+pub struct ViewCtx<'a> {
+    pub columns: &'a mut Vec<ColumnSpec>,
+    pub show_ext: bool,
+    pub focused: bool,
+    pub is_search: bool,
+    pub type_name: &'a dyn Fn(&Entry) -> String,
+    /// Extra per-entry text for metadata columns (lazy).
+    pub meta_text: &'a mut dyn FnMut(&Pane, u32, Column) -> Option<String>,
+    /// Draw an icon (system icon / thumbnail); returns false to fall back.
+    pub draw_icon: &'a mut dyn FnMut(&egui::Painter, Rect, &Pane, u32, bool) -> bool,
+    pub renaming: Option<u32>,
+    pub cut: &'a dyn Fn(&Pane, u32) -> bool,
+}
+
+pub fn display_name(e: &Entry, show_ext: bool) -> &str {
+    if show_ext || e.is_dir() {
+        &e.name
+    } else {
+        crate::model::stem_of(&e.name)
+    }
+}
+
+/// Paint single-line text truncated with "…" to fit `rect`.
+pub fn paint_text(
+    p: &egui::Painter,
+    rect: Rect,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    right: bool,
+) {
+    if text.is_empty() || rect.width() < 4.0 {
+        return;
+    }
+    let mut job = LayoutJob::single_section(text.to_owned(), TextFormat::simple(font, color));
+    job.wrap = TextWrapping::truncate_at_width(rect.width());
+    let g = p.layout_job(job);
+    let y = rect.center().y - g.size().y / 2.0;
+    let x = if right {
+        rect.right() - g.size().x
+    } else {
+        rect.left()
+    };
+    p.galley(pos2(x, y), g, color);
+}
+
+fn sort_key_for(col: Column) -> Option<SortKey> {
+    match col {
+        Column::Name => Some(SortKey::Name),
+        Column::Size => Some(SortKey::Size),
+        Column::Modified => Some(SortKey::Modified),
+        Column::Created => Some(SortKey::Created),
+        Column::Type => Some(SortKey::Type),
+        Column::Path => Some(SortKey::Path),
+        _ => None,
+    }
+}
+
+/// Effective columns for this pane (search results get a Folder column).
+fn effective_columns(cx: &ViewCtx) -> Vec<ColumnSpec> {
+    let mut cols = cx.columns.clone();
+    if cx.is_search && !cols.iter().any(|c| c.col == Column::Path) {
+        let pos = cols
+            .iter()
+            .position(|c| c.col == Column::Name)
+            .map_or(1, |p| p + 1);
+        cols.insert(
+            pos,
+            ColumnSpec {
+                col: Column::Path,
+                width: Column::Path.default_width(),
+            },
+        );
+    }
+    cols
+}
+
+/// Column x-ranges: Name stretches to fill the remaining width.
+fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f32, f32)> {
+    let others: f32 = cols
+        .iter()
+        .filter(|c| c.col != Column::Name)
+        .map(|c| c.width)
+        .sum();
+    let name_w = cols
+        .iter()
+        .find(|c| c.col == Column::Name)
+        .map_or(200.0, |c| c.width.max(width - others - 4.0));
+    let mut x = left;
+    cols.iter()
+        .map(|c| {
+            let w = if c.col == Column::Name {
+                name_w
+            } else {
+                c.width
+            };
+            let r = (c.col, x, x + w);
+            x += w;
+            r
+        })
+        .collect()
+}
+
+pub fn show(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
+    match pane.view {
+        ViewMode::Details => details(ui, pane, cx, actions),
+        ViewMode::List => list(ui, pane, cx, actions),
+        ViewMode::Grid => grid(ui, pane, cx, actions),
+    }
+}
+
+fn header(
+    ui: &mut Ui,
+    pane: &mut Pane,
+    cx: &mut ViewCtx,
+    actions: &mut Vec<Action>,
+    cols: &[(Column, f32, f32)],
+) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::click());
+    let p = ui.painter_at(rect);
+    let vis = ui.visuals();
+    let text_col = vis.weak_text_color();
+    let line = vis.widgets.noninteractive.bg_stroke;
+    p.line_segment([rect.left_bottom(), rect.right_bottom()], line);
+    let font = FontId::proportional(12.5);
+    for (i, &(col, x0, x1)) in cols.iter().enumerate() {
+        let r = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
+        let id = ui.scope_id().with(("col", pane.id, i));
+        let cresp = ui.interact(r.shrink2(vec2(3.0, 0.0)), id, Sense::click());
+        if cresp.hovered() {
+            p.rect_filled(r, CornerRadius::ZERO, vis.widgets.hovered.weak_bg_fill);
+        }
+        let right = col == Column::Size;
+        paint_text(
+            &p,
+            r.shrink2(vec2(8.0, 0.0)),
+            col.title(),
+            font.clone(),
+            text_col,
+            right,
+        );
+        if let Some(k) = sort_key_for(col) {
+            if pane.sort.key == k {
+                let c = pos2(r.center().x, r.top() + 4.0);
+                let (a, b, d) = if pane.sort.ascending {
+                    (c + vec2(-4.0, 3.0), c + vec2(4.0, 3.0), c + vec2(0.0, -1.0))
+                } else {
+                    (
+                        c + vec2(-4.0, -1.0),
+                        c + vec2(4.0, -1.0),
+                        c + vec2(0.0, 3.0),
+                    )
+                };
+                p.add(egui::Shape::convex_polygon(
+                    vec![a, b, d],
+                    text_col,
+                    Stroke::NONE,
+                ));
+            }
+            if cresp.clicked() {
+                actions.push(Action::SortBy(k));
+            }
+        }
+        p.line_segment(
+            [pos2(x1, rect.top() + 5.0), pos2(x1, rect.bottom() - 5.0)],
+            line,
+        );
+        // Resize handle.
+        if col != Column::Path {
+            let h = Rect::from_center_size(pos2(x1, rect.center().y), vec2(8.0, HEADER_H));
+            let hresp = ui.interact(h, id.with("resize"), Sense::drag());
+            if hresp.hovered() || hresp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if hresp.dragged()
+                && let Some(spec) = cx.columns.iter_mut().find(|c| c.col == col)
+            {
+                spec.width = (spec.width + hresp.drag_delta().x).clamp(40.0, 1200.0);
+            }
+        }
+        cresp.context_menu(|ui| column_menu(ui, cx));
+    }
+    resp.context_menu(|ui| column_menu(ui, cx));
+}
+
+fn column_menu(ui: &mut Ui, cx: &mut ViewCtx) {
+    ui.label(egui::RichText::new("Columns").strong());
+    for col in Column::PICKABLE {
+        let mut on = cx.columns.iter().any(|c| c.col == col);
+        let enabled = col != Column::Name;
+        if ui
+            .add_enabled(enabled, egui::Checkbox::new(&mut on, col.title()))
+            .changed()
+        {
+            if on {
+                cx.columns.push(ColumnSpec {
+                    col,
+                    width: col.default_width(),
+                });
+            } else {
+                cx.columns.retain(|c| c.col != col);
+            }
+        }
+    }
+    ui.separator();
+    if ui.button("Reset columns").clicked() {
+        *cx.columns = crate::settings::default_columns();
+        ui.close();
+    }
+}
+
+/// Handle a click on a row with Explorer's modifier semantics.
+fn click_row(pane: &mut Pane, row: usize, mods: egui::Modifiers) {
+    let Some(Row::Item(i)) = pane.rows.get(row).copied() else {
+        return;
+    };
+    if mods.shift {
+        let a = pane.anchor.unwrap_or(row);
+        pane.select_range(a, row, mods.command);
+        pane.cursor = Some(row);
+    } else if mods.command {
+        pane.sel.toggle(i);
+        pane.cursor = Some(row);
+        pane.anchor = Some(row);
+    } else {
+        pane.select_only_row(row);
+    }
+}
+
+/// Shared row interaction (click, double-click, context menu, drag start).
+fn row_interact(
+    ui: &Ui,
+    pane: &mut Pane,
+    row: usize,
+    resp: &egui::Response,
+    name_rect: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let mods = ui.input(|i| i.modifiers);
+    let Some(Row::Item(i)) = pane.rows.get(row).copied() else {
+        return;
+    };
+    if resp.clicked() {
+        click_row(pane, row, mods);
+    }
+    if resp.double_clicked() {
+        pane.select_only_row(row);
+        actions.push(Action::OpenEntry {
+            pane: pane.id,
+            idx: i,
+        });
+    }
+    if resp.secondary_clicked() {
+        if !pane.sel.contains(i) {
+            pane.select_only_row(row);
+        }
+        pane.cursor = Some(row);
+        if let Some(pos) = resp.interact_pointer_pos() {
+            actions.push(Action::ContextMenu {
+                pane: pane.id,
+                pos,
+                on_item: true,
+            });
+        }
+    }
+    if resp.middle_clicked() && pane.list.entries.get(i as usize).is_some_and(Entry::is_dir) {
+        actions.push(Action::OpenInNewTab {
+            pane: pane.id,
+            idx: i,
+        });
+    }
+    if resp.drag_started() {
+        let origin = ui
+            .input(|inp| inp.pointer.press_origin())
+            .unwrap_or(name_rect.center());
+        if name_rect.contains(origin) {
+            // Drag the item(s): select first if needed.
+            if !pane.sel.contains(i) {
+                pane.select_only_row(row);
+            }
+            actions.push(Action::StartDrag { pane: pane.id });
+        } else {
+            start_band(ui, pane, origin, mods.command);
+        }
+    }
+}
+
+fn start_band(ui: &Ui, pane: &mut Pane, origin: Pos2, additive: bool) {
+    let content = pos2(origin.x, origin.y - pane.vs.body.top() + pane.vs.scroll_y);
+    pane.vs.band = Some((content, additive));
+    pane.vs.band_base = if additive {
+        pane.sel.iter().collect()
+    } else {
+        Vec::new()
+    };
+    if !additive {
+        pane.sel.clear();
+    }
+    let _ = ui;
+}
+
+/// Update an active rubber band. `rows_in` maps a content-space rect to
+/// the rows it touches.
+fn update_band(ui: &Ui, pane: &mut Pane, rows_in: &dyn Fn(Rect) -> Vec<usize>) -> Option<Rect> {
+    let (start, _additive) = pane.vs.band?;
+    let (down, pos) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
+    let pos = pos?;
+    let body = pane.vs.body;
+    // Auto-scroll near the edges.
+    if pos.y < body.top() + 10.0 {
+        pane.vs.scroll_y = (pane.vs.scroll_y - 12.0).max(0.0);
+        ui.ctx().request_repaint();
+    } else if pos.y > body.bottom() - 10.0 {
+        pane.vs.scroll_y += 12.0;
+        ui.ctx().request_repaint();
+    }
+    let cur = pos2(pos.x, pos.y - body.top() + pane.vs.scroll_y);
+    let content_rect = Rect::from_two_pos(start, cur);
+    pane.sel.clear();
+    for &i in &pane.vs.band_base {
+        pane.sel.set(i, true);
+    }
+    let rows = rows_in(content_rect);
+    for &r in &rows {
+        if let Some(Row::Item(i)) = pane.rows.get(r) {
+            pane.sel.set(*i, true);
+        }
+    }
+    if let Some(&last) = rows.last() {
+        pane.cursor = Some(last);
+    }
+    if !down {
+        pane.vs.band = None;
+        pane.vs.band_base.clear();
+        return None;
+    }
+    let screen = Rect::from_two_pos(pos2(start.x, start.y + body.top() - pane.vs.scroll_y), pos);
+    Some(screen)
+}
+
+fn paint_band(ui: &Ui, r: Rect) {
+    let c = ui.visuals().selection.bg_fill;
+    ui.painter().rect(
+        r,
+        CornerRadius::same(1),
+        c.gamma_multiply(0.25),
+        Stroke::new(1.0, c),
+        StrokeKind::Inside,
+    );
+}
+
+/// Scroll so `row` is visible (row-based views).
+fn scroll_into_view(pane: &mut Pane, row: usize, row_h: f32) -> Option<f32> {
+    let y0 = row as f32 * row_h;
+    let y1 = y0 + row_h;
+    let view = pane.vs.view_h.max(row_h);
+    if y0 < pane.vs.scroll_y {
+        Some(y0)
+    } else if y1 > pane.vs.scroll_y + view {
+        Some(y1 - view)
+    } else {
+        None
+    }
+}
+
+fn row_colors(ui: &Ui, selected: bool, hovered: bool, focused_pane: bool) -> Option<Color32> {
+    let v = ui.visuals();
+    if selected {
+        let c = v.selection.bg_fill;
+        Some(if focused_pane {
+            c.gamma_multiply(0.55)
+        } else {
+            c.gamma_multiply(0.30)
+        })
+    } else if hovered {
+        Some(v.widgets.hovered.weak_bg_fill)
+    } else {
+        None
+    }
+}
+
+fn group_header(ui: &Ui, p: &egui::Painter, rect: Rect, pane: &Pane, g: u16, hovered: bool) {
+    let Some(group) = pane.groups.get(g as usize) else {
+        return;
+    };
+    let v = ui.visuals();
+    if hovered {
+        p.rect_filled(rect, CornerRadius::same(3), v.widgets.hovered.weak_bg_fill);
+    }
+    let c = v.strong_text_color();
+    let ax = rect.left() + 12.0;
+    let ay = rect.center().y;
+    let tri = if group.collapsed {
+        vec![
+            pos2(ax - 3.0, ay - 5.0),
+            pos2(ax + 3.0, ay),
+            pos2(ax - 3.0, ay + 5.0),
+        ]
+    } else {
+        vec![
+            pos2(ax - 5.0, ay - 3.0),
+            pos2(ax + 5.0, ay - 3.0),
+            pos2(ax, ay + 3.0),
+        ]
+    };
+    p.add(egui::Shape::convex_polygon(
+        tri,
+        v.weak_text_color(),
+        Stroke::NONE,
+    ));
+    let label = format!("{} ({})", group.label, group.count);
+    let g = p.layout_no_wrap(label, FontId::proportional(13.5), c);
+    let tx = rect.left() + 24.0;
+    let w = g.size().x;
+    p.galley(pos2(tx, rect.center().y - g.size().y / 2.0), g, c);
+    let lx = tx + w + 8.0;
+    if lx < rect.right() - 8.0 {
+        p.line_segment(
+            [
+                pos2(lx, rect.center().y),
+                pos2(rect.right() - 8.0, rect.center().y),
+            ],
+            v.widgets.noninteractive.bg_stroke,
+        );
+    }
+}
+
+fn details(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
+    let cols_spec = effective_columns(cx);
+    let full = ui.available_rect_before_wrap();
+    let cols = layout_columns(&cols_spec, full.left(), full.width());
+    header(ui, pane, cx, actions, &cols);
+    row_body(ui, pane, cx, actions, &cols, ROW_H, false);
+}
+
+fn list(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
+    let full = ui.available_rect_before_wrap();
+    let cols = vec![(Column::Name, full.left(), full.right())];
+    row_body(ui, pane, cx, actions, &cols, 22.0, true);
+}
+
+/// Body for Details/List: one row per entry, virtualized with show_rows.
+fn row_body(
+    ui: &mut Ui,
+    pane: &mut Pane,
+    cx: &mut ViewCtx,
+    actions: &mut Vec<Action>,
+    cols: &[(Column, f32, f32)],
+    row_h: f32,
+    compact: bool,
+) {
+    let body = ui.available_rect_before_wrap();
+    pane.vs.body = body;
+    // Background: clicks on empty space clear the selection, drags start a band.
+    let bg = ui.interact(
+        body,
+        ui.scope_id().with(("bg", pane.id)),
+        Sense::click_and_drag(),
+    );
+    if bg.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
+        pane.sel.clear();
+    }
+    if bg.secondary_clicked()
+        && let Some(pos) = bg.interact_pointer_pos()
+    {
+        pane.sel.clear();
+        actions.push(Action::ContextMenu {
+            pane: pane.id,
+            pos,
+            on_item: false,
+        });
+    }
+    if bg.drag_started() {
+        let origin = ui
+            .input(|i| i.pointer.press_origin())
+            .unwrap_or(body.center());
+        let add = ui.input(|i| i.modifiers.command);
+        start_band(ui, pane, origin, add);
+    }
+    actions.push(Action::DropZone {
+        pane: pane.id,
+        rect: body,
+        idx: None,
+    });
+
+    let mut sa = egui::ScrollArea::vertical()
+        .id_salt(("rows", pane.id))
+        .auto_shrink([false, false]);
+    if let Some(r) = pane.scroll_to_row.take()
+        && let Some(y) = scroll_into_view(pane, r, row_h)
+    {
+        pane.vs.scroll_y = y;
+        sa = sa.vertical_scroll_offset(y);
+    } else if pane.vs.band.is_some() {
+        sa = sa.vertical_scroll_offset(pane.vs.scroll_y);
+    }
+    let focused = cx.focused;
+    let font = FontId::proportional(13.5);
+    let weak = ui.visuals().weak_text_color();
+    let strong = ui.visuals().text_color();
+    let out = sa.show_rows(ui, row_h, pane.rows.len(), |ui, range| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        pane.visible = range.clone();
+        let entries = std::sync::Arc::clone(&pane.list.entries);
+        for row in range {
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(body.width(), row_h), Sense::click_and_drag());
+            let p = ui.painter_at(rect.intersect(body));
+            match pane.rows[row] {
+                Row::Header(g) => {
+                    group_header(ui, &p, rect, pane, g, resp.hovered());
+                    if resp.clicked() {
+                        pane.toggle_group(g);
+                    }
+                }
+                Row::Item(i) => {
+                    let selected = pane.sel.contains(i);
+                    if let Some(bg) = row_colors(ui, selected, resp.hovered(), focused) {
+                        p.rect_filled(rect.shrink2(vec2(2.0, 1.0)), CornerRadius::same(3), bg);
+                    }
+                    if focused && pane.cursor == Some(row) {
+                        p.rect_stroke(
+                            rect.shrink2(vec2(2.0, 1.0)),
+                            CornerRadius::same(3),
+                            Stroke::new(
+                                1.0,
+                                ui.visuals().selection.stroke.color.gamma_multiply(0.6),
+                            ),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let e = &entries[i as usize];
+                    let cut = (cx.cut)(pane, i);
+                    let mut name_rect = Rect::NOTHING;
+                    for &(col, x0, x1) in cols {
+                        let cell =
+                            Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
+                        match col {
+                            Column::Name => {
+                                let icon = Rect::from_min_size(
+                                    pos2(cell.left() + 8.0, cell.center().y - 8.0),
+                                    vec2(16.0, 16.0),
+                                );
+                                if !(cx.draw_icon)(&p, icon, pane, i, false) {
+                                    icons::entry(&p, icon, e.kind(), e.ext());
+                                }
+                                if e.flags & flags::CLOUD != 0 {
+                                    icons::cloud_badge(&p, icon);
+                                } else if e.flags & flags::PINNED != 0 {
+                                    icons::pin_badge(&p, icon);
+                                }
+                                if e.flags & flags::SYMLINK != 0 {
+                                    icons::link_badge(&p, icon);
+                                }
+                                let text_r = Rect::from_min_max(
+                                    pos2(icon.right() + 8.0, cell.top()),
+                                    pos2(cell.right() - 6.0, cell.bottom()),
+                                );
+                                if cx.renaming == Some(i) {
+                                    actions.push(Action::RenameEditor {
+                                        pane: pane.id,
+                                        rect: text_r,
+                                    });
+                                } else {
+                                    let c = if e.is_hidden() || cut {
+                                        strong.gamma_multiply(0.55)
+                                    } else {
+                                        strong
+                                    };
+                                    let name = display_name(e, cx.show_ext);
+                                    // Content search: show the matching line after the name.
+                                    if let Some(line) = pane.list.lines.get(&i) {
+                                        let txt = format!("{name}   — {line}");
+                                        paint_text(&p, text_r, &txt, font.clone(), c, false);
+                                    } else {
+                                        paint_text(&p, text_r, name, font.clone(), c, false);
+                                    }
+                                    let w = p
+                                        .layout_no_wrap(name.to_owned(), font.clone(), c)
+                                        .size()
+                                        .x
+                                        .min(text_r.width());
+                                    name_rect = Rect::from_min_max(
+                                        icon.left_top() - vec2(4.0, 2.0),
+                                        pos2(text_r.left() + w + 4.0, icon.bottom() + 2.0),
+                                    );
+                                }
+                            }
+                            _ if compact => {}
+                            col => {
+                                let txt = cell_text(pane, cx, e, i, col);
+                                let r = cell.shrink2(vec2(8.0, 0.0));
+                                paint_text(&p, r, &txt, font.clone(), weak, col == Column::Size);
+                            }
+                        }
+                    }
+                    row_interact(ui, pane, row, &resp, name_rect, actions);
+                    if e.is_dir() {
+                        actions.push(Action::DropZone {
+                            pane: pane.id,
+                            rect,
+                            idx: Some(i),
+                        });
+                    }
+                }
+            }
+        }
+    });
+    pane.vs.scroll_y = out.state.clamped_offset().y;
+    pane.vs.view_h = out.inner_rect.height();
+    let n = pane.rows.len();
+    if let Some(r) = update_band(ui, pane, &|cr: Rect| {
+        let a = (cr.top() / row_h).floor().max(0.0) as usize;
+        let b = (cr.bottom() / row_h).floor().max(0.0) as usize;
+        (a..=b).filter(|&r| r < n).collect()
+    }) {
+        paint_band(ui, r);
+    }
+    if pane.rows.is_empty() {
+        empty_message(ui, pane, body);
+    }
+}
+
+fn empty_message(ui: &Ui, pane: &Pane, body: Rect) {
+    let msg = if pane.loading {
+        if pane.is_slow() {
+            "Still loading… the drive is slow to respond."
+        } else {
+            ""
+        }
+    } else if let Some(e) = &pane.error {
+        e.as_str()
+    } else {
+        "This folder is empty."
+    };
+    if !msg.is_empty() {
+        ui.painter().text(
+            pos2(body.center().x, body.top() + 60.0),
+            Align2::CENTER_CENTER,
+            msg,
+            FontId::proportional(14.0),
+            ui.visuals().weak_text_color(),
+        );
+    }
+}
+
+fn cell_text(pane: &Pane, cx: &mut ViewCtx, e: &Entry, i: u32, col: Column) -> String {
+    match col {
+        Column::Modified => util::fmt_time(e.mtime),
+        Column::Size => {
+            if e.is_dir() {
+                String::new()
+            } else {
+                util::fmt_size_kb(e.size)
+            }
+        }
+        Column::Type => (cx.type_name)(e),
+        Column::Path => {
+            crate::fs::paths::display(std::path::Path::new(&*pane.list.dirs[e.dir as usize]))
+        }
+        c => (cx.meta_text)(pane, i, c).unwrap_or_default(),
+    }
+}
+
+pub const GRID_CELL: egui::Vec2 = egui::Vec2::new(112.0, 136.0);
+
+fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
+    let body = ui.available_rect_before_wrap();
+    pane.vs.body = body;
+    let bg = ui.interact(
+        body,
+        ui.scope_id().with(("bg", pane.id)),
+        Sense::click_and_drag(),
+    );
+    if bg.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
+        pane.sel.clear();
+    }
+    if bg.secondary_clicked()
+        && let Some(pos) = bg.interact_pointer_pos()
+    {
+        pane.sel.clear();
+        actions.push(Action::ContextMenu {
+            pane: pane.id,
+            pos,
+            on_item: false,
+        });
+    }
+    if bg.drag_started() {
+        let origin = ui
+            .input(|i| i.pointer.press_origin())
+            .unwrap_or(body.center());
+        let add = ui.input(|i| i.modifiers.command);
+        start_band(ui, pane, origin, add);
+    }
+    actions.push(Action::DropZone {
+        pane: pane.id,
+        rect: body,
+        idx: None,
+    });
+    let cols = ((body.width() - 8.0) / GRID_CELL.x).floor().max(1.0) as usize;
+    pane.grid_cols = cols;
+    // Lines: group headers take a full line; items wrap within groups.
+    let mut lines: Vec<(usize, usize)> = Vec::new(); // (start row, end row)
+    let mut r = 0;
+    while r < pane.rows.len() {
+        if let Row::Header(_) = pane.rows[r] {
+            lines.push((r, r + 1));
+            r += 1;
+            continue;
+        }
+        let start = r;
+        while r < pane.rows.len() && r - start < cols && matches!(pane.rows[r], Row::Item(_)) {
+            r += 1;
+        }
+        lines.push((start, r));
+    }
+    let header_h = ROW_H + 6.0;
+    // Variable line heights; ScrollArea::show_viewport with manual layout.
+    let mut tops = Vec::with_capacity(lines.len() + 1);
+    let mut y = 0.0;
+    for &(s, _) in &lines {
+        tops.push(y);
+        y += if matches!(pane.rows[s], Row::Header(_)) {
+            header_h
+        } else {
+            GRID_CELL.y
+        };
+    }
+    tops.push(y);
+    let total_h = y;
+    let mut sa = egui::ScrollArea::vertical()
+        .id_salt(("grid", pane.id))
+        .auto_shrink([false, false]);
+    if let Some(row) = pane.scroll_to_row.take()
+        && let Some(li) = lines.iter().position(|&(s, e)| row >= s && row < e)
+    {
+        let (y0, y1) = (tops[li], tops[li + 1]);
+        let view = pane.vs.view_h.max(1.0);
+        if y0 < pane.vs.scroll_y {
+            pane.vs.scroll_y = y0;
+            sa = sa.vertical_scroll_offset(y0);
+        } else if y1 > pane.vs.scroll_y + view {
+            pane.vs.scroll_y = y1 - view;
+            sa = sa.vertical_scroll_offset(y1 - view);
+        }
+    } else if pane.vs.band.is_some() {
+        sa = sa.vertical_scroll_offset(pane.vs.scroll_y);
+    }
+    let focused = cx.focused;
+    let out = sa.show_viewport(ui, |ui, viewport| {
+        ui.set_height(total_h);
+        ui.set_width(body.width());
+        let origin = ui.max_rect().min;
+        let entries = std::sync::Arc::clone(&pane.list.entries);
+        let first = tops
+            .partition_point(|&t| t <= viewport.min.y)
+            .saturating_sub(1);
+        let mut vis_start = usize::MAX;
+        let mut vis_end = 0;
+        for li in first..lines.len() {
+            if tops[li] > viewport.max.y {
+                break;
+            }
+            let (s, e) = lines[li];
+            vis_start = vis_start.min(s);
+            vis_end = vis_end.max(e);
+            let top = origin.y + tops[li];
+            if let Row::Header(g) = pane.rows[s] {
+                let rect =
+                    Rect::from_min_size(pos2(origin.x, top + 4.0), vec2(body.width(), ROW_H));
+                let resp =
+                    ui.interact(rect, ui.scope_id().with(("gh", pane.id, g)), Sense::click());
+                let p = ui.painter_at(rect);
+                group_header(ui, &p, rect, pane, g, resp.hovered());
+                if resp.clicked() {
+                    pane.toggle_group(g);
+                }
+                continue;
+            }
+            for (k, row) in (s..e).enumerate() {
+                let Row::Item(i) = pane.rows[row] else {
+                    continue;
+                };
+                let rect = Rect::from_min_size(
+                    pos2(origin.x + 4.0 + k as f32 * GRID_CELL.x, top),
+                    GRID_CELL,
+                )
+                .shrink(3.0);
+                let resp = ui.interact(
+                    rect,
+                    ui.scope_id().with(("cell", pane.id, i)),
+                    Sense::click_and_drag(),
+                );
+                let p = ui.painter_at(rect.intersect(body));
+                let selected = pane.sel.contains(i);
+                if let Some(bg) = row_colors(ui, selected, resp.hovered(), focused) {
+                    p.rect_filled(rect, CornerRadius::same(4), bg);
+                }
+                if focused && pane.cursor == Some(row) {
+                    p.rect_stroke(
+                        rect,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0, ui.visuals().selection.stroke.color.gamma_multiply(0.6)),
+                        StrokeKind::Inside,
+                    );
+                }
+                let e = &entries[i as usize];
+                let icon = Rect::from_min_size(
+                    pos2(rect.center().x - 46.0, rect.top() + 6.0),
+                    vec2(92.0, 92.0),
+                );
+                if !(cx.draw_icon)(&p, icon, pane, i, true) {
+                    icons::entry(&p, icons::icon_rect(icon, 72.0), e.kind(), e.ext());
+                }
+                let badge = icons::icon_rect(icon, 72.0);
+                if e.flags & flags::CLOUD != 0 {
+                    icons::cloud_badge(&p, badge);
+                } else if e.flags & flags::PINNED != 0 {
+                    icons::pin_badge(&p, badge);
+                }
+                let text_r = Rect::from_min_max(
+                    pos2(rect.left() + 4.0, icon.bottom() + 2.0),
+                    pos2(rect.right() - 4.0, rect.bottom() - 2.0),
+                );
+                if cx.renaming == Some(i) {
+                    actions.push(Action::RenameEditor {
+                        pane: pane.id,
+                        rect: text_r,
+                    });
+                } else {
+                    let name = display_name(e, cx.show_ext);
+                    let c = if e.is_hidden() || (cx.cut)(pane, i) {
+                        ui.visuals().text_color().gamma_multiply(0.55)
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    let mut job = LayoutJob::single_section(
+                        name.to_owned(),
+                        TextFormat::simple(FontId::proportional(12.5), c),
+                    );
+                    job.wrap = TextWrapping {
+                        max_width: text_r.width(),
+                        max_rows: 2,
+                        break_anywhere: true,
+                        overflow_character: Some('…'),
+                    };
+                    job.halign = egui::Align::Center;
+                    let g = p.layout_job(job);
+                    p.galley(pos2(text_r.center().x, text_r.top()), g, c);
+                }
+                row_interact(ui, pane, row, &resp, rect, actions);
+                if e.is_dir() {
+                    actions.push(Action::DropZone {
+                        pane: pane.id,
+                        rect,
+                        idx: Some(i),
+                    });
+                }
+            }
+        }
+        if vis_start <= vis_end {
+            pane.visible = vis_start..vis_end;
+        }
+    });
+    pane.vs.scroll_y = out.state.clamped_offset().y;
+    pane.vs.view_h = out.inner_rect.height();
+    let rows_len = pane.rows.len();
+    let lines_ref = &lines;
+    let tops_ref = &tops;
+    if let Some(r) = update_band(ui, pane, &|cr: Rect| {
+        let mut v = Vec::new();
+        for (li, &(s, e)) in lines_ref.iter().enumerate() {
+            let (y0, y1) = (tops_ref[li], tops_ref[li + 1]);
+            if y1 < cr.top() || y0 > cr.bottom() {
+                continue;
+            }
+            for (k, row) in (s..e).enumerate() {
+                let x0 = body.left() + 4.0 + k as f32 * GRID_CELL.x;
+                if x0 + GRID_CELL.x >= cr.left() && x0 <= cr.right() && row < rows_len {
+                    v.push(row);
+                }
+            }
+        }
+        v
+    }) {
+        paint_band(ui, r);
+    }
+    if pane.rows.is_empty() {
+        empty_message(ui, pane, body);
+    }
+}

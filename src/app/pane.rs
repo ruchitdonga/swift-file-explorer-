@@ -1,0 +1,540 @@
+//! A pane: one location with its own history, listing, view and selection.
+
+use super::Msg;
+use crate::fs::list::{self, ListEvent};
+use crate::jobs::JobSlot;
+use crate::model::{self, Entry, Group, GroupBy, Row, Selection, SortCtx, SortKey, SortSpec};
+use crate::msg::Outbox;
+use crate::settings::{Settings, ViewMode};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Folders bigger than this are sorted on a worker thread.
+const INLINE_SORT_MAX: usize = 5000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Location {
+    Folder(PathBuf),
+    Home,
+    Gallery,
+    RecycleBin,
+}
+
+impl Location {
+    pub fn title(&self) -> String {
+        match self {
+            Location::Folder(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| crate::fs::paths::display(p)),
+            Location::Home => "Home".into(),
+            Location::Gallery => "Gallery".into(),
+            Location::RecycleBin => "Recycle Bin".into(),
+        }
+    }
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Location::Folder(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
+/// The entries shown in a pane: a folder listing or search results.
+#[derive(Default)]
+pub struct Listing {
+    pub entries: Arc<Vec<Entry>>,
+    /// Directory table; entries refer to it by index. `dirs[0]` is the
+    /// listed folder for plain listings.
+    pub dirs: Arc<Vec<Box<str>>>,
+    /// Fuzzy search scores, parallel to `entries`.
+    pub scores: Option<Arc<Vec<u16>>>,
+    /// Content search: matching line per entry.
+    pub lines: HashMap<u32, Box<str>>,
+    /// Sorted order of all entries.
+    pub order: Vec<u32>,
+}
+
+impl Listing {
+    pub fn for_folder(path: &Path) -> Self {
+        Self {
+            dirs: Arc::new(vec![path.to_string_lossy().into_owned().into_boxed_str()]),
+            ..Default::default()
+        }
+    }
+
+    pub fn path_of(&self, idx: u32) -> Option<PathBuf> {
+        let e = self.entries.get(idx as usize)?;
+        Some(model::entry_path(&self.dirs, e))
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Append a batch (only valid while we hold the only reference).
+    pub fn push_batch(&mut self, batch: Vec<Entry>) {
+        let start = self.entries.len() as u32;
+        let n = batch.len() as u32;
+        Arc::make_mut(&mut self.entries).extend(batch);
+        self.order.extend(start..start + n);
+    }
+}
+
+pub struct Pane {
+    pub id: u64,
+    pub loc: Location,
+    pub back: Vec<Location>,
+    pub fwd: Vec<Location>,
+    pub list: Listing,
+    pub list_job: JobSlot,
+    pub sort_job: JobSlot,
+    pub loading: bool,
+    pub load_started: Instant,
+    pub last_batch: Instant,
+    pub load_ms: Option<u64>,
+    pub error: Option<String>,
+    pub view: ViewMode,
+    pub sort: SortSpec,
+    pub group: GroupBy,
+    pub collapsed: Vec<String>,
+    pub rows: Vec<Row>,
+    pub groups: Vec<Group>,
+    pub rows_dirty: bool,
+    pub sel: Selection,
+    /// Focused row (index into `rows`).
+    pub cursor: Option<usize>,
+    pub anchor: Option<usize>,
+    pub scroll_to_row: Option<usize>,
+    /// Names to select once the listing arrives (after rename, paste...).
+    pub pending_select: Vec<Box<str>>,
+    /// Entry to keep focused after a re-sort.
+    pub pending_focus: Option<u32>,
+    pub cloud_volume: bool,
+    pub typeahead: String,
+    pub typeahead_at: Instant,
+    /// Width of the grid in columns from the last frame (keyboard nav).
+    pub grid_cols: usize,
+    /// Visible row range from the last frame (lazy metadata).
+    pub visible: std::ops::Range<usize>,
+    pub vs: super::view::ViewState,
+}
+
+impl Pane {
+    pub fn new(id: u64, loc: Location, settings: &Settings) -> Self {
+        let now = Instant::now();
+        Self {
+            id,
+            loc,
+            back: Vec::new(),
+            fwd: Vec::new(),
+            list: Listing::default(),
+            list_job: JobSlot::default(),
+            sort_job: JobSlot::default(),
+            loading: false,
+            load_started: now,
+            last_batch: now,
+            load_ms: None,
+            error: None,
+            view: settings.default_view,
+            sort: SortSpec::default(),
+            group: GroupBy::None,
+            collapsed: Vec::new(),
+            rows: Vec::new(),
+            groups: Vec::new(),
+            rows_dirty: true,
+            sel: Selection::default(),
+            cursor: None,
+            anchor: None,
+            scroll_to_row: None,
+            pending_select: Vec::new(),
+            pending_focus: None,
+            cloud_volume: false,
+            typeahead: String::new(),
+            typeahead_at: now,
+            grid_cols: 1,
+            visible: 0..0,
+            vs: Default::default(),
+        }
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.loc.path()
+    }
+
+    /// Go somewhere. `push` records the current location in history.
+    pub fn navigate(
+        &mut self,
+        loc: Location,
+        push: bool,
+        out: &Outbox<Msg>,
+        settings: &Settings,
+        cloud: bool,
+    ) {
+        if push && self.loc != loc {
+            let prev = std::mem::replace(&mut self.loc, loc);
+            self.back.push(prev);
+            if self.back.len() > 100 {
+                self.back.remove(0);
+            }
+            self.fwd.clear();
+        } else {
+            self.loc = loc;
+        }
+        self.cloud_volume = cloud;
+        self.apply_folder_view(settings);
+        self.reload(out, false);
+    }
+
+    fn apply_folder_view(&mut self, settings: &Settings) {
+        self.collapsed.clear();
+        if let Some(p) = self.loc.path() {
+            if let Some(v) = settings.folder_view(p) {
+                self.view = v.view;
+                self.sort = v.sort;
+                self.group = v.group;
+            } else {
+                self.view = settings.default_view;
+                self.sort = SortSpec::default();
+                self.group = GroupBy::None;
+            }
+        }
+    }
+
+    pub fn go_back(
+        &mut self,
+        out: &Outbox<Msg>,
+        settings: &Settings,
+        cloud: impl Fn(&Location) -> bool,
+    ) {
+        if let Some(prev) = self.back.pop() {
+            let cur = std::mem::replace(&mut self.loc, prev);
+            // Select the folder we came from, like Explorer.
+            self.select_after_nav(&cur);
+            self.fwd.push(cur);
+            self.cloud_volume = cloud(&self.loc);
+            self.apply_folder_view(settings);
+            self.reload(out, true);
+        }
+    }
+
+    pub fn go_forward(
+        &mut self,
+        out: &Outbox<Msg>,
+        settings: &Settings,
+        cloud: impl Fn(&Location) -> bool,
+    ) {
+        if let Some(next) = self.fwd.pop() {
+            let cur = std::mem::replace(&mut self.loc, next);
+            self.back.push(cur);
+            self.cloud_volume = cloud(&self.loc);
+            self.apply_folder_view(settings);
+            self.reload(out, false);
+        }
+    }
+
+    pub fn go_up(
+        &mut self,
+        out: &Outbox<Msg>,
+        settings: &Settings,
+        cloud: impl Fn(&Location) -> bool,
+    ) {
+        let Some(p) = self.path().map(Path::to_path_buf) else {
+            return;
+        };
+        if let Some(parent) = p.parent() {
+            let loc = Location::Folder(parent.to_path_buf());
+            let c = cloud(&loc);
+            self.navigate(loc, true, out, settings, c);
+            if let Some(n) = p.file_name() {
+                self.pending_select = vec![n.to_string_lossy().into()];
+            }
+        }
+    }
+
+    fn select_after_nav(&mut self, from: &Location) {
+        if let (Some(from), Some(to)) = (from.path(), self.loc.path())
+            && from.parent() == Some(to)
+            && let Some(n) = from.file_name()
+        {
+            self.pending_select = vec![n.to_string_lossy().into()];
+        }
+    }
+
+    /// (Re)load the current location. `keep_selection` remembers selected
+    /// names and re-selects them after the reload.
+    pub fn reload(&mut self, out: &Outbox<Msg>, keep_selection: bool) {
+        if keep_selection {
+            let names: Vec<Box<str>> = self
+                .sel
+                .iter()
+                .filter_map(|i| self.list.entries.get(i as usize).map(|e| e.name.clone()))
+                .collect();
+            if !names.is_empty() {
+                self.pending_select = names;
+            }
+        }
+        self.sort_job.stop();
+        self.sel = Selection::default();
+        self.cursor = None;
+        self.anchor = None;
+        self.error = None;
+        self.load_ms = None;
+        self.rows.clear();
+        self.groups.clear();
+        let Location::Folder(path) = &self.loc else {
+            self.list_job.stop();
+            self.list = Listing::default();
+            self.loading = false;
+            return;
+        };
+        self.list = Listing::for_folder(path);
+        let (generation, cancel) = self.list_job.start();
+        self.loading = true;
+        self.load_started = Instant::now();
+        self.last_batch = self.load_started;
+        let pane = self.id;
+        let out = out.clone();
+        list::spawn_list(path.clone(), self.cloud_volume, cancel, move |ev| {
+            out.send(Msg::List {
+                pane,
+                generation,
+                ev,
+            })
+        });
+    }
+
+    pub fn on_list(&mut self, generation: u64, ev: ListEvent, out: &Outbox<Msg>) {
+        if !self.list_job.is_current(generation) {
+            return;
+        }
+        self.last_batch = Instant::now();
+        match ev {
+            ListEvent::Batch(b) => {
+                self.list.push_batch(b);
+                self.sel.resize(self.list.len());
+                self.rows_dirty = true;
+            }
+            ListEvent::Done { error, ms } => {
+                self.list_job.finish(generation);
+                self.loading = false;
+                self.load_ms = Some(ms);
+                self.error = error;
+                self.resort(out);
+            }
+        }
+    }
+
+    /// Sort the listing with the current spec (inline when small).
+    pub fn resort(&mut self, out: &Outbox<Msg>) {
+        let n = self.list.len();
+        if n <= INLINE_SORT_MAX && self.sort.key != SortKey::Created {
+            let cx = SortCtx {
+                dirs: &self.list.dirs,
+                scores: self.list.scores.as_deref().map(|v| v.as_slice()),
+            };
+            self.list.order = model::sort_order(&self.list.entries, self.sort, &cx);
+            self.sort_job.stop();
+            self.after_sort();
+            return;
+        }
+        let (generation, cancel) = self.sort_job.start();
+        let entries = Arc::clone(&self.list.entries);
+        let dirs = Arc::clone(&self.list.dirs);
+        let scores = self.list.scores.clone();
+        let spec = self.sort;
+        let pane = self.id;
+        let out = out.clone();
+        let _ = std::thread::Builder::new()
+            .name("sort".into())
+            .spawn(move || {
+                let cx = SortCtx {
+                    dirs: &dirs,
+                    scores: scores.as_deref().map(|v| v.as_slice()),
+                };
+                let order = model::sort_order(&entries, spec, &cx);
+                if !cancel.is_cancelled() {
+                    out.send(Msg::Sorted {
+                        pane,
+                        generation,
+                        order,
+                    });
+                }
+            });
+    }
+
+    pub fn on_sorted(&mut self, generation: u64, order: Vec<u32>) {
+        if !self.sort_job.is_current(generation) || order.len() != self.list.len() {
+            return;
+        }
+        self.sort_job.finish(generation);
+        self.list.order = order;
+        self.after_sort();
+    }
+
+    fn after_sort(&mut self) {
+        // Keep the focused entry focused across re-sorts.
+        let focused = self.focused_entry();
+        self.rows_dirty = true;
+        self.pending_focus = focused;
+    }
+
+    /// Rebuild visible rows (filtering + grouping). Cheap, O(n).
+    pub fn rebuild_rows(&mut self, show_hidden: bool) {
+        if !self.rows_dirty {
+            return;
+        }
+        self.rows_dirty = false;
+        let entries = &self.list.entries;
+        let filtered: Vec<u32>;
+        let order: &[u32] = if show_hidden {
+            &self.list.order
+        } else {
+            filtered = self
+                .list
+                .order
+                .iter()
+                .copied()
+                .filter(|&i| !entries[i as usize].is_hidden())
+                .collect();
+            &filtered
+        };
+        let (rows, groups) = model::build_rows(
+            entries,
+            order,
+            self.group,
+            &self.collapsed,
+            crate::util::now_secs(),
+        );
+        self.rows = rows;
+        self.groups = groups;
+        // Apply pending selection by name.
+        if !self.pending_select.is_empty() && !self.loading {
+            let want = std::mem::take(&mut self.pending_select);
+            self.sel.clear();
+            let mut first_row = None;
+            for (ri, r) in self.rows.iter().enumerate() {
+                if let Row::Item(i) = r
+                    && want
+                        .iter()
+                        .any(|w| **w == *self.list.entries[*i as usize].name)
+                {
+                    self.sel.set(*i, true);
+                    first_row.get_or_insert(ri);
+                }
+            }
+            if let Some(r) = first_row {
+                self.cursor = Some(r);
+                self.anchor = Some(r);
+                self.scroll_to_row = Some(r);
+            }
+        } else if let Some(f) = self.pending_focus.take() {
+            self.cursor = self.rows.iter().position(|r| *r == Row::Item(f));
+            self.anchor = self.cursor;
+        }
+        if let Some(c) = self.cursor
+            && c >= self.rows.len()
+        {
+            self.cursor = self.rows.len().checked_sub(1);
+        }
+    }
+
+    pub fn focused_entry(&self) -> Option<u32> {
+        match self.rows.get(self.cursor?)? {
+            Row::Item(i) => Some(*i),
+            Row::Header(_) => None,
+        }
+    }
+
+    /// Selected entry indices in display order.
+    pub fn selected(&self) -> Vec<u32> {
+        if self.sel.is_empty() {
+            return Vec::new();
+        }
+        self.rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Item(i) if self.sel.contains(*i) => Some(*i),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        self.selected()
+            .into_iter()
+            .filter_map(|i| self.list.path_of(i))
+            .collect()
+    }
+
+    pub fn selected_size(&self) -> (u64, usize) {
+        let mut total = 0;
+        let mut files = 0;
+        for i in self.sel.iter() {
+            if let Some(e) = self.list.entries.get(i as usize)
+                && !e.is_dir()
+            {
+                total += e.size;
+                files += 1;
+            }
+        }
+        (total, files)
+    }
+
+    pub fn select_only_row(&mut self, row: usize) {
+        self.sel.clear();
+        if let Some(Row::Item(i)) = self.rows.get(row) {
+            self.sel.set(*i, true);
+        }
+        self.cursor = Some(row);
+        self.anchor = Some(row);
+    }
+
+    pub fn select_range(&mut self, a: usize, b: usize, additive: bool) {
+        if !additive {
+            self.sel.clear();
+        }
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        for r in lo..=hi.min(self.rows.len().saturating_sub(1)) {
+            if let Row::Item(i) = self.rows[r] {
+                self.sel.set(i, true);
+            }
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        for r in &self.rows {
+            if let Row::Item(i) = r {
+                self.sel.set(*i, true);
+            }
+        }
+    }
+
+    pub fn toggle_group(&mut self, g: u16) {
+        if let Some(group) = self.groups.get(g as usize) {
+            let label = group.label.clone();
+            if let Some(p) = self.collapsed.iter().position(|c| *c == label) {
+                self.collapsed.remove(p);
+            } else {
+                self.collapsed.push(label);
+            }
+            self.rows_dirty = true;
+        }
+    }
+
+    /// Free memory held by this pane (closing a tab/pane).
+    pub fn release(&mut self) {
+        self.list_job.stop();
+        self.sort_job.stop();
+        self.list = Listing::default();
+        self.rows = Vec::new();
+        self.groups = Vec::new();
+        self.sel = Selection::default();
+    }
+
+    pub fn is_slow(&self) -> bool {
+        self.loading && self.last_batch.elapsed().as_secs_f32() > 2.0
+    }
+}
