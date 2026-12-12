@@ -1,7 +1,9 @@
 //! The egui application: tabs, panes, sidebar, toolbar, status bar.
 //! The UI thread never touches the disk; it only drains worker messages.
 
+mod fonts;
 mod icons;
+mod keys;
 mod pane;
 mod sidebar;
 mod toolbar;
@@ -36,6 +38,7 @@ pub enum Msg {
         free: u64,
     },
     UserFolders(UserFolders),
+    Fonts(Vec<(u8, String, Vec<u8>)>),
     Completion {
         generation: u64,
         input: String,
@@ -128,6 +131,7 @@ pub struct Options {
 }
 
 pub struct App {
+    ctx: egui::Context,
     settings: Settings,
     settings_dirty: bool,
     last_save: Instant,
@@ -143,6 +147,9 @@ pub struct App {
     actions: Vec<Action>,
     opts: Options,
     frames: u64,
+    focus_search: bool,
+    /// Script fallback fonts loaded or being loaded (fonts::CJK etc.).
+    fonts_requested: u8,
 }
 
 impl App {
@@ -161,6 +168,7 @@ impl App {
             .map(|b| b.home_dir().to_path_buf())
             .unwrap_or_else(|| PathBuf::from("/"));
         let mut app = Self {
+            ctx: ctx.clone(),
             settings,
             settings_dirty: false,
             last_save: Instant::now(),
@@ -176,6 +184,8 @@ impl App {
             actions: Vec::new(),
             opts,
             frames: 0,
+            focus_search: false,
+            fonts_requested: 0,
         };
         let mut start_tabs: Vec<Location> = Vec::new();
         if let Some(p) = app.opts.start.clone() {
@@ -354,6 +364,11 @@ impl App {
                     }
                 }
                 Msg::UserFolders(u) => self.user = u,
+                Msg::Fonts(fonts) => {
+                    for (_, name, bytes) in fonts {
+                        fonts::install(&self.ctx, name, bytes);
+                    }
+                }
                 Msg::Completion {
                     generation,
                     input,
@@ -379,6 +394,66 @@ impl App {
         if !changed.is_empty() {
             self.refresh_dirs(&changed);
         }
+        self.request_fonts();
+    }
+
+    /// Load fallback fonts for scripts that appear in visible listings.
+    fn request_fonts(&mut self) {
+        let mut need = 0u8;
+        for t in &mut self.tabs {
+            for p in &mut t.panes {
+                let from = p.scripts_scanned;
+                if from < p.list.len() {
+                    for e in &p.list.entries[from..] {
+                        need |= fonts::scripts_of(&e.name);
+                    }
+                    p.scripts_scanned = p.list.len();
+                }
+            }
+        }
+        let missing = need & !self.fonts_requested;
+        if missing == 0 {
+            return;
+        }
+        self.fonts_requested |= missing;
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("fonts".into())
+            .spawn(move || out.send(Msg::Fonts(fonts::load(missing))));
+    }
+
+    pub(super) fn toggle_dual(&mut self) {
+        let a = self.active;
+        if self.tabs[a].panes.len() > 1 {
+            let mut p = self.tabs[a].panes.remove(1);
+            p.release();
+            self.tabs[a].focus = 0;
+        } else {
+            let loc = self.tabs[a].pane().loc.clone();
+            let p = self.new_pane(loc);
+            self.tabs[a].panes.push(p);
+            self.tabs[a].focus = 1;
+        }
+    }
+
+    pub(super) fn toggle_preview(&mut self) {
+        self.settings.preview_open = !self.settings.preview_open;
+        self.settings_dirty = true;
+    }
+
+    pub(super) fn show_properties(&mut self) {}
+
+    /// Cancel a running search; true if there was one.
+    pub(super) fn cancel_search(&mut self) -> bool {
+        false
+    }
+
+    pub(super) fn on_key_ops(
+        &mut self,
+        _ctx: &egui::Context,
+        _key: egui::Key,
+        _m: egui::Modifiers,
+    ) {
     }
 
     /// Refresh every pane showing one of `dirs`.
@@ -767,6 +842,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.pump();
+        self.handle_keys(&ctx);
         egui::Panel::top("toolbar").show(ui, |ui| {
             self.tab_bar(ui);
             self.toolbar(ui);

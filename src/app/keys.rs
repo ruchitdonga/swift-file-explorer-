@@ -1,0 +1,295 @@
+//! Keyboard shortcuts and list navigation.
+
+use super::App;
+use super::pane::Pane;
+use crate::model::Row;
+use eframe::egui::{self, Event, Key, Modifiers};
+use std::time::{Duration, Instant};
+
+/// Move the cursor by `delta` rows (skipping group headers), Explorer style:
+/// Shift extends from the anchor, Ctrl moves focus only.
+pub fn move_cursor(pane: &mut Pane, delta: isize, mods: Modifiers) {
+    let n = pane.rows.len();
+    if n == 0 {
+        return;
+    }
+    let cur = pane
+        .cursor
+        .map(|c| c as isize)
+        .unwrap_or(if delta > 0 { -1 } else { n as isize });
+    let mut target = (cur + delta).clamp(0, n as isize - 1) as usize;
+    // Skip headers in the direction of travel, then the other way.
+    let step: isize = if delta >= 0 { 1 } else { -1 };
+    let mut t = target as isize;
+    while t >= 0 && (t as usize) < n && matches!(pane.rows[t as usize], Row::Header(_)) {
+        t += step;
+    }
+    if t < 0 || t as usize >= n {
+        t = target as isize;
+        while t >= 0 && (t as usize) < n && matches!(pane.rows[t as usize], Row::Header(_)) {
+            t -= step;
+        }
+    }
+    if t < 0 || t as usize >= n {
+        return;
+    }
+    target = t as usize;
+    if mods.shift {
+        let anchor = pane.anchor.unwrap_or(target);
+        pane.anchor = Some(anchor);
+        pane.select_range(anchor, target, mods.command);
+        pane.cursor = Some(target);
+    } else if mods.command {
+        pane.cursor = Some(target);
+    } else {
+        pane.select_only_row(target);
+    }
+    pane.scroll_to_row = Some(target);
+}
+
+/// Type-ahead: jump to the first entry whose name starts with the typed text.
+pub fn type_ahead(pane: &mut Pane, text: &str) {
+    if pane.typeahead_at.elapsed() > Duration::from_millis(900) {
+        pane.typeahead.clear();
+    }
+    pane.typeahead_at = Instant::now();
+    pane.typeahead.push_str(&text.to_lowercase());
+    let needle = pane.typeahead.clone();
+    // Repeating one letter cycles through entries starting with it.
+    let first = needle.chars().next();
+    let single = needle.chars().all(|c| Some(c) == first);
+    let (needle, start) = if single {
+        let c: String = needle.chars().take(1).collect();
+        (c, pane.cursor.map_or(0, |c| c + 1))
+    } else {
+        (needle, pane.cursor.unwrap_or(0))
+    };
+    let n = pane.rows.len();
+    for k in 0..n {
+        let r = (start + k) % n;
+        if let Row::Item(i) = pane.rows[r]
+            && pane.list.entries[i as usize]
+                .name
+                .to_lowercase()
+                .starts_with(&needle)
+        {
+            pane.select_only_row(r);
+            pane.scroll_to_row = Some(r);
+            return;
+        }
+    }
+}
+
+impl App {
+    /// Global and list shortcuts. Text fields keep their own keys.
+    pub(super) fn handle_keys(&mut self, ctx: &egui::Context) {
+        let typing = ctx.egui_wants_keyboard_input();
+        let (events, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
+        let cmd = |m: &Modifiers| m.command && !m.alt;
+        for ev in events {
+            match ev {
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers: m,
+                    ..
+                } => self.on_key(ctx, key, m, typing),
+                Event::Text(t)
+                    if !typing
+                        && !cmd(&mods)
+                        && !mods.alt
+                        && t.chars().all(|c| !c.is_control())
+                        && !t.trim().is_empty() =>
+                {
+                    type_ahead(self.pane_mut(), &t);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn on_key(&mut self, ctx: &egui::Context, key: Key, m: Modifiers, typing: bool) {
+        let ctrl = m.command && !m.alt;
+        // Shortcuts that work even while a text field has focus.
+        match key {
+            Key::L if ctrl => {
+                self.begin_path_edit();
+                return;
+            }
+            Key::F if ctrl => {
+                self.focus_search = true;
+                return;
+            }
+            Key::T if ctrl => {
+                self.new_tab_here();
+                return;
+            }
+            Key::W if ctrl => {
+                let a = self.active;
+                self.close_tab(a);
+                return;
+            }
+            Key::Tab if ctrl => {
+                let n = self.tabs.len();
+                self.active = if m.shift {
+                    (self.active + n - 1) % n
+                } else {
+                    (self.active + 1) % n
+                };
+                return;
+            }
+            Key::F5 => {
+                self.refresh();
+                return;
+            }
+            Key::F3 => {
+                self.toggle_dual();
+                return;
+            }
+            Key::P if m.alt => {
+                self.toggle_preview();
+                return;
+            }
+            Key::ArrowLeft if m.alt => {
+                self.go_back();
+                return;
+            }
+            Key::ArrowRight if m.alt => {
+                self.go_forward();
+                return;
+            }
+            Key::ArrowUp if m.alt => {
+                self.go_up();
+                return;
+            }
+            _ => {}
+        }
+        if typing {
+            return;
+        }
+        let grid = self.pane().view == crate::settings::ViewMode::Grid;
+        let cols = self.pane().grid_cols.max(1) as isize;
+        let page = ((self.pane().vs.view_h / super::view::ROW_H) as isize).max(1);
+        match key {
+            Key::ArrowDown => move_cursor(self.pane_mut(), if grid { cols } else { 1 }, m),
+            Key::ArrowUp => move_cursor(self.pane_mut(), if grid { -cols } else { -1 }, m),
+            Key::ArrowRight if grid => move_cursor(self.pane_mut(), 1, m),
+            Key::ArrowLeft if grid => move_cursor(self.pane_mut(), -1, m),
+            Key::PageDown => move_cursor(self.pane_mut(), page, m),
+            Key::PageUp => move_cursor(self.pane_mut(), -page, m),
+            Key::Home => move_cursor(self.pane_mut(), -(isize::MAX / 2), m),
+            Key::End => move_cursor(self.pane_mut(), isize::MAX / 2, m),
+            Key::A if ctrl => self.pane_mut().select_all(),
+            Key::Space if ctrl => {
+                let p = self.pane_mut();
+                if let Some(i) = p.focused_entry() {
+                    p.sel.toggle(i);
+                }
+            }
+            Key::Enter if m.alt => self.show_properties(),
+            Key::Enter => self.open_selection(),
+            Key::Backspace => self.go_up(),
+            Key::Escape => self.escape(),
+            _ => self.on_key_ops(ctx, key, m),
+        }
+    }
+
+    /// Enter: open the selection (folders navigate, files open).
+    pub(super) fn open_selection(&mut self) {
+        let id = self.pane().id;
+        let mut sel = self.pane().selected();
+        if sel.is_empty()
+            && let Some(f) = self.pane().focused_entry()
+        {
+            sel.push(f);
+        }
+        if sel.len() == 1 {
+            self.open_entry(id, sel[0]);
+            return;
+        }
+        // Several items: open files, ignore folders (like Explorer).
+        let paths: Vec<_> = sel
+            .iter()
+            .filter(|&&i| !self.pane().list.entries[i as usize].is_dir())
+            .filter_map(|&i| self.pane().list.path_of(i))
+            .take(32)
+            .collect();
+        for p in paths {
+            self.open_file(p);
+        }
+    }
+
+    pub(super) fn escape(&mut self) {
+        if self.pathbar.editing {
+            self.pathbar.editing = false;
+            return;
+        }
+        if self.cancel_search() {
+            return;
+        }
+        let p = self.pane_mut();
+        p.sel.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Entry, flags};
+
+    fn pane_with(names: &[&str]) -> Pane {
+        let s = crate::settings::Settings::default();
+        let mut p = Pane::new(1, super::super::pane::Location::Home, &s);
+        let entries: Vec<Entry> = names
+            .iter()
+            .map(|n| Entry {
+                name: (*n).into(),
+                size: 0,
+                mtime: 0,
+                dir: 0,
+                flags: if n.ends_with('/') { flags::DIR } else { 0 },
+            })
+            .collect();
+        p.list.push_batch(entries);
+        p.rows = (0..names.len() as u32).map(Row::Item).collect();
+        p
+    }
+
+    #[test]
+    fn cursor_moves_and_extends() {
+        let mut p = pane_with(&["a", "b", "c", "d"]);
+        move_cursor(&mut p, 1, Modifiers::NONE);
+        assert_eq!(p.cursor, Some(0));
+        move_cursor(&mut p, 2, Modifiers::SHIFT);
+        assert_eq!(p.selected(), vec![0, 1, 2]);
+        move_cursor(&mut p, 10, Modifiers::NONE);
+        assert_eq!(p.cursor, Some(3));
+        assert_eq!(p.selected(), vec![3]);
+    }
+
+    #[test]
+    fn cursor_skips_headers() {
+        let mut p = pane_with(&["a", "b"]);
+        p.rows = vec![Row::Header(0), Row::Item(0), Row::Header(1), Row::Item(1)];
+        move_cursor(&mut p, 1, Modifiers::NONE);
+        assert_eq!(p.cursor, Some(1));
+        move_cursor(&mut p, 1, Modifiers::NONE);
+        assert_eq!(p.cursor, Some(3));
+        move_cursor(&mut p, -1, Modifiers::NONE);
+        assert_eq!(p.cursor, Some(1));
+    }
+
+    #[test]
+    fn type_ahead_jumps_and_cycles() {
+        let mut p = pane_with(&["apple", "banana", "blueberry", "cherry"]);
+        type_ahead(&mut p, "b");
+        assert_eq!(p.cursor, Some(1));
+        type_ahead(&mut p, "l");
+        assert_eq!(p.cursor, Some(2), "'bl' -> blueberry");
+        p.typeahead.clear();
+        type_ahead(&mut p, "b");
+        assert_eq!(p.cursor, Some(1), "single letter cycles to the next b*");
+        type_ahead(&mut p, "b");
+        assert_eq!(p.cursor, Some(2), "'bb' keeps cycling");
+    }
+}

@@ -1,10 +1,10 @@
 # Swift: progress
 
-**Status:** M1 done (skeleton, worker-thread listing, virtualized Details view, navigation, sidebar with capacity bars). Starting M2.
+**Status:** M2 done (sorting, multi-select, keyboard, opening files, status bar, lazy script fonts). Starting M3 search.
 
 ## Done
-- [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (commit: see `git log --grep M1`)
-- [ ] M2 Sorting, multi-select, keyboard shortcuts, opening files, status bar
+- [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
+- [x] M2 Sorting, multi-select, keyboard shortcuts, opening files, status bar
 - [ ] M3 Streaming filename search
 - [ ] M4 File operations
 - [ ] M5 Tabs, dual pane, List/Grid, thumbnails, preview, properties, zip
