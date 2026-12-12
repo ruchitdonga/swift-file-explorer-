@@ -173,6 +173,8 @@ pub struct Settings {
     pub gdrive: GDriveSettings,
     /// Swift is registered as the default folder handler (HKCU).
     pub default_file_manager: bool,
+    /// UI motion (fades, slides). Off = everything snaps.
+    pub animations: bool,
 }
 
 impl Default for Settings {
@@ -198,6 +200,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             gdrive: GDriveSettings::default(),
             default_file_manager: false,
+            animations: true,
         }
     }
 }

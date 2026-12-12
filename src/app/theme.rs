@@ -13,8 +13,10 @@ use eframe::egui::{
 /// Semibold family for titles and emphasis (falls back to the regular one).
 pub const SEMIBOLD: &str = "semibold";
 
-pub const RADIUS: u8 = 2;
-pub const CARD_RADIUS: u8 = 0;
+pub const RADIUS: u8 = 6;
+pub const CARD_RADIUS: u8 = 10;
+/// Space between panels.
+pub const GAP: i8 = 6;
 
 /// "Workbench": a pro-tool look. Square panels separated by 1 px gaps,
 /// each with a labelled header strip; graphite greys with a safety-orange
@@ -47,7 +49,6 @@ pub struct Pal {
     pub pressed: Color32,
     pub selected: Color32,
     pub selected_hover: Color32,
-    pub row_line: Color32,
     pub divider: Color32,
     pub danger: Color32,
 }
@@ -92,7 +93,6 @@ pub fn palette(dark: bool) -> Pal {
             pressed: white(6),
             selected: rgb(0xFF8A1F),
             selected_hover: rgb(0xFF9A3C),
-            row_line: rgb(0x28292C),
             divider: rgb(0x1E1F21),
             danger: rgb(0xFF6B6B),
         }
@@ -117,7 +117,6 @@ pub fn palette(dark: bool) -> Pal {
             pressed: black(20),
             selected: rgb(0xF59A3E),
             selected_hover: rgb(0xF7A653),
-            row_line: rgb(0xDCDCD8),
             divider: rgb(0xC4C4BF),
             danger: rgb(0xC42B1C),
         }
@@ -143,7 +142,7 @@ fn visuals(p: &Pal) -> Visuals {
     v.panel_fill = p.chrome;
     v.window_fill = p.chrome;
     v.window_stroke = Stroke::new(1.0, p.card_stroke);
-    v.window_corner_radius = CornerRadius::same(RADIUS);
+    v.window_corner_radius = CornerRadius::same(CARD_RADIUS);
     v.window_shadow = Shadow {
         offset: [0, 8],
         blur: 24,
@@ -156,7 +155,7 @@ fn visuals(p: &Pal) -> Visuals {
         spread: 0,
         color: black(if p.dark { 100 } else { 32 }),
     };
-    v.menu_corner_radius = CornerRadius::same(RADIUS);
+    v.menu_corner_radius = CornerRadius::same(CARD_RADIUS);
     v.extreme_bg_color = p.field;
     v.text_edit_bg_color = Some(p.field);
     v.faint_bg_color = p.hover;
@@ -363,8 +362,17 @@ pub fn panel_header(
 ) -> egui::Rect {
     let p = pal(ui);
     let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, p.header);
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius {
+            nw: CARD_RADIUS,
+            ne: CARD_RADIUS,
+            sw: 0,
+            se: 0,
+        },
+        p.header,
+    );
     let mut x = rect.left() + 10.0;
     if let Some(g) = icon {
         super::icons::glyph(

@@ -136,6 +136,7 @@ impl App {
                             dirty |= ui.checkbox(&mut s.show_hidden, "Show hidden items").changed();
                             dirty |= ui.checkbox(&mut s.show_extensions, "Show file name extensions").changed();
                             dirty |= ui.checkbox(&mut s.fuzzy_search, "Fuzzy filename search").changed();
+                            dirty |= ui.checkbox(&mut s.animations, "Animations").changed();
                         });
                         ui.end_row();
                     });

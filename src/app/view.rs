@@ -604,10 +604,18 @@ fn row_body(
         ui.spacing_mut().item_spacing.y = 0.0;
         pane.visible = range.clone();
         let entries = std::sync::Arc::clone(&pane.list.entries);
+        let first_row = range.start;
+        let since = pane.shown_at.elapsed().as_secs_f32();
         for row in range {
             let (rect, resp) =
                 ui.allocate_exact_size(vec2(body.width(), row_h), Sense::click_and_drag());
-            let p = ui.painter_at(rect.intersect(body));
+            let mut p = ui.painter_at(rect.intersect(body));
+            // Entrance after opening a folder: fade + small rise, staggered.
+            let (op, dy) = super::fx::row_entrance(ui.ctx(), since, row - first_row);
+            if op < 1.0 {
+                p.multiply_opacity(op);
+            }
+            let rect = rect.translate(vec2(0.0, dy));
             match pane.rows[row] {
                 Row::Header(g) => {
                     group_header(ui, &p, rect, pane, g, resp.hovered());
@@ -619,29 +627,38 @@ fn row_body(
                     let selected = pane.sel.contains(i);
                     let pal = super::theme::pal(ui);
                     let solid = selected && focused;
-                    if let Some(bg) = row_colors(ui, selected, resp.hovered(), focused) {
-                        p.rect_filled(rect, CornerRadius::ZERO, bg);
-                    }
-                    p.line_segment(
-                        [
-                            rect.left_bottom() - vec2(0.0, 0.5),
-                            rect.right_bottom() - vec2(0.0, 0.5),
-                        ],
-                        Stroke::new(1.0, pal.row_line),
+                    let pill = rect.shrink2(vec2(6.0, 1.5));
+                    let r6 = CornerRadius::same(super::theme::RADIUS);
+                    let hov = super::fx::fade(
+                        ui.ctx(),
+                        ui.scope_id().with(("rowhov", pane.id, i)),
+                        resp.hovered(),
+                        0.12,
                     );
+                    if selected {
+                        if let Some(bg) = row_colors(ui, true, resp.hovered(), focused) {
+                            p.rect_filled(pill, r6, bg);
+                        }
+                    } else if hov > 0.0 {
+                        p.rect_filled(pill, r6, pal.hover.gamma_multiply(hov));
+                    }
                     if focused && pane.cursor == Some(row) && !selected {
                         p.rect_stroke(
-                            rect.shrink(0.5),
-                            CornerRadius::ZERO,
+                            pill,
+                            r6,
                             Stroke::new(1.0, pal.accent.gamma_multiply(0.8)),
                             StrokeKind::Inside,
                         );
                     }
                     let e = &entries[i as usize];
+                    // File-type colour as a small rounded tag.
                     p.rect_filled(
-                        Rect::from_min_size(rect.min, vec2(4.0, rect.height())),
-                        CornerRadius::ZERO,
-                        type_color(e),
+                        Rect::from_min_size(
+                            pos2(pill.left() + 5.0, rect.center().y - 7.0),
+                            vec2(3.0, 14.0),
+                        ),
+                        CornerRadius::same(2),
+                        if solid { pal.on_accent } else { type_color(e) },
                     );
                     let (strong, weak) = if solid {
                         (
@@ -659,7 +676,7 @@ fn row_body(
                         match col {
                             Column::Name => {
                                 let icon = Rect::from_min_size(
-                                    pos2(cell.left() + 12.0, cell.center().y - 8.0),
+                                    pos2(cell.left() + 18.0, cell.center().y - 8.0),
                                     vec2(16.0, 16.0),
                                 );
                                 if !(cx.draw_icon)(&p, icon, pane, i, false) {
@@ -714,7 +731,7 @@ fn row_body(
                                 );
                                 p.rect_filled(
                                     bar,
-                                    CornerRadius::ZERO,
+                                    CornerRadius::same(3),
                                     if solid {
                                         super::theme::mix(pal.accent, pal.on_accent, 0.25)
                                     } else {
@@ -726,7 +743,7 @@ fn row_body(
                                         bar.min,
                                         vec2(bar.width() * size_fraction(e.size), bar.height()),
                                     ),
-                                    CornerRadius::ZERO,
+                                    CornerRadius::same(3),
                                     if solid { pal.on_accent } else { pal.text3 },
                                 );
                                 let r = Rect::from_min_max(
@@ -914,6 +931,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
             .saturating_sub(1);
         let mut vis_start = usize::MAX;
         let mut vis_end = 0;
+        let first_grid_row = lines.get(first).map_or(0, |l| l.0);
         for li in first..lines.len() {
             if tops[li] > viewport.max.y {
                 break;
@@ -948,26 +966,53 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     ui.scope_id().with(("cell", pane.id, i)),
                     Sense::click_and_drag(),
                 );
-                let p = ui.painter_at(rect.intersect(body));
+                let mut p = ui.painter_at(rect.intersect(body));
+                let (op, dy) = super::fx::row_entrance(
+                    ui.ctx(),
+                    pane.shown_at.elapsed().as_secs_f32(),
+                    row.saturating_sub(first_grid_row),
+                );
+                if op < 1.0 {
+                    p.multiply_opacity(op);
+                }
+                let rect = rect.translate(vec2(0.0, dy));
                 let selected = pane.sel.contains(i);
                 let pal = super::theme::pal(ui);
-                if let Some(bg) = row_colors(ui, selected, resp.hovered(), focused) {
-                    p.rect_filled(rect, CornerRadius::ZERO, bg);
+                let r8 = CornerRadius::same(8);
+                let hov = super::fx::fade(
+                    ui.ctx(),
+                    ui.scope_id().with(("cellhov", pane.id, i)),
+                    resp.hovered(),
+                    0.12,
+                );
+                if selected {
+                    if let Some(bg) = row_colors(ui, true, resp.hovered(), focused) {
+                        p.rect_filled(rect, r8, bg);
+                    }
+                } else if hov > 0.0 {
+                    p.rect_filled(rect, r8, pal.hover.gamma_multiply(hov));
                 }
                 if focused && pane.cursor == Some(row) && !selected {
                     p.rect_stroke(
                         rect,
-                        CornerRadius::ZERO,
+                        r8,
                         Stroke::new(1.0, pal.accent.gamma_multiply(0.8)),
                         StrokeKind::Inside,
                     );
                 }
                 let e = &entries[i as usize];
-                // Type strip along the tile's bottom edge.
+                // Type colour: a short rounded bar under the name.
                 p.rect_filled(
-                    Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.right_bottom()),
-                    CornerRadius::ZERO,
-                    type_color(e),
+                    Rect::from_center_size(
+                        pos2(rect.center().x, rect.bottom() - 4.0),
+                        vec2(rect.width() * 0.3, 3.0),
+                    ),
+                    CornerRadius::same(2),
+                    if selected && focused {
+                        pal.on_accent
+                    } else {
+                        type_color(e)
+                    },
                 );
                 let solid = selected && focused;
                 let icon = Rect::from_min_size(

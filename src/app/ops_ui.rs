@@ -1692,6 +1692,12 @@ impl App {
                         egui::Stroke::new(1.0, pal.field_stroke),
                         egui::StrokeKind::Inside,
                     );
+                    let frac = super::fx::glide(
+                        ui.ctx(),
+                        super::fx::id(("xfer", h.id)),
+                        h.fraction(),
+                        0.3,
+                    );
                     let f = if scanning || total == 0 {
                         // Indeterminate: a moving block.
                         let t = ui.input(|i| i.time) as f32;
@@ -1703,7 +1709,7 @@ impl App {
                     } else {
                         egui::Rect::from_min_size(
                             r.min + vec2(1.0, 1.0),
-                            vec2((r.width() - 2.0) * h.fraction(), r.height() - 2.0),
+                            vec2((r.width() - 2.0) * frac, r.height() - 2.0),
                         )
                     };
                     ui.painter()
