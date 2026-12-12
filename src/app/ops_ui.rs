@@ -23,6 +23,48 @@ pub enum OpMsg {
         after: After,
     },
     Conflict(ConflictAsk),
+    /// App commands for the open context menu (Windows shell).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    AppCmds {
+        frame: u64,
+        cmds: Vec<AppCmd>,
+    },
+}
+
+/// A command another app put in the Windows context menu (WinRAR,
+/// 7-Zip, Git…), shown under "More from apps".
+#[derive(Clone, Debug)]
+pub struct AppCmd {
+    pub label: String,
+    pub path: Vec<String>,
+    pub children: Vec<AppCmd>,
+}
+
+#[cfg(windows)]
+fn to_app_cmds(v: Vec<crate::platform::windows::shell::ShellCmd>) -> Vec<AppCmd> {
+    v.into_iter()
+        .map(|c| AppCmd {
+            label: c.label,
+            path: c.path,
+            children: to_app_cmds(c.children),
+        })
+        .collect()
+}
+
+/// Draw app commands (submenus nest). Sets `chosen` to the clicked one.
+fn app_cmds_ui(ui: &mut egui::Ui, cmds: &[AppCmd], chosen: &mut Option<Vec<String>>) {
+    for c in cmds {
+        if c.children.is_empty() {
+            if super::toolbar::menu_row(ui, None, &c.label, "", true) {
+                *chosen = Some(c.path.clone());
+            }
+        } else {
+            ui.menu_button(c.label.as_str(), |ui| {
+                ui.set_min_width(220.0);
+                app_cmds_ui(ui, &c.children, chosen);
+            });
+        }
+    }
 }
 
 /// How a finished operation goes into the undo journal.
@@ -115,6 +157,8 @@ pub struct Menu {
     pub pos: Pos2,
     pub on_item: bool,
     pub frame: u64,
+    /// `None` while loading (Windows); empty when there are none.
+    pub apps: Option<Vec<AppCmd>>,
 }
 
 pub struct Drag {
@@ -218,6 +262,13 @@ impl App {
 
     pub(super) fn on_op_msg(&mut self, m: OpMsg) {
         match m {
+            OpMsg::AppCmds { frame, cmds } => {
+                if let Some(menu) = &mut self.ops.menu
+                    && menu.frame == frame
+                {
+                    menu.apps = Some(cmds);
+                }
+            }
             OpMsg::Conflict(q) => {
                 if self.ops.running.iter().any(|o| o.id == q.op) {
                     if self.ops.conflicts.is_empty() {
@@ -947,11 +998,35 @@ impl App {
                     self.native_menu(ctx, items, pos);
                     return;
                 }
+                let frame = self.frames;
+                #[cfg_attr(not(windows), allow(unused_mut))]
+                let mut apps = Some(Vec::new());
+                #[cfg(windows)]
+                if on_item {
+                    let paths = self
+                        .pane_by_id(pane)
+                        .map(|p| p.selected_paths())
+                        .unwrap_or_default();
+                    if !paths.is_empty() && paths.len() <= 64 {
+                        apps = None;
+                        let out = self.out.clone();
+                        let _ =
+                            std::thread::Builder::new()
+                                .name("app-cmds".into())
+                                .spawn(move || {
+                                    let cmds = crate::platform::windows::shell::app_commands(paths)
+                                        .map(to_app_cmds)
+                                        .unwrap_or_default();
+                                    out.send(Msg::Op(OpMsg::AppCmds { frame, cmds }));
+                                });
+                    }
+                }
                 self.ops.menu = Some(Menu {
                     pane,
                     pos,
                     on_item,
-                    frame: self.frames,
+                    frame,
+                    apps,
                 });
             }
             Action::StartDrag { pane } => {
@@ -1130,6 +1205,8 @@ impl App {
     fn context_menu(&mut self, ctx: &egui::Context) {
         let Some(menu) = &self.ops.menu else { return };
         let (pane, pos, on_item, opened) = (menu.pane, menu.pos, menu.on_item, menu.frame);
+        let apps = menu.apps.clone();
+        let mut app_choice: Option<Vec<String>> = None;
         // Make the menu's pane the focused one.
         let a = self.active;
         if let Some(i) = self.tabs[a].panes.iter().position(|p| p.id == pane) {
@@ -1251,6 +1328,21 @@ impl App {
                         item(ui, "Properties", "Alt+Enter", Cmd::Properties, true);
                         if cfg!(windows) {
                             ui.separator();
+                            match &apps {
+                                None => {
+                                    ui.add_enabled(
+                                        false,
+                                        egui::Button::new("More from apps…").frame(false),
+                                    );
+                                }
+                                Some(list) if !list.is_empty() => {
+                                    ui.menu_button("More from apps", |ui| {
+                                        ui.set_min_width(240.0);
+                                        app_cmds_ui(ui, list, &mut app_choice);
+                                    });
+                                }
+                                _ => {}
+                            }
                             item(ui, "Show more options", "Shift+F10", Cmd::MoreOptions, true);
                         }
                     } else {
@@ -1288,9 +1380,37 @@ impl App {
             });
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let away = self.frames > opened && resp.response.clicked_elsewhere();
-        if cmd.is_some() || esc || away {
+        if cmd.is_some() || esc || app_choice.is_some() {
             self.ops.menu = None;
         }
+        // Clicks inside an open submenu land outside the menu's own area.
+        let in_submenu = ctx.any_popup_open();
+        if away && !in_submenu {
+            self.ops.menu = None;
+        }
+        #[cfg(windows)]
+        if let Some(label_path) = app_choice {
+            let paths = self.pane().selected_paths();
+            let dirs: Vec<PathBuf> = paths
+                .iter()
+                .filter_map(|p| p.parent().map(Path::to_path_buf))
+                .collect();
+            let out = self.out.clone();
+            let _ = std::thread::Builder::new()
+                .name("app-cmd".into())
+                .spawn(move || {
+                    match crate::platform::windows::shell::run_app_command(paths, label_path) {
+                        Ok(()) => {}
+                        Err(e) => {
+                            out.send(Msg::Toast(ToastKind::Error, e));
+                        }
+                    }
+                    // The app may have changed the folder (extracted files…).
+                    out.send(Msg::Changed(dirs));
+                });
+        }
+        #[cfg(not(windows))]
+        let _ = app_choice;
         if cmd == Some(Cmd::MoreOptions) {
             self.ops.native_menu_at = Some(pos);
         }
