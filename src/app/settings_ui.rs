@@ -430,15 +430,9 @@ impl App {
                 self.check_for_updates(true);
             }
             match self.update.clone() {
-                State::Available(_) => {
-                    if ui.button("Update now").clicked() {
-                        self.run_update();
-                    }
-                }
-                State::Ready(exe) => {
-                    if ui.button("Restart Swift").clicked() {
-                        self.restart_into(&exe);
-                    }
+                State::Available(_) if ui.button("Update now").clicked() => self.run_update(),
+                State::Ready(exe) if ui.button("Restart Swift").clicked() => {
+                    self.restart_into(&exe)
                 }
                 _ => {}
             }
