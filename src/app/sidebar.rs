@@ -358,18 +358,26 @@ impl App {
         let mut nav = None;
         // Google Drive: show the account's real storage (from rclone) rather
         // than what the mount reports, which can be the cache disk's size.
+        // Without it, show no size: the drive letter reports the local
+        // cache disk (e.g. "530 GB free of 913 GB"), not Google's storage.
         let with_quota;
-        let d = match self.gdrive.quota {
-            Some((total, free)) if d.google_drive => {
-                with_quota = DriveInfo {
+        let d = if d.google_drive {
+            self.gdrive_quota_tick();
+            with_quota = match self.gdrive.quota {
+                Some((total, free)) => DriveInfo {
                     total,
                     free,
                     has_capacity: true,
                     ..d.clone()
-                };
-                &with_quota
-            }
-            _ => d,
+                },
+                None => DriveInfo {
+                    has_capacity: false,
+                    ..d.clone()
+                },
+            };
+            &with_quota
+        } else {
+            d
         };
         let sel = cur.path() == Some(d.root.as_path());
         let h = if d.has_capacity { 46.0 } else { 28.0 };
@@ -490,6 +498,10 @@ impl App {
         let mut tip = format!("{} ({})", crate::fs::paths::display(&d.root), d.fs);
         if let Some(t) = resp_tip {
             tip = format!("{tip}\n{t}");
+        } else if d.google_drive {
+            tip.push_str(
+                "\nGoogle storage size: connect Google Drive with rclone in Settings to show it here.",
+            );
         }
         resp.on_hover_text(tip);
         nav
