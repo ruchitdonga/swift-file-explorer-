@@ -126,19 +126,36 @@ unsafe fn hicon_to_rgba(icon: HICON) -> Option<(Vec<u8>, [usize; 2])> {
         GetIconInfo(icon, &mut ii).ok()?;
         let color = ii.hbmColor;
         let mask = ii.hbmMask;
+        let out = if color.is_invalid() {
+            None
+        } else {
+            bitmap_to_rgba(color, 256)
+        };
+        if !color.is_invalid() {
+            let _ = DeleteObject(HGDIOBJ(color.0));
+        }
+        if !mask.is_invalid() {
+            let _ = DeleteObject(HGDIOBJ(mask.0));
+        }
+        out
+    }
+}
+
+/// Read a bitmap as top-down RGBA (it is not freed here).
+unsafe fn bitmap_to_rgba(
+    color: windows::Win32::Graphics::Gdi::HBITMAP,
+    max_side: i32,
+) -> Option<(Vec<u8>, [usize; 2])> {
+    unsafe {
         let dc = GetDC(None);
         let mut bmi = BITMAPINFO::default();
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         // First call fills in the size.
-        let res = if !color.is_invalid() {
-            GetDIBits(dc, color, 0, 0, None, &mut bmi, DIB_RGB_COLORS)
-        } else {
-            0
-        };
+        let res = GetDIBits(dc, color, 0, 0, None, &mut bmi, DIB_RGB_COLORS);
         let mut out = None;
         if res != 0 {
             let (w, h) = (bmi.bmiHeader.biWidth, bmi.bmiHeader.biHeight.abs());
-            if w > 0 && h > 0 && w <= 256 && h <= 256 {
+            if w > 0 && h > 0 && w <= max_side && h <= max_side {
                 bmi.bmiHeader.biBitCount = 32;
                 bmi.bmiHeader.biCompression = BI_RGB.0;
                 bmi.bmiHeader.biHeight = -h; // top-down
@@ -156,8 +173,14 @@ unsafe fn hicon_to_rgba(icon: HICON) -> Option<(Vec<u8>, [usize; 2])> {
                     let has_alpha = px.chunks_exact(4).any(|p| p[3] != 0);
                     for p in px.chunks_exact_mut(4) {
                         p.swap(0, 2); // BGRA -> RGBA
-                        if !has_alpha && (p[0] | p[1] | p[2]) != 0 {
+                        if !has_alpha {
                             p[3] = 255;
+                        } else if p[3] > 0 && p[3] < 255 {
+                            // Shell bitmaps are premultiplied: undo it.
+                            let a = p[3] as u32;
+                            for c in &mut p[..3] {
+                                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                            }
                         }
                     }
                     out = Some((px, [w as usize, h as usize]));
@@ -165,13 +188,44 @@ unsafe fn hicon_to_rgba(icon: HICON) -> Option<(Vec<u8>, [usize; 2])> {
             }
         }
         ReleaseDC(None, dc);
-        if !color.is_invalid() {
-            let _ = DeleteObject(HGDIOBJ(color.0));
-        }
-        if !mask.is_invalid() {
-            let _ = DeleteObject(HGDIOBJ(mask.0));
-        }
         out
+    }
+}
+
+/// The thumbnail Explorer would show (PDF first page, video frame, Office
+/// document…), at most `px` square. `None` when the type only has an icon.
+/// Worker only (COM initialised).
+pub fn shell_thumbnail(path: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::UI::Shell::{
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+        SIIGBF_THUMBNAILONLY,
+    };
+    let w = wide(path);
+    // SAFETY: plain COM calls; the bitmap is deleted below.
+    unsafe {
+        let f: IShellItemImageFactory =
+            SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
+        let size = SIZE {
+            cx: px as i32,
+            cy: px as i32,
+        };
+        let bmp = f
+            .GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
+            .ok()?;
+        let out = bitmap_to_rgba(bmp, 4096);
+        let _ = DeleteObject(HGDIOBJ(bmp.0));
+        let (rgba, s) = out?;
+        // Scale down to the requested box if the shell gave us more.
+        if s[0] as u32 > px || s[1] as u32 > px {
+            let img = image::RgbaImage::from_raw(s[0] as u32, s[1] as u32, rgba)?;
+            let t = image::DynamicImage::ImageRgba8(img)
+                .thumbnail(px, px)
+                .to_rgba8();
+            let ts = [t.width() as usize, t.height() as usize];
+            return Some((t.into_raw(), ts));
+        }
+        Some((rgba, s))
     }
 }
 
@@ -584,4 +638,269 @@ fn trim_and_fit(px: Vec<u8>, size: [usize; 2], max: u32) -> (Vec<u8>, [usize; 2]
     };
     let s = [out.width() as usize, out.height() as usize];
     (out.into_raw(), s)
+}
+
+/// An app command from the shell's context menu (WinRAR, 7-Zip, Git…),
+/// identified by its label path so it can be found again to run it.
+#[derive(Clone, Debug)]
+pub struct ShellCmd {
+    pub label: String,
+    pub path: Vec<String>,
+    pub children: Vec<ShellCmd>,
+    id: u32,
+}
+
+/// Standard commands Swift already offers itself (by canonical verb).
+const STANDARD_VERBS: &[&str] = &[
+    "open",
+    "opennew",
+    "openas",
+    "edit",
+    "print",
+    "printto",
+    "cut",
+    "copy",
+    "paste",
+    "delete",
+    "rename",
+    "properties",
+    "link",
+    "runas",
+    "find",
+    "explore",
+    "pintohome",
+    "pintostartscreen",
+    "copyaspath",
+    "windows.share",
+    "share",
+    "removefromhome",
+    "unpinfromhome",
+    "opencontaining",
+    "runasuser",
+    "mount",
+];
+
+/// The same, by English label, for handlers that report no verb.
+const STANDARD_LABELS: &[&str] = &[
+    "send to",
+    "open with",
+    "give access to",
+    "restore previous versions",
+    "include in library",
+    "pin to start",
+    "pin to quick access",
+    "unpin from quick access",
+    "copy as path",
+    "share",
+    "create shortcut",
+    "cast to device",
+    "properties",
+    "open",
+    "open in new window",
+    "open in new tab",
+    "edit",
+    "print",
+    "cut",
+    "copy",
+    "paste",
+    "delete",
+    "rename",
+    "pin to taskbar",
+    "run as administrator",
+    "troubleshoot compatibility",
+    "mount",
+    "eject",
+];
+
+fn clean_label(s: &str) -> String {
+    // "&Extract Here" -> "Extract Here"; drop accelerator text after a tab.
+    let s = s.split('\t').next().unwrap_or("");
+    s.replace("&&", "\u{0}")
+        .replace('&', "")
+        .replace('\u{0}', "&")
+        .trim()
+        .to_string()
+}
+
+/// Run `f` with the shell context menu of `paths` populated (worker, STA).
+fn with_shell_menu<R>(
+    paths: &[PathBuf],
+    f: impl FnOnce(&IContextMenu, windows::Win32::UI::WindowsAndMessaging::HMENU, HWND) -> R,
+) -> Result<R, String> {
+    use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu};
+    com_init();
+    // SAFETY: COM/Win32 calls on objects we own; the window and menu are
+    // destroyed before returning.
+    unsafe {
+        let inst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+        let class = wide("SwiftShellMenu");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(menu_wndproc),
+            hInstance: inst.into(),
+            lpszClassName: PCWSTR(class.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let win = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR(class.as_ptr()),
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let res = (|| {
+            let (cm, _pidls) = ui_object::<IContextMenu>(Some(win), paths)
+                .ok_or_else(|| "Windows has no menu for these items".to_string())?;
+            MENU3.with(|m| *m.borrow_mut() = cm.cast().ok());
+            MENU2.with(|m| *m.borrow_mut() = cm.cast().ok());
+            let menu = CreatePopupMenu().map_err(|e| e.to_string())?;
+            let r = cm
+                .QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL)
+                .map(|| f(&cm, menu, win))
+                .map_err(|e| e.to_string());
+            let _ = DestroyMenu(menu);
+            MENU3.with(|m| *m.borrow_mut() = None);
+            MENU2.with(|m| *m.borrow_mut() = None);
+            r
+        })();
+        let _ = DestroyWindow(win);
+        res
+    }
+}
+
+unsafe fn read_menu(
+    cm: &IContextMenu,
+    menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
+    prefix: &[String],
+    top: bool,
+) -> Vec<ShellCmd> {
+    use windows::Win32::UI::Shell::GCS_VERBW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMenuItemCount, GetMenuItemInfoW, MENUITEMINFOW, MFT_SEPARATOR, MIIM_FTYPE, MIIM_ID,
+        MIIM_STRING, MIIM_SUBMENU, WM_INITMENUPOPUP,
+    };
+    let mut out = Vec::new();
+    unsafe {
+        let n = GetMenuItemCount(Some(menu));
+        for i in 0..n.max(0) {
+            let mut buf = [0u16; 260];
+            let mut mii = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_STRING | MIIM_ID | MIIM_SUBMENU | MIIM_FTYPE,
+                dwTypeData: windows::core::PWSTR(buf.as_mut_ptr()),
+                cch: buf.len() as u32 - 1,
+                ..Default::default()
+            };
+            if GetMenuItemInfoW(menu, i as u32, true, &mut mii).is_err() {
+                continue;
+            }
+            if mii.fType.0 & MFT_SEPARATOR.0 != 0 {
+                continue;
+            }
+            let label = clean_label(&String::from_utf16_lossy(&buf[..mii.cch as usize]));
+            if label.is_empty() {
+                continue;
+            }
+            if top {
+                // Skip what Swift already offers.
+                let lower = label.to_lowercase();
+                if STANDARD_LABELS.iter().any(|s| *s == lower) {
+                    continue;
+                }
+                if mii.hSubMenu.is_invalid() && mii.wID >= 1 {
+                    let mut verb = [0u16; 128];
+                    let ok = cm
+                        .GetCommandString(
+                            (mii.wID - 1) as usize,
+                            GCS_VERBW,
+                            None,
+                            windows::core::PSTR(verb.as_mut_ptr() as *mut u8),
+                            verb.len() as u32,
+                        )
+                        .is_ok();
+                    if ok {
+                        let end = verb.iter().position(|&c| c == 0).unwrap_or(verb.len());
+                        let v = String::from_utf16_lossy(&verb[..end]).to_lowercase();
+                        if STANDARD_VERBS.iter().any(|s| *s == v) {
+                            continue;
+                        }
+                    }
+                }
+            }
+            let mut path = prefix.to_vec();
+            path.push(label.clone());
+            let children = if mii.hSubMenu.is_invalid() {
+                Vec::new()
+            } else {
+                // Some handlers fill submenus only when they are opened.
+                MENU3.with(|m| {
+                    if let Some(m3) = m.borrow().as_ref() {
+                        let mut res = LRESULT(0);
+                        let _ = m3.HandleMenuMsg2(
+                            WM_INITMENUPOPUP,
+                            WPARAM(mii.hSubMenu.0 as usize),
+                            LPARAM(i as isize),
+                            Some(&mut res),
+                        );
+                    }
+                });
+                read_menu(cm, mii.hSubMenu, &path, false)
+            };
+            if !mii.hSubMenu.is_invalid() && children.is_empty() {
+                continue;
+            }
+            out.push(ShellCmd {
+                label,
+                path,
+                children,
+                id: mii.wID,
+            });
+        }
+    }
+    out
+}
+
+/// App commands for `paths` (worker only). Empty when there are none.
+pub fn app_commands(paths: Vec<PathBuf>) -> Result<Vec<ShellCmd>, String> {
+    with_shell_menu(&paths, |cm, menu, _| unsafe {
+        read_menu(cm, menu, &[], true)
+    })
+}
+
+/// Run the app command found at `label_path` (worker only).
+pub fn run_app_command(paths: Vec<PathBuf>, label_path: Vec<String>) -> Result<(), String> {
+    with_shell_menu(&paths, |cm, menu, win| unsafe {
+        let items = read_menu(cm, menu, &[], true);
+        fn find<'a>(items: &'a [ShellCmd], path: &[String]) -> Option<&'a ShellCmd> {
+            items.iter().find_map(|c| {
+                if c.path == path {
+                    Some(c)
+                } else {
+                    find(&c.children, path)
+                }
+            })
+        }
+        let Some(cmd) = find(&items, &label_path) else {
+            return Err("That command is no longer available".to_string());
+        };
+        if cmd.id == 0 {
+            return Err("That command can't be run".to_string());
+        }
+        let info = CMINVOKECOMMANDINFO {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            hwnd: win,
+            lpVerb: PCSTR((cmd.id - 1) as usize as *const u8),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        cm.InvokeCommand(&info).map_err(|e| e.to_string())
+    })?
 }

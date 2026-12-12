@@ -33,6 +33,70 @@ pub fn can_thumb(ext: &str) -> bool {
     )
 }
 
+/// Types Windows can thumbnail through the shell (PDF pages, video
+/// frames, Office documents, album art, camera RAW…).
+pub fn can_shell_thumb(ext: &str) -> bool {
+    cfg!(windows)
+        && matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "pdf"
+                | "mp4"
+                | "mkv"
+                | "mov"
+                | "avi"
+                | "wmv"
+                | "webm"
+                | "m4v"
+                | "mpg"
+                | "mpeg"
+                | "docx"
+                | "xlsx"
+                | "pptx"
+                | "doc"
+                | "xls"
+                | "ppt"
+                | "heic"
+                | "heif"
+                | "avif"
+                | "tif"
+                | "tiff"
+                | "mp3"
+                | "flac"
+                | "m4a"
+                | "wma"
+                | "epub"
+                | "cr2"
+                | "cr3"
+                | "nef"
+                | "arw"
+                | "dng"
+                | "orf"
+                | "rw2"
+                | "svg"
+                | "psd"
+                | "jxl"
+        )
+}
+
+/// Thumbnail for any supported file: our own decoder for common images,
+/// the Windows shell for everything else (worker only).
+pub fn thumbnail(path: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if can_thumb(&ext)
+        && let Some(t) = decode(path, px)
+    {
+        return Some(t);
+    }
+    #[cfg(windows)]
+    if can_shell_thumb(&ext) || can_thumb(&ext) {
+        return crate::platform::windows::shell::shell_thumbnail(path, px);
+    }
+    None
+}
+
 /// Decode `path` and scale it to fit `px` x `px` (worker only).
 pub fn decode(path: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
     let md = std::fs::metadata(crate::fs::paths::long_path(path)).ok()?;
@@ -118,6 +182,7 @@ impl Thumbs {
             let _ = std::thread::Builder::new()
                 .name(format!("thumbs{n}"))
                 .spawn(move || {
+                    crate::platform::com_init();
                     loop {
                         let key = {
                             let Ok(mut g) = q.items.lock() else { return };
@@ -134,7 +199,7 @@ impl Thumbs {
                                 };
                             }
                         };
-                        let (rgba, size) = match decode(&key.0, key.2) {
+                        let (rgba, size) = match thumbnail(&key.0, key.2) {
                             Some((r, s)) => (Some(r), s),
                             None => (None, [0, 0]),
                         };

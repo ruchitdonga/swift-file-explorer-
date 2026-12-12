@@ -119,6 +119,14 @@ impl App {
                 self.begin_path_edit();
                 return;
             }
+            Key::K if ctrl => {
+                self.open_palette();
+                return;
+            }
+            Key::P if ctrl && m.shift => {
+                self.open_palette();
+                return;
+            }
             Key::F if ctrl => {
                 self.focus_search = true;
                 return;

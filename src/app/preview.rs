@@ -62,11 +62,14 @@ pub fn load_preview(path: &Path, kind: Kind, is_dir: bool, cancel: &Cancel) -> P
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let ext = crate::model::ext_of(&name);
-    if kind == Kind::Image && crate::thumbs::can_thumb(ext) {
-        if let Some((rgba, size)) = crate::thumbs::decode(path, PREVIEW_PX) {
+    if (kind == Kind::Image && crate::thumbs::can_thumb(ext)) || crate::thumbs::can_shell_thumb(ext)
+    {
+        if let Some((rgba, size)) = crate::thumbs::thumbnail(path, PREVIEW_PX) {
             return PreviewData::Image(rgba, size);
         }
-        return PreviewData::Nothing;
+        if kind == Kind::Image {
+            return PreviewData::Nothing;
+        }
     }
     if crate::model::is_text_ext(ext) {
         use std::io::Read;

@@ -7,6 +7,7 @@ mod gdrive_ui;
 mod icons;
 mod keys;
 mod ops_ui;
+mod palette;
 mod pane;
 mod preview;
 mod search_ui;
@@ -16,6 +17,7 @@ mod sysicons;
 mod theme;
 mod toolbar;
 mod view;
+mod watch;
 
 use crate::fs::list::ListEvent;
 use crate::msg::{self, Outbox};
@@ -83,7 +85,6 @@ pub enum Msg {
     /// File operation finished / needs an answer.
     Op(ops_ui::OpMsg),
     /// A worker finished something that changed `dir`: refresh panes showing it.
-    #[cfg_attr(not(windows), allow(dead_code))]
     Changed(Vec<PathBuf>),
     /// Path bar resolved a typed folder / file.
     GoTo(PathBuf),
@@ -196,6 +197,8 @@ pub struct App {
     thumbs: crate::thumbs::Thumbs,
     meta: crate::meta::MetaCache,
     gdrive: gdrive_ui::GDriveUi,
+    watch: watch::FolderWatch,
+    palette: palette::Palette,
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
     /// Native main window handle (Windows; 0 until found).
@@ -224,7 +227,7 @@ impl App {
             settings,
             settings_dirty: false,
             last_save: Instant::now(),
-            out,
+            out: out.clone(),
             rx,
             tabs: Vec::new(),
             active: 0,
@@ -245,6 +248,8 @@ impl App {
             thumbs: crate::thumbs::Thumbs::default(),
             meta: crate::meta::MetaCache::default(),
             gdrive: gdrive_ui::GDriveUi::default(),
+            watch: watch::FolderWatch::new(out.clone()),
+            palette: palette::Palette::default(),
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
             hwnd: 0,
@@ -1059,7 +1064,8 @@ fn draw_thumb(
     let Some(e) = pane.list.entries.get(i as usize) else {
         return false;
     };
-    if e.flags & (flags::CLOUD | flags::DIR | flags::ERR) != 0 || !crate::thumbs::can_thumb(e.ext())
+    if e.flags & (flags::CLOUD | flags::DIR | flags::ERR) != 0
+        || !(crate::thumbs::can_thumb(e.ext()) || crate::thumbs::can_shell_thumb(e.ext()))
     {
         return false;
     }
@@ -1272,6 +1278,15 @@ impl eframe::App for App {
                         });
                 });
         }
+        // Live updates: watch every folder shown in a pane.
+        let shown: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes.iter())
+            .filter(|p| p.search.is_none())
+            .filter_map(|p| p.path().map(Path::to_path_buf))
+            .collect();
+        self.watch.set(shown);
         self.thumbs.pump(&ctx);
         self.meta.pump();
         self.sysicons.pump(&ctx);
@@ -1289,6 +1304,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);
+        self.palette_ui(&ctx);
         self.toasts_ui(&ctx);
         self.handle_actions(&ctx);
         if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {
