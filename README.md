@@ -1,0 +1,262 @@
+# Swift
+
+A fast, low-RAM desktop file explorer written in Rust. It is built to replace
+Windows Explorer on Windows 11 and also builds and runs on Linux.
+
+- Starts in under 150 ms and idles in tens of megabytes.
+- The UI thread never touches the disk. Listing, sorting, searching, copying,
+  thumbnails and metadata all run on worker threads, so the window never
+  freezes, even on a dead network drive.
+- Del always goes to the Recycle Bin. Deleting permanently needs a
+  confirmation dialog, every time.
+- Search never downloads OneDrive or Google Drive online-only files.
+
+## Build
+
+You need Rust 1.85 or newer (edition 2024): <https://rustup.rs>.
+
+```sh
+cargo build --release
+# Windows: target\release\swift.exe
+# Linux:   target/release/swift
+```
+
+On Linux you also need the usual X11/Wayland development packages, for
+example on Ubuntu:
+
+```sh
+sudo apt install libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+```
+
+Run it with an optional start folder: `swift [FOLDER]`.
+
+Settings are stored in `%APPDATA%\Swift\config\settings.toml` on Windows and
+`~/.config/swift/settings.toml` on Linux. Set `SWIFT_CONFIG_DIR` to use another
+folder.
+
+Checks run at every commit:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+cargo test
+```
+
+## Features
+
+**Browsing**
+- Tabs (Ctrl+T, Ctrl+W, Ctrl+Tab), dual pane (F3), back, forward and up,
+  clickable breadcrumbs, and a path bar (Ctrl+L) with autocomplete. It also
+  takes `\\server` and `\\server\share`.
+- Details, List and Grid views. Columns can be resized and chosen: Name, Date
+  modified, Type, Size, Date created, Dimensions, Length, Authors, Tags, Date
+  taken. Sort by any column with a natural order (file2 before file10),
+  folders first. Group by type, date or size. Every folder remembers its own
+  view.
+- Virtualized lists: a 100,000-file folder scrolls as smoothly as a small one.
+- Sidebar with Home, Gallery, Quick access (pin any folder), user folders,
+  drives with capacity bars, network and cloud drives, and the Recycle Bin.
+- **Home** shows Quick access tiles, recent folders and recent files.
+  **Gallery** shows your Pictures as a thumbnail grid grouped by month.
+- Preview pane (Alt+P) for images, text and folders. The Properties window
+  (Alt+Enter) works out folder sizes on a worker thread.
+- Type-ahead selection, rubber-band selection, Ctrl/Shift click, and
+  Ctrl+Space.
+- Online-only cloud files (OneDrive, Google Drive, rclone) get a cloud badge.
+  Swift never reads them: no thumbnails, no metadata and no content search.
+- Hidden files, file name extensions, theme (System, Light, Dark) and text
+  size are all in Settings.
+
+**Search**
+- Filename search streams results as it scans: the first result usually
+  appears in a few milliseconds. It supports substring, fuzzy and glob
+  (`*.pdf`) matching, filters for kind, date and size, a "this folder only"
+  scope, and Esc to stop.
+- Content search uses the Windows Search index when the folder is indexed
+  and otherwise falls back to a fast built-in grep. Matching lines appear
+  under each result.
+
+**File operations**
+- Cut, Copy and Paste through the system clipboard, compatible with Explorer
+  and other apps both ways. Copy and move run with a progress bar showing
+  bytes, speed and ETA, and you can pause or cancel. Long paths and emoji
+  names work.
+- When a file already exists you choose Replace, Skip or Keep both, and can
+  apply that to all. Replace sends the old file to the Recycle Bin. Folders
+  merge.
+- New folder and new text file open straight into inline rename. F2 renames
+  in place. Batch rename takes patterns like `Photo_{n}`, `{n:3}`, `{name}`
+  and `{ext}`.
+- Undo and redo (Ctrl+Z, Ctrl+Y) for rename, move, copy, new, delete,
+  restore and rotate, up to 50 steps.
+- Drag and drop inside Swift and from other apps. On Windows you can also
+  drag out to Explorer and other apps.
+- Zip: Compress to ZIP and Extract all, with progress. Zip-slip archives are
+  refused and timestamps are kept.
+- Images: Rotate right and Rotate left. JPEG rotation is lossless (it changes
+  the EXIF orientation); PNG and BMP are re-encoded losslessly. You can also
+  set an image as the desktop background.
+- Mount ISO and IMG files (VHD and VHDX on Windows).
+- Recycle Bin view: restore (undoable), delete permanently or empty, always
+  after a confirmation.
+
+**Windows integration**
+- System file icons, the native context menu ("Show more options",
+  Shift+right-click or Shift+F10, including Send to and Open with), native
+  Properties and Previous Versions pages, and `.lnk` shortcuts to folders.
+- Map and disconnect network drives (right-click "This PC").
+- Optional: make Swift the default for opening folders (see
+  [Registry keys](#registry-keys)).
+
+**Google Drive**: see [Google Drive setup](#google-drive-setup).
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Enter | Open (folders navigate, files open in their app) |
+| Backspace / Alt+Up | Up one folder |
+| Alt+Left / Alt+Right | Back / Forward |
+| Ctrl+L | Edit the path |
+| Ctrl+F | Search |
+| Esc | Stop search, close menu or dialog, clear selection |
+| F5 | Refresh |
+| Ctrl+T / Ctrl+W | New tab / Close tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| F3 | Dual pane on/off |
+| Alt+P | Preview pane on/off |
+| Alt+Enter | Properties |
+| Ctrl+Shift+6 / 5 / 2 | Details / List / Grid view |
+| Arrows, PgUp, PgDn, Home, End | Move (Shift extends the selection) |
+| Ctrl+A | Select all |
+| Ctrl+Space | Toggle selection of the focused item |
+| Letters | Jump to the first name starting with what you type |
+| F2 | Rename (batch rename when several are selected) |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste (also Ctrl+Insert, Shift+Insert) |
+| Ctrl+Shift+C | Copy as path |
+| Ctrl+Shift+N | New folder |
+| Del | Delete to the Recycle Bin |
+| Shift+Del | Delete permanently, only after a confirmation dialog |
+| Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) | Undo / Redo |
+| Shift+F10, Shift+right-click | Windows context menu (Windows) |
+
+## Google Drive setup
+
+Swift never sees or stores your Google password. No tokens go into Swift's
+settings or logs, and Swift never downloads or installs anything by itself.
+
+**If you use Google Drive for desktop**, there is nothing to set up. Swift
+finds its drive (for example `G:`), shows it in the sidebar with a green
+dot, and treats it as a cloud drive. Online-only files get the cloud badge,
+and search never opens them.
+
+**Otherwise Swift can mount Google Drive with [rclone](https://rclone.org).**
+Open Settings (the gear button), then go to *Google Drive*:
+
+1. **Install rclone**, and on Windows also **WinFsp** (rclone needs it to
+   show a drive letter). On Linux, install FUSE instead. Settings shows the
+   command for anything missing, with a *Copy* button. On Windows you can
+   also click *Run in a terminal*, which opens a visible terminal running
+   winget so you see every prompt:
+
+   ```
+   winget install --id Rclone.Rclone -e
+   winget install --id WinFsp.WinFsp -e
+   ```
+
+   On Linux: `sudo apt install rclone fuse3`. Then press *Re-check*.
+2. **Connect your Google account.** Click *Connect Google account…*. Swift
+   runs `rclone config create gdrive drive scope=drive`. rclone opens
+   Google's own sign-in page in your browser, and the token is stored in
+   rclone's own config file. Swift discards that command's output.
+3. **Mount.** Pick a drive letter (Windows, default `G:`) or a folder (Linux,
+   default `~/GoogleDrive`), and a cache limit (default 2G). Then click
+   *Mount*. Tick *Mount when Swift starts* if you like. *Command Swift runs*
+   shows the exact command:
+
+   ```
+   rclone mount gdrive: G: --vfs-cache-mode full --vfs-cache-max-size 2G \
+     --dir-cache-time 1000h --poll-interval 15s --rc --rc-addr 127.0.0.1:5572 \
+     --volname \\rclone\GoogleDrive --network-mode
+   ```
+
+   The remote-control login is random for every mount, kept in memory only,
+   and passed to rclone through environment variables, never on the command
+   line.
+
+The coloured dot in the sidebar and in Settings means:
+
+- grey: not connected
+- amber: connecting or reconnecting
+- green: connected
+- red: gave up
+
+If the mount drops, Swift shows a toast and reconnects after 2, 5, 15, 30
+and 60 seconds. It shows another toast when the drive is back.
+
+Unmount stops rclone cleanly: it asks rclone to quit, and on Linux also runs
+`fusermount -u`. Closing Swift also unmounts.
+
+## Registry keys
+
+Swift writes to the registry only when you click a button for it. Nothing
+here happens at install, at startup, or during tests.
+
+**"Make Swift the default"** (Settings, *Default file manager*: off by
+default). These keys are written under `HKEY_CURRENT_USER` only, so no admin
+rights are needed. *Use Explorer again* puts back the previous values from
+the backup and removes Swift's keys.
+
+| Key | What Swift does |
+|---|---|
+| `HKCU\Software\Classes\Directory\shell` | sets the default value to `SwiftOpen` |
+| `HKCU\Software\Classes\Directory\shell\SwiftOpen` | creates it ("Open in Swift") |
+| `HKCU\Software\Classes\Directory\shell\SwiftOpen\command` | `"…\swift.exe" "%1"` |
+| `HKCU\Software\Classes\Drive\shell` | sets the default value to `SwiftOpen` |
+| `HKCU\Software\Classes\Drive\shell\SwiftOpen` | creates it |
+| `HKCU\Software\Classes\Drive\shell\SwiftOpen\command` | `"…\swift.exe" "%1"` |
+| `HKCU\Software\Swift\Backup` | previous default values; removed when you switch back |
+
+**"Set as desktop background"** (image context menu) calls Windows'
+`SystemParametersInfo(SPI_SETDESKWALLPAPER)`. Windows itself then stores
+the path in `HKCU\Control Panel\Desktop\Wallpaper`.
+
+Swift reads (never writes) these keys to check the state above.
+
+## Benchmarks
+
+Measured on Linux in a 4-core cloud container with software OpenGL (Mesa
+llvmpipe under Xvfb). How to reproduce them is in [bench/README.md](bench/README.md).
+
+| Metric | Goal | Result |
+|---|---|---|
+| Cold start (`main()` to first frame with the folder listed) | < 150 ms | 82–120 ms (median 97 ms); 131–168 ms wall clock including process start and exit |
+| Idle RAM, core features (private) | < 40 MB | **34.8 MB** |
+| Idle RAM, everything on (thumbnails, preview, dual pane, 2 tabs, search) | < 60 MB | **39.8 MB** |
+| RAM with the 100k-file folder open | — | 61 MB (includes ~16 MB for the CJK font its names need) |
+| Release binary (Linux x86-64) | < 15 MB | 13.6 MB |
+| List + sort a 100,000-file folder, warm cache | < 300 ms | 187–213 ms (list ~150 ms, sort ~45 ms) |
+| Same, cold cache | — | 626 ms; rows stream in while it reads, so the first screen shows much sooner |
+| First filename search result, 300k-file tree | < 200 ms | 1–1.5 ms (full scan 95–150 ms) |
+| Content search, 150k text files (built-in grep fallback) | — | 0.34–0.44 s warm, first match in 2 ms |
+
+These are Linux numbers from a cloud container with software OpenGL. The
+Windows build compiles and passes clippy, but has not been benchmarked yet.
+
+## Project layout
+
+```
+src/main.rs            entry point, headless benchmark modes
+src/app/               UI: panes, views, toolbar, sidebar, search, file ops, settings, Google Drive
+src/fs/                workers: listing, search, content search, file ops + undo, zip, recycle bin, image rotate
+src/platform/          OS integration (Windows shell/registry/clipboard/search index, Linux)
+src/gdrive.rs          Google Drive detection, rclone flow, mount manager (mockable runner)
+src/thumbs.rs          thumbnail workers and LRU
+src/meta.rs            metadata column reader and LRU
+bench/                 test-data generator and benchmark notes
+```
+
+## License
+
+MIT
