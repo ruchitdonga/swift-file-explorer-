@@ -34,6 +34,24 @@ C++ compiler (MSVC on Windows, g++ on Linux). To build without RAR, use
 
 Run it with an optional start folder: `swift [FOLDER]`.
 
+### Updates
+
+Build Swift from a git clone (not a zip) and it can update itself:
+
+```sh
+git clone https://github.com/ruchitdonga/swift-file-explorer-.git swift
+cd swift
+cargo build --release
+```
+
+When a new version is on GitHub, an **Update** button appears at the right
+of the tab bar (Swift runs `git fetch` at startup; turn that off in
+Settings › Updates). Clicking it runs `git pull --ff-only` and
+`cargo build --release` in the background, then the button turns into
+**Restart to update**. Your tabs come back after the restart. It needs Git
+and Rust on the PATH, and it refuses to pull if you have changed files in
+the clone. Nothing is downloaded or built until you click Update.
+
 Settings are stored in `%APPDATA%\Swift\config\settings.toml` on Windows and
 `~/.config/swift/settings.toml` on Linux. Set `SWIFT_CONFIG_DIR` to use another
 folder.

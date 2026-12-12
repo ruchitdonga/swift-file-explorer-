@@ -852,8 +852,8 @@ impl App {
                 self.toast(
                     ToastKind::Info,
                     format!(
-                        "Update available ({} new changes). Click Update in the tab bar.",
-                        c.len()
+                        "Update available ({}). Click Update in the tab bar.",
+                        crate::update::changes(c.len())
                     ),
                 );
             }

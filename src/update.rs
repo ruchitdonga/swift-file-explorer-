@@ -25,6 +25,15 @@ pub enum State {
     Unavailable(String),
 }
 
+/// "1 new change" / "3 new changes".
+pub fn changes(n: usize) -> String {
+    if n == 1 {
+        "1 new change".into()
+    } else {
+        format!("{n} new changes")
+    }
+}
+
 impl State {
     pub fn busy(&self) -> bool {
         matches!(self, State::Checking | State::Working(_))
