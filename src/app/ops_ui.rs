@@ -127,6 +127,10 @@ pub enum Cmd {
     RotateLeft,
     SetWallpaper,
     Mount,
+    /// Browse a zip/7z/rar like a folder.
+    BrowseArchive,
+    /// Extract the selection out of the archive being browsed.
+    ExtractSelected,
 }
 
 pub enum Dialog {
@@ -402,6 +406,10 @@ impl App {
             self.recycle_cmd(cmd);
             return;
         }
+        if let Location::Archive { file, inner } = self.pane().loc.clone() {
+            self.archive_cmd(cmd, file, inner);
+            return;
+        }
         let sel = self.pane().selected_paths();
         match cmd {
             Cmd::Open => self.open_selection(),
@@ -591,6 +599,15 @@ impl App {
                         });
                 }
             }
+            Cmd::BrowseArchive => {
+                if let Some(file) = sel.into_iter().next() {
+                    self.actions.push(Action::Navigate(Location::Archive {
+                        file,
+                        inner: String::new(),
+                    }));
+                }
+            }
+            Cmd::ExtractSelected => {}
             Cmd::Mount => {
                 if let Some(img) = sel.into_iter().next() {
                     let out = self.out.clone();
@@ -633,6 +650,49 @@ impl App {
     }
 
     /// Commands inside the Recycle Bin view.
+    /// Where "Extract to" puts files: the other pane's folder in dual-pane
+    /// mode, else the archive's own folder.
+    fn extract_dest(&self) -> Option<PathBuf> {
+        let t = self.tab();
+        let Location::Archive { file, .. } = &t.pane().loc else {
+            return None;
+        };
+        t.panes
+            .iter()
+            .enumerate()
+            .find(|(i, p)| *i != t.focus && matches!(p.loc, Location::Folder(_)))
+            .and_then(|(_, p)| p.path().map(Path::to_path_buf))
+            .or_else(|| file.parent().map(Path::to_path_buf))
+    }
+
+    /// Commands while browsing inside an archive (read-only).
+    fn archive_cmd(&mut self, cmd: Cmd, file: PathBuf, inner: String) {
+        let p = self.pane();
+        let names: Vec<String> = p
+            .selected()
+            .iter()
+            .filter_map(|i| p.list.entries.get(*i as usize).map(|e| e.name.to_string()))
+            .collect();
+        match cmd {
+            Cmd::Open => self.open_selection(),
+            Cmd::SelectAll => self.pane_mut().select_all(),
+            Cmd::Refresh => self.refresh(),
+            Cmd::ExtractSelected | Cmd::Extract if !names.is_empty() => {
+                let Some(dest) = self.extract_dest() else {
+                    return;
+                };
+                let title = format!("Extracting {}", plural(names.len()));
+                self.spawn_op(title, JMode::Record, After::Select, move |p, c, _| {
+                    crate::fs::archive_view::extract(&file, &inner, &names, &dest, p, c)
+                });
+            }
+            _ => self.toast(
+                ToastKind::Info,
+                "Archives open read-only here. Extract files to change them.",
+            ),
+        }
+    }
+
     fn recycle_cmd(&mut self, cmd: Cmd) {
         let p = self.pane();
         let items = p.selected_trash();
@@ -1244,6 +1304,13 @@ impl App {
                 .is_some_and(|e| local_file(e) && crate::platform::is_disk_image(e.ext()));
         let in_folder = self.target_dir().is_some();
         let recycle = p.loc == Location::RecycleBin;
+        let in_archive = matches!(p.loc, Location::Archive { .. });
+        let single_archive = n == 1
+            && p.list.path_of(sel[0]).is_some_and(|x| {
+                crate::fs::archive_view::kind_of(&x).is_some()
+                    && !p.list.entries[sel[0] as usize].is_dir()
+            });
+        let extract_dest = self.extract_dest();
         let (can_undo, can_redo) = (
             self.ops.journal.peek_undo().map(|u| u.describe()),
             self.ops.journal.peek_redo().map(|u| u.describe()),
@@ -1263,7 +1330,24 @@ impl App {
                                 cmd = Some(c);
                             }
                         };
-                    if recycle {
+                    if in_archive {
+                        item(ui, "Open", "Enter", Cmd::Open, n == 1);
+                        item(
+                            ui,
+                            &format!(
+                                "Extract to “{}”",
+                                extract_dest
+                                    .as_ref()
+                                    .map(|d| file_name(d))
+                                    .unwrap_or_default()
+                            ),
+                            "",
+                            Cmd::ExtractSelected,
+                            n > 0 && extract_dest.is_some(),
+                        );
+                        ui.separator();
+                        item(ui, "Select all", "Ctrl+A", Cmd::SelectAll, true);
+                    } else if recycle {
                         item(ui, "Restore", "Enter", Cmd::Restore, n > 0);
                         item(
                             ui,
@@ -1287,6 +1371,9 @@ impl App {
                             item(ui, "Paste into folder", "", Cmd::PasteInto, true);
                         }
                         item(ui, "Copy as path", "Ctrl+Shift+C", Cmd::CopyPath, true);
+                        if single_archive {
+                            item(ui, "Open as folder", "", Cmd::BrowseArchive, true);
+                        }
                         if any_zip {
                             item(ui, "Extract all", "", Cmd::Extract, true);
                         }

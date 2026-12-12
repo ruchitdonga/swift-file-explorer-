@@ -1,6 +1,7 @@
 //! File system workers. Nothing here runs on the UI thread.
 
 pub mod archive;
+pub mod archive_view;
 pub mod content_search;
 pub mod image_ops;
 pub mod list;

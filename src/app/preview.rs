@@ -234,6 +234,14 @@ impl App {
             }
             return;
         };
+        if matches!(self.pane().loc, Location::Archive { .. }) {
+            // Inside an archive: details only (nothing is extracted to preview).
+            if self.preview.key.as_ref() != Some(&(path.clone(), e.mtime)) {
+                self.preview.job.stop();
+                self.preview.content = Content::Info;
+                self.preview.key = Some((path.clone(), e.mtime));
+            }
+        }
         let key = (path.clone(), e.mtime);
         if self.preview.key.as_ref() != Some(&key) {
             self.preview.key = Some(key);

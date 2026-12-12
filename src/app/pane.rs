@@ -21,6 +21,11 @@ pub enum Location {
     Home,
     Gallery,
     RecycleBin,
+    /// Inside an archive: `inner` is the folder path in it ("" = root).
+    Archive {
+        file: PathBuf,
+        inner: String,
+    },
 }
 
 impl Location {
@@ -33,6 +38,13 @@ impl Location {
             Location::Home => "Home".into(),
             Location::Gallery => "Gallery".into(),
             Location::RecycleBin => "Recycle Bin".into(),
+            Location::Archive { file, inner } => match inner.rsplit('/').next() {
+                Some(last) if !last.is_empty() => last.to_string(),
+                _ => file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            },
         }
     }
     pub fn path(&self) -> Option<&Path> {
@@ -282,6 +294,33 @@ impl Pane {
         settings: &Settings,
         cloud: impl Fn(&Location) -> bool,
     ) {
+        if let Location::Archive { file, inner } = &self.loc {
+            let (file, inner) = (file.clone(), inner.clone());
+            let loc = match inner.rsplit_once('/') {
+                Some((up, _)) => Location::Archive {
+                    file: file.clone(),
+                    inner: up.to_string(),
+                },
+                None if !inner.is_empty() => Location::Archive {
+                    file: file.clone(),
+                    inner: String::new(),
+                },
+                None => match file.parent() {
+                    Some(d) => Location::Folder(d.to_path_buf()),
+                    None => return,
+                },
+            };
+            let last = if inner.is_empty() {
+                file.file_name().map(|n| n.to_string_lossy().into_owned())
+            } else {
+                inner.rsplit('/').next().map(str::to_owned)
+            };
+            self.navigate(loc, true, out, settings, false);
+            if let Some(n) = last {
+                self.pending_select = vec![n.into()];
+            }
+            return;
+        }
         let Some(p) = self.path().map(Path::to_path_buf) else {
             return;
         };
@@ -370,6 +409,49 @@ impl Pane {
                             pane,
                             generation,
                             result,
+                        });
+                    }
+                });
+            return;
+        }
+        if let Location::Archive { file, inner } = &self.loc {
+            let (file, inner) = (file.clone(), inner.clone());
+            self.list = Listing::for_folder(&file.join(&inner));
+            let (generation, cancel) = self.list_job.start();
+            self.loading = true;
+            self.load_started = Instant::now();
+            self.last_batch = self.load_started;
+            let pane = self.id;
+            let out = out.clone();
+            let _ = std::thread::Builder::new()
+                .name("archive-list".into())
+                .spawn(move || {
+                    let t0 = Instant::now();
+                    let ev = match crate::fs::archive_view::read_items(&file) {
+                        Ok(items) => {
+                            let kids = crate::fs::archive_view::children(&items, &inner);
+                            if !cancel.is_cancelled() {
+                                out.send(Msg::List {
+                                    pane,
+                                    generation,
+                                    ev: ListEvent::Batch(kids),
+                                });
+                            }
+                            ListEvent::Done {
+                                error: None,
+                                ms: t0.elapsed().as_millis() as u64,
+                            }
+                        }
+                        Err(e) => ListEvent::Done {
+                            error: Some(format!("Could not open the archive: {e}")),
+                            ms: 0,
+                        },
+                    };
+                    if !cancel.is_cancelled() {
+                        out.send(Msg::List {
+                            pane,
+                            generation,
+                            ev,
                         });
                     }
                 });

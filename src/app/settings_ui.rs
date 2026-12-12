@@ -137,6 +137,18 @@ impl App {
                             dirty |= ui.checkbox(&mut s.show_extensions, "Show file name extensions").changed();
                             dirty |= ui.checkbox(&mut s.fuzzy_search, "Fuzzy filename search").changed();
                             dirty |= ui.checkbox(&mut s.animations, "Animations").changed();
+                            #[cfg(windows)]
+                            {
+                                let r = ui
+                                    .checkbox(&mut s.instant_search, "Instant whole-drive search")
+                                    .on_hover_text("Reads the NTFS file index like the Everything app. Needs Swift to run as administrator and about 50 MB of memory per million files. Without it, Swift scans folders instead.");
+                                if r.changed() {
+                                    dirty = true;
+                                    if !s.instant_search {
+                                        crate::platform::windows::mft::clear();
+                                    }
+                                }
+                            }
                         });
                         ui.end_row();
                     });

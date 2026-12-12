@@ -373,6 +373,19 @@ pub fn panel_header(
         },
         p.header,
     );
+    // Controls first (right to left), so the title can stop before them.
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(8.0, 2.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    right(&mut child);
+    let used = child.min_rect();
+    let title_end = if used.width() > 1.0 {
+        used.left() - 10.0
+    } else {
+        rect.right() - 10.0
+    };
     let mut x = rect.left() + 10.0;
     if let Some(g) = icon {
         super::icons::glyph(
@@ -383,18 +396,16 @@ pub fn panel_header(
         );
         x += 20.0;
     }
-    ui.painter().text(
-        egui::pos2(x, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        title.to_uppercase(),
+    super::view::paint_text(
+        ui.painter(),
+        egui::Rect::from_min_max(
+            egui::pos2(x, rect.top()),
+            egui::pos2(title_end.max(x), rect.bottom()),
+        ),
+        &title.to_uppercase(),
         semibold(11.0),
         p.text3,
+        false,
     );
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(egui::vec2(6.0, 2.0)))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    right(&mut child);
     rect
 }

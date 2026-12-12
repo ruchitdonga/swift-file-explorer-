@@ -237,6 +237,8 @@ pub struct Query {
     pub include_hidden: bool,
     /// Treat every file as a cloud placeholder (Google Drive volume).
     pub cloud_volume: bool,
+    /// Whole-drive search may use the NTFS index (Windows, admin).
+    pub instant: bool,
 }
 
 impl Query {
@@ -250,6 +252,7 @@ impl Query {
             date: DateFilter::Any,
             include_hidden: false,
             cloud_volume: false,
+            instant: false,
         }
     }
 
@@ -391,6 +394,19 @@ where
     let matcher = Arc::new(Matcher::new(&q.text, q.fuzzy));
     let since = q.date.since(crate::util::now_secs());
     let send = Arc::new(send);
+    #[cfg(windows)]
+    if q.instant
+        && root.parent().is_none()
+        && crate::platform::windows::mft::search(root, q, &matcher, cancel, stats, &*send).is_some()
+    {
+        if !cancel.is_cancelled() {
+            send(SearchEvent::Done {
+                ms: t0.elapsed().as_millis() as u64,
+                error: None,
+            });
+        }
+        return;
+    }
     let q = Arc::new(q.clone());
     walker(root, q.include_hidden).run(|| {
         let mut buf = Buf::new(Arc::clone(&send));

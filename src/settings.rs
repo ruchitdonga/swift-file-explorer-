@@ -175,6 +175,8 @@ pub struct Settings {
     pub default_file_manager: bool,
     /// UI motion (fades, slides). Off = everything snaps.
     pub animations: bool,
+    /// Whole-drive search through the NTFS index (Windows, administrator).
+    pub instant_search: bool,
 }
 
 impl Default for Settings {
@@ -201,6 +203,7 @@ impl Default for Settings {
             gdrive: GDriveSettings::default(),
             default_file_manager: false,
             animations: true,
+            instant_search: false,
         }
     }
 }
