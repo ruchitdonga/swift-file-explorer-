@@ -1,0 +1,374 @@
+//! Settings persisted as a small TOML file in the config directory.
+//! Loaded once at startup; saved from a worker thread.
+
+use crate::model::{GroupBy, SortSpec};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub const MAX_FOLDER_VIEWS: usize = 500;
+pub const MAX_RECENT_FILES: usize = 50;
+pub const MAX_RECENT_FOLDERS: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Theme {
+    Dark,
+    Light,
+    #[default]
+    System,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum ViewMode {
+    #[default]
+    Details,
+    List,
+    Grid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Column {
+    Name,
+    Modified,
+    Type,
+    Size,
+    Created,
+    /// Search results: containing folder.
+    Path,
+    Dimensions,
+    Duration,
+    Author,
+    Tags,
+    DateTaken,
+}
+
+impl Column {
+    pub const PICKABLE: [Column; 10] = [
+        Column::Name,
+        Column::Modified,
+        Column::Type,
+        Column::Size,
+        Column::Created,
+        Column::Dimensions,
+        Column::Duration,
+        Column::Author,
+        Column::Tags,
+        Column::DateTaken,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            Column::Name => "Name",
+            Column::Modified => "Date modified",
+            Column::Type => "Type",
+            Column::Size => "Size",
+            Column::Created => "Date created",
+            Column::Path => "Folder",
+            Column::Dimensions => "Dimensions",
+            Column::Duration => "Length",
+            Column::Author => "Authors",
+            Column::Tags => "Tags",
+            Column::DateTaken => "Date taken",
+        }
+    }
+    pub fn default_width(self) -> f32 {
+        match self {
+            Column::Name => 300.0,
+            Column::Modified | Column::Created | Column::DateTaken => 135.0,
+            Column::Type => 130.0,
+            Column::Size => 90.0,
+            Column::Path => 260.0,
+            Column::Dimensions => 95.0,
+            Column::Duration => 75.0,
+            Column::Author | Column::Tags => 130.0,
+        }
+    }
+    /// Needs lazily loaded metadata (meta module).
+    pub fn is_meta(self) -> bool {
+        matches!(
+            self,
+            Column::Created
+                | Column::Dimensions
+                | Column::Duration
+                | Column::Author
+                | Column::Tags
+                | Column::DateTaken
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ColumnSpec {
+    pub col: Column,
+    pub width: f32,
+}
+
+pub fn default_columns() -> Vec<ColumnSpec> {
+    [Column::Name, Column::Modified, Column::Type, Column::Size]
+        .into_iter()
+        .map(|col| ColumnSpec {
+            col,
+            width: col.default_width(),
+        })
+        .collect()
+}
+
+/// View settings remembered per folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FolderView {
+    pub path: String,
+    pub view: ViewMode,
+    pub sort: SortSpec,
+    pub group: GroupBy,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GDriveSettings {
+    /// rclone remote name.
+    pub remote: String,
+    /// Windows drive letter, e.g. "G".
+    pub letter: String,
+    /// Linux mount point.
+    pub mount_point: String,
+    /// --vfs-cache-max-size value, e.g. "2G".
+    pub cache_max: String,
+    pub mount_at_startup: bool,
+    /// User completed the connect flow (remote exists).
+    pub configured: bool,
+    /// rclone remote-control port used for status queries.
+    pub rc_port: u16,
+}
+
+impl Default for GDriveSettings {
+    fn default() -> Self {
+        Self {
+            remote: "gdrive".into(),
+            letter: "G".into(),
+            mount_point: "~/GoogleDrive".into(),
+            cache_max: "2G".into(),
+            mount_at_startup: false,
+            configured: false,
+            rc_port: 5572,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: Theme,
+    pub show_hidden: bool,
+    pub show_extensions: bool,
+    pub default_view: ViewMode,
+    pub pinned: Vec<PathBuf>,
+    pub favorites: Vec<PathBuf>,
+    pub recent_files: Vec<PathBuf>,
+    pub recent_folders: Vec<PathBuf>,
+    pub folder_views: Vec<FolderView>,
+    pub columns: Vec<ColumnSpec>,
+    pub window_size: [f32; 2],
+    pub last_folder: Option<PathBuf>,
+    pub tabs: Vec<PathBuf>,
+    pub active_tab: usize,
+    pub sidebar_width: f32,
+    pub preview_open: bool,
+    pub fuzzy_search: bool,
+    pub ui_scale: f32,
+    pub gdrive: GDriveSettings,
+    /// Swift is registered as the default folder handler (HKCU).
+    pub default_file_manager: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            show_hidden: false,
+            show_extensions: true,
+            default_view: ViewMode::Details,
+            pinned: Vec::new(),
+            favorites: Vec::new(),
+            recent_files: Vec::new(),
+            recent_folders: Vec::new(),
+            folder_views: Vec::new(),
+            columns: default_columns(),
+            window_size: [1200.0, 760.0],
+            last_folder: None,
+            tabs: Vec::new(),
+            active_tab: 0,
+            sidebar_width: 220.0,
+            preview_open: false,
+            fuzzy_search: false,
+            ui_scale: 1.0,
+            gdrive: GDriveSettings::default(),
+            default_file_manager: false,
+        }
+    }
+}
+
+/// Where settings live. `SWIFT_CONFIG_DIR` overrides it (tests, benchmarks).
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("SWIFT_CONFIG_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    directories::ProjectDirs::from("", "", "Swift").map(|p| p.config_dir().to_path_buf())
+}
+
+pub fn settings_path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("settings.toml"))
+}
+
+impl Settings {
+    /// Load from disk (startup only). Falls back to defaults on any error.
+    pub fn load() -> Self {
+        settings_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| toml::from_str(&s).ok())
+            .map(|mut s: Settings| {
+                s.sanitize();
+                s
+            })
+            .unwrap_or_default()
+    }
+
+    fn sanitize(&mut self) {
+        if self.columns.is_empty() || !self.columns.iter().any(|c| c.col == Column::Name) {
+            self.columns = default_columns();
+        }
+        for c in &mut self.columns {
+            c.width = c.width.clamp(40.0, 2000.0);
+        }
+        self.window_size[0] = self.window_size[0].clamp(400.0, 10_000.0);
+        self.window_size[1] = self.window_size[1].clamp(300.0, 10_000.0);
+        self.sidebar_width = self.sidebar_width.clamp(120.0, 600.0);
+        if !(0.5..=3.0).contains(&self.ui_scale) {
+            self.ui_scale = 1.0;
+        }
+        self.folder_views.truncate(MAX_FOLDER_VIEWS);
+        self.recent_files.truncate(MAX_RECENT_FILES);
+        self.recent_folders.truncate(MAX_RECENT_FOLDERS);
+    }
+
+    pub fn to_toml(&self) -> String {
+        toml::to_string(self).unwrap_or_default()
+    }
+
+    /// Remembered view for a folder, if any.
+    pub fn folder_view(&self, path: &Path) -> Option<&FolderView> {
+        let key = folder_key(path);
+        self.folder_views.iter().rev().find(|v| v.path == key)
+    }
+
+    /// Remember a folder's view. Most recently used last; capped at 500.
+    pub fn remember_folder_view(
+        &mut self,
+        path: &Path,
+        view: ViewMode,
+        sort: SortSpec,
+        group: GroupBy,
+    ) {
+        let key = folder_key(path);
+        self.folder_views.retain(|v| v.path != key);
+        self.folder_views.push(FolderView {
+            path: key,
+            view,
+            sort,
+            group,
+        });
+        if self.folder_views.len() > MAX_FOLDER_VIEWS {
+            let excess = self.folder_views.len() - MAX_FOLDER_VIEWS;
+            self.folder_views.drain(..excess);
+        }
+    }
+
+    pub fn push_recent_file(&mut self, p: PathBuf) {
+        self.recent_files.retain(|x| x != &p);
+        self.recent_files.insert(0, p);
+        self.recent_files.truncate(MAX_RECENT_FILES);
+    }
+
+    pub fn push_recent_folder(&mut self, p: PathBuf) {
+        self.recent_folders.retain(|x| x != &p);
+        self.recent_folders.insert(0, p);
+        self.recent_folders.truncate(MAX_RECENT_FOLDERS);
+    }
+}
+
+fn folder_key(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s.into_owned()
+    }
+}
+
+/// Write settings atomically (temp file + rename). Worker thread only.
+pub fn save_blocking(text: &str) -> std::io::Result<()> {
+    let Some(path) = settings_path() else {
+        return Ok(());
+    };
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_toml() {
+        let mut s = Settings::default();
+        s.pinned.push(PathBuf::from("/tmp/x ü 😀"));
+        s.gdrive.letter = "H".into();
+        let t = s.to_toml();
+        let back: Settings = toml::from_str(&t).unwrap();
+        assert_eq!(back, s);
+        // Unknown / missing fields fall back to defaults.
+        let partial: Settings = toml::from_str("show_hidden = true").unwrap();
+        assert!(partial.show_hidden);
+        assert_eq!(partial.columns, default_columns());
+    }
+
+    #[test]
+    fn folder_views_are_capped_lru() {
+        let mut s = Settings::default();
+        for i in 0..(MAX_FOLDER_VIEWS + 20) {
+            s.remember_folder_view(
+                Path::new(&format!("/f{i}")),
+                ViewMode::Grid,
+                SortSpec::default(),
+                GroupBy::None,
+            );
+        }
+        assert_eq!(s.folder_views.len(), MAX_FOLDER_VIEWS);
+        assert!(s.folder_view(Path::new("/f0")).is_none(), "oldest evicted");
+        assert!(s.folder_view(Path::new("/f519")).is_some());
+        // Re-remembering moves to most recent.
+        s.remember_folder_view(
+            Path::new("/f20"),
+            ViewMode::List,
+            SortSpec::default(),
+            GroupBy::Type,
+        );
+        assert_eq!(s.folder_views.last().unwrap().path, "/f20");
+        assert_eq!(
+            s.folder_view(Path::new("/f20")).unwrap().view,
+            ViewMode::List
+        );
+    }
+
+    #[test]
+    fn recents_capped() {
+        let mut s = Settings::default();
+        for i in 0..60 {
+            s.push_recent_file(PathBuf::from(format!("/r{i}")));
+        }
+        s.push_recent_file(PathBuf::from("/r10"));
+        assert_eq!(s.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(s.recent_files[0], PathBuf::from("/r10"));
+    }
+}

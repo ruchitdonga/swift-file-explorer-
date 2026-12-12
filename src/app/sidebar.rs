@@ -1,0 +1,341 @@
+//! Navigation sidebar: Home, Gallery, Quick Access, user folders, drives
+//! (with capacity bars), Recycle Bin.
+
+use super::pane::Location;
+use super::{Action, App, icons};
+use crate::model::Kind;
+use crate::platform::{DriveInfo, DriveKind};
+use crate::util;
+use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
+use std::path::PathBuf;
+
+pub enum SideIcon {
+    Home,
+    Gallery,
+    Folder,
+    Pinned,
+    Drive(DriveKind, bool),
+    Trash,
+    Kind(Kind),
+}
+
+fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
+    match icon {
+        SideIcon::Home => {
+            let c = Color32::from_rgb(0x3B, 0x82, 0xF6);
+            let roof = vec![
+                pos2(r.center().x, r.top() + 1.0),
+                pos2(r.right(), r.center().y),
+                pos2(r.left(), r.center().y),
+            ];
+            p.add(egui::Shape::convex_polygon(roof, c, egui::Stroke::NONE));
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(r.left() + 3.0, r.center().y),
+                    pos2(r.right() - 3.0, r.bottom()),
+                ),
+                CornerRadius::ZERO,
+                c,
+            );
+        }
+        SideIcon::Gallery => {
+            p.rect_filled(
+                r.shrink(1.0),
+                CornerRadius::same(2),
+                Color32::from_rgb(0x3D, 0xA8, 0x6B),
+            );
+            p.circle_filled(pos2(r.left() + 5.0, r.top() + 5.0), 2.0, Color32::WHITE);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(r.left() + 2.0, r.bottom() - 2.0),
+                    pos2(r.center().x, r.center().y),
+                    pos2(r.right() - 2.0, r.bottom() - 2.0),
+                ],
+                Color32::from_rgb(0xE8, 0xF5, 0xE9),
+                egui::Stroke::NONE,
+            ));
+        }
+        SideIcon::Folder => icons::folder(p, r, false),
+        SideIcon::Pinned => {
+            icons::folder(p, r, false);
+            p.circle_filled(
+                pos2(r.right() - 3.0, r.bottom() - 3.0),
+                3.0,
+                ui.visuals().selection.bg_fill,
+            );
+        }
+        SideIcon::Drive(k, g) => icons::drive(p, r, *k, *g),
+        SideIcon::Trash => {
+            let c = ui.visuals().weak_text_color();
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(r.left() + 3.0, r.top() + 4.0),
+                    pos2(r.right() - 3.0, r.bottom()),
+                ),
+                CornerRadius::same(2),
+                c,
+            );
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(r.left() + 1.0, r.top() + 1.0),
+                    pos2(r.right() - 1.0, r.top() + 3.0),
+                ),
+                CornerRadius::ZERO,
+                c,
+            );
+        }
+        SideIcon::Kind(k) => {
+            if *k == Kind::Folder {
+                icons::folder(p, r, false);
+            } else {
+                p.rect_filled(r.shrink(2.0), CornerRadius::same(3), icons::kind_color(*k));
+            }
+        }
+    }
+}
+
+/// One clickable sidebar row.
+fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    let p = ui.painter_at(rect);
+    let v = ui.visuals();
+    if selected {
+        p.rect_filled(
+            rect,
+            CornerRadius::same(4),
+            v.selection.bg_fill.gamma_multiply(0.45),
+        );
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(4), v.widgets.hovered.weak_bg_fill);
+    }
+    let ir = Rect::from_min_size(
+        pos2(rect.left() + 8.0, rect.center().y - 8.0),
+        vec2(16.0, 16.0),
+    );
+    paint_side_icon(&p, ir, &icon, ui);
+    super::view::paint_text(
+        &p,
+        Rect::from_min_max(
+            pos2(ir.right() + 8.0, rect.top()),
+            pos2(rect.right() - 4.0, rect.bottom()),
+        ),
+        label,
+        FontId::proportional(13.5),
+        v.text_color(),
+        false,
+    );
+    resp
+}
+
+fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new(title).small().weak());
+}
+
+impl App {
+    pub(super) fn sidebar(&mut self, ui: &mut Ui) {
+        self.settings.sidebar_width = ui.available_width();
+        let cur = self.pane().loc.clone();
+        let mut nav: Option<Location> = None;
+        let mut unpin: Option<PathBuf> = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add_space(4.0);
+                if item(ui, SideIcon::Home, "Home", cur == Location::Home).clicked() {
+                    nav = Some(Location::Home);
+                }
+                if item(ui, SideIcon::Gallery, "Gallery", cur == Location::Gallery).clicked() {
+                    nav = Some(Location::Gallery);
+                }
+
+                section(ui, "Quick access");
+                for p in self.settings.pinned.clone() {
+                    let label = Location::Folder(p.clone()).title();
+                    let sel = cur.path() == Some(p.as_path());
+                    let r = item(ui, SideIcon::Pinned, &label, sel);
+                    if r.clicked() {
+                        nav = Some(Location::Folder(p.clone()));
+                    }
+                    r.on_hover_text(crate::fs::paths::display(&p))
+                        .context_menu(|ui| {
+                            if ui.button("Unpin from Quick access").clicked() {
+                                unpin = Some(p.clone());
+                                ui.close();
+                            }
+                        });
+                }
+                let u = self.user.clone();
+                let folders = [
+                    ("Desktop", u.desktop, Kind::Folder),
+                    ("Downloads", u.downloads, Kind::Folder),
+                    ("Documents", u.documents, Kind::Folder),
+                    ("Pictures", u.pictures, Kind::Folder),
+                    ("Music", u.music, Kind::Folder),
+                    ("Videos", u.videos, Kind::Folder),
+                ];
+                for (name, path, kind) in folders {
+                    let Some(path) = path else { continue };
+                    let sel = cur.path() == Some(path.as_path());
+                    if item(ui, SideIcon::Kind(kind), name, sel).clicked() {
+                        nav = Some(Location::Folder(path));
+                    }
+                }
+
+                section(ui, "This PC");
+                let drives = self.drives.clone();
+                for d in &drives {
+                    if let Some(loc) = self.drive_item(ui, d, &cur) {
+                        nav = Some(loc);
+                    }
+                }
+
+                ui.add_space(6.0);
+                if item(
+                    ui,
+                    SideIcon::Trash,
+                    "Recycle Bin",
+                    cur == Location::RecycleBin,
+                )
+                .clicked()
+                {
+                    nav = Some(Location::RecycleBin);
+                }
+            });
+        if let Some(p) = unpin {
+            self.settings.pinned.retain(|x| *x != p);
+            self.settings_dirty = true;
+        }
+        if let Some(loc) = nav {
+            self.actions.push(Action::Navigate(loc));
+        }
+    }
+
+    fn drive_item(&mut self, ui: &mut Ui, d: &DriveInfo, cur: &Location) -> Option<Location> {
+        let mut nav = None;
+        let sel = cur.path() == Some(d.root.as_path());
+        let h = if d.has_capacity { 44.0 } else { 26.0 };
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+        let p = ui.painter_at(rect);
+        let v = ui.visuals().clone();
+        if sel {
+            p.rect_filled(
+                rect,
+                CornerRadius::same(4),
+                v.selection.bg_fill.gamma_multiply(0.45),
+            );
+        } else if resp.hovered() {
+            p.rect_filled(rect, CornerRadius::same(4), v.widgets.hovered.weak_bg_fill);
+        }
+        let ir = Rect::from_min_size(pos2(rect.left() + 8.0, rect.top() + 5.0), vec2(16.0, 16.0));
+        icons::drive(&p, ir, d.kind, d.google_drive);
+        let eject_w = if d.ejectable() { 22.0 } else { 0.0 };
+        let text_r = Rect::from_min_max(
+            pos2(ir.right() + 8.0, rect.top() + 2.0),
+            pos2(rect.right() - 6.0 - eject_w, rect.top() + 24.0),
+        );
+        super::view::paint_text(
+            &p,
+            text_r,
+            &d.label,
+            FontId::proportional(13.5),
+            v.text_color(),
+            false,
+        );
+        if d.has_capacity && d.total > 0 {
+            let bar = Rect::from_min_max(
+                pos2(text_r.left(), rect.top() + 25.0),
+                pos2(rect.right() - 8.0, rect.top() + 30.0),
+            );
+            p.rect_filled(bar, CornerRadius::same(2), v.widgets.inactive.bg_fill);
+            let used = Rect::from_min_max(
+                bar.min,
+                pos2(bar.left() + bar.width() * d.used_fraction(), bar.bottom()),
+            );
+            let col = if d.low_space() {
+                Color32::from_rgb(0xDC, 0x26, 0x26)
+            } else {
+                Color32::from_rgb(0x25, 0x63, 0xEB)
+            };
+            p.rect_filled(used, CornerRadius::same(2), col);
+            let txt = format!(
+                "{} free of {}",
+                util::fmt_size(d.free),
+                util::fmt_size(d.total)
+            );
+            super::view::paint_text(
+                &p,
+                Rect::from_min_max(
+                    pos2(text_r.left(), rect.top() + 31.0),
+                    pos2(rect.right() - 6.0, rect.bottom()),
+                ),
+                &txt,
+                FontId::proportional(11.0),
+                if d.low_space() {
+                    col
+                } else {
+                    v.weak_text_color()
+                },
+                false,
+            );
+        }
+        let mut ejected = false;
+        if d.ejectable() {
+            let er = Rect::from_center_size(
+                pos2(rect.right() - 16.0, rect.top() + 13.0),
+                vec2(20.0, 20.0),
+            );
+            let eresp = ui.interact(er, ui.scope_id().with(("eject", &d.root)), Sense::click());
+            let c = if eresp.hovered() {
+                v.strong_text_color()
+            } else {
+                v.weak_text_color()
+            };
+            let tri = vec![
+                pos2(er.center().x, er.top() + 4.0),
+                pos2(er.right() - 4.0, er.center().y + 2.0),
+                pos2(er.left() + 4.0, er.center().y + 2.0),
+            ];
+            p.add(egui::Shape::convex_polygon(tri, c, egui::Stroke::NONE));
+            p.rect_filled(
+                Rect::from_min_max(
+                    pos2(er.left() + 4.0, er.center().y + 4.0),
+                    pos2(er.right() - 4.0, er.center().y + 6.0),
+                ),
+                CornerRadius::ZERO,
+                c,
+            );
+            if eresp.on_hover_text("Eject").clicked() {
+                ejected = true;
+                self.eject(d.root.clone());
+            }
+        }
+        if resp.clicked() && !ejected {
+            nav = Some(Location::Folder(d.root.clone()));
+        }
+        resp.on_hover_text(format!("{} ({})", crate::fs::paths::display(&d.root), d.fs));
+        nav
+    }
+
+    /// Eject a removable drive / unmount an image, on a worker.
+    pub(super) fn eject(&mut self, root: PathBuf) {
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("eject".into())
+            .spawn(move || {
+                let r = crate::platform::eject(&root);
+                let msg = match r {
+                    Ok(()) => (
+                        super::ToastKind::Info,
+                        format!("Ejected {}", crate::fs::paths::display(&root)),
+                    ),
+                    Err(e) => (
+                        super::ToastKind::Error,
+                        format!("Could not eject {}: {e}", crate::fs::paths::display(&root)),
+                    ),
+                };
+                out.send(super::Msg::Toast(msg.0, msg.1));
+            });
+    }
+}

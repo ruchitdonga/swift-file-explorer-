@@ -1,0 +1,797 @@
+//! The egui application: tabs, panes, sidebar, toolbar, status bar.
+//! The UI thread never touches the disk; it only drains worker messages.
+
+mod icons;
+mod pane;
+mod sidebar;
+mod toolbar;
+mod view;
+
+use crate::fs::list::ListEvent;
+use crate::msg::{self, Outbox};
+use crate::platform::{self, DriveInfo, UserFolders};
+use crate::settings::{Settings, Theme};
+use crossbeam_channel::Receiver;
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Ui};
+use pane::{Location, Pane};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Messages from workers to the UI thread.
+pub enum Msg {
+    List {
+        pane: u64,
+        generation: u64,
+        ev: ListEvent,
+    },
+    Sorted {
+        pane: u64,
+        generation: u64,
+        order: Vec<u32>,
+    },
+    Drives(Vec<DriveInfo>),
+    Capacity {
+        root: PathBuf,
+        total: u64,
+        free: u64,
+    },
+    UserFolders(UserFolders),
+    Completion {
+        generation: u64,
+        input: String,
+        candidates: Vec<(String, bool)>,
+    },
+    Toast(ToastKind, String),
+    /// A worker finished something that changed `dir`: refresh panes showing it.
+    Changed(Vec<PathBuf>),
+    /// Path bar resolved a typed folder / file.
+    GoTo(PathBuf),
+    OpenPath(PathBuf),
+}
+
+/// Things views ask the app to do after drawing.
+pub enum Action {
+    SortBy(crate::model::SortKey),
+    OpenEntry {
+        pane: u64,
+        idx: u32,
+    },
+    OpenInNewTab {
+        pane: u64,
+        idx: u32,
+    },
+    ContextMenu {
+        pane: u64,
+        pos: Pos2,
+        on_item: bool,
+    },
+    StartDrag {
+        pane: u64,
+    },
+    DropZone {
+        pane: u64,
+        rect: Rect,
+        idx: Option<u32>,
+    },
+    RenameEditor {
+        pane: u64,
+        rect: Rect,
+    },
+    Navigate(Location),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToastKind {
+    Info,
+    Error,
+}
+
+pub struct Toast {
+    kind: ToastKind,
+    text: String,
+    at: Instant,
+}
+
+pub struct Tab {
+    panes: Vec<Pane>,
+    focus: usize,
+}
+
+impl Tab {
+    fn pane(&self) -> &Pane {
+        &self.panes[self.focus.min(self.panes.len() - 1)]
+    }
+    fn pane_mut(&mut self) -> &mut Pane {
+        let f = self.focus.min(self.panes.len() - 1);
+        &mut self.panes[f]
+    }
+}
+
+#[derive(Default)]
+struct PathBar {
+    editing: bool,
+    text: String,
+    /// Tab presses since the last edit (cycling through completions).
+    cycle: usize,
+    generation: u64,
+    request_focus: bool,
+    select_all: bool,
+    /// Input that produced the last full-match completion (for cycling).
+    base: Option<String>,
+    last: String,
+}
+
+pub struct Options {
+    pub start: Option<PathBuf>,
+    pub bench_startup: bool,
+    pub t0: Instant,
+}
+
+pub struct App {
+    settings: Settings,
+    settings_dirty: bool,
+    last_save: Instant,
+    out: Outbox<Msg>,
+    rx: Receiver<Msg>,
+    tabs: Vec<Tab>,
+    active: usize,
+    next_pane_id: u64,
+    drives: Vec<DriveInfo>,
+    user: UserFolders,
+    toasts: Vec<Toast>,
+    pathbar: PathBar,
+    actions: Vec<Action>,
+    opts: Options,
+    frames: u64,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, opts: Options) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        apply_style(&ctx, &settings);
+        let (out, rx) = msg::channel(Some(ctx.clone()));
+        spawn_drive_watcher(out.clone());
+        {
+            let out = out.clone();
+            let _ = std::thread::Builder::new()
+                .name("user-dirs".into())
+                .spawn(move || out.send(Msg::UserFolders(platform::user_folders())));
+        }
+        let home = directories::BaseDirs::new()
+            .map(|b| b.home_dir().to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let mut app = Self {
+            settings,
+            settings_dirty: false,
+            last_save: Instant::now(),
+            out,
+            rx,
+            tabs: Vec::new(),
+            active: 0,
+            next_pane_id: 1,
+            drives: Vec::new(),
+            user: UserFolders::default(),
+            toasts: Vec::new(),
+            pathbar: PathBar::default(),
+            actions: Vec::new(),
+            opts,
+            frames: 0,
+        };
+        let mut start_tabs: Vec<Location> = Vec::new();
+        if let Some(p) = app.opts.start.clone() {
+            start_tabs.push(Location::Folder(p));
+        } else if !app.settings.tabs.is_empty() {
+            start_tabs.extend(app.settings.tabs.iter().cloned().map(Location::Folder));
+            app.active = app.settings.active_tab.min(start_tabs.len() - 1);
+        } else if let Some(p) = app.settings.last_folder.clone() {
+            start_tabs.push(Location::Folder(p));
+        } else {
+            start_tabs.push(Location::Folder(home));
+        }
+        for loc in start_tabs {
+            app.open_tab(loc, false);
+        }
+        app.active = app.active.min(app.tabs.len() - 1);
+        app
+    }
+
+    fn new_pane(&mut self, loc: Location) -> Pane {
+        let id = self.next_pane_id;
+        self.next_pane_id += 1;
+        let mut p = Pane::new(id, loc.clone(), &self.settings);
+        let cloud = self.is_cloud_location(&loc);
+        p.navigate(loc, false, &self.out, &self.settings, cloud);
+        p
+    }
+
+    fn open_tab(&mut self, loc: Location, activate: bool) {
+        let p = self.new_pane(loc);
+        self.tabs.push(Tab {
+            panes: vec![p],
+            focus: 0,
+        });
+        if activate {
+            self.active = self.tabs.len() - 1;
+        }
+    }
+
+    fn close_tab(&mut self, i: usize) {
+        if self.tabs.len() <= 1 || i >= self.tabs.len() {
+            return;
+        }
+        let mut t = self.tabs.remove(i);
+        for p in &mut t.panes {
+            p.release();
+        }
+        if self.active >= self.tabs.len() || self.active > i {
+            self.active = self.active.saturating_sub(1);
+        }
+    }
+
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    fn pane(&self) -> &Pane {
+        self.tab().pane()
+    }
+
+    fn pane_mut(&mut self) -> &mut Pane {
+        let a = self.active;
+        self.tabs[a].pane_mut()
+    }
+
+    fn pane_by_id(&mut self, id: u64) -> Option<&mut Pane> {
+        self.tabs
+            .iter_mut()
+            .flat_map(|t| t.panes.iter_mut())
+            .find(|p| p.id == id)
+    }
+
+    /// Is this location on a cloud volume whose files must never be read
+    /// implicitly (Google Drive virtual drive / rclone mount)?
+    fn is_cloud_location(&self, loc: &Location) -> bool {
+        let Some(p) = loc.path() else { return false };
+        self.drives
+            .iter()
+            .filter(|d| d.kind == platform::DriveKind::Cloud && d.root.as_os_str().len() > 1)
+            .any(|d| crate::fs::paths::is_within(p, &d.root))
+    }
+
+    fn navigate(&mut self, loc: Location) {
+        let cloud = self.is_cloud_location(&loc);
+        if let Some(p) = loc.path() {
+            self.settings.push_recent_folder(p.to_path_buf());
+            self.settings_dirty = true;
+        }
+        self.pathbar.editing = false;
+        let (out, settings) = (self.out.clone(), &self.settings);
+        let a = self.active;
+        self.tabs[a]
+            .pane_mut()
+            .navigate(loc, true, &out, settings, cloud);
+    }
+
+    fn go_back(&mut self) {
+        let drives = self.drives.clone();
+        let out = self.out.clone();
+        let a = self.active;
+        let settings = &self.settings;
+        self.tabs[a]
+            .pane_mut()
+            .go_back(&out, settings, |l| cloud_of(&drives, l));
+    }
+
+    fn go_forward(&mut self) {
+        let drives = self.drives.clone();
+        let out = self.out.clone();
+        let a = self.active;
+        let settings = &self.settings;
+        self.tabs[a]
+            .pane_mut()
+            .go_forward(&out, settings, |l| cloud_of(&drives, l));
+    }
+
+    fn go_up(&mut self) {
+        let drives = self.drives.clone();
+        let out = self.out.clone();
+        let a = self.active;
+        let settings = &self.settings;
+        self.tabs[a]
+            .pane_mut()
+            .go_up(&out, settings, |l| cloud_of(&drives, l));
+    }
+
+    fn refresh(&mut self) {
+        let out = self.out.clone();
+        self.pane_mut().reload(&out, true);
+    }
+
+    pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
+        let text = text.into();
+        if self.toasts.iter().any(|t| t.text == text) {
+            return;
+        }
+        self.toasts.push(Toast {
+            kind,
+            text,
+            at: Instant::now(),
+        });
+        if self.toasts.len() > 5 {
+            self.toasts.remove(0);
+        }
+    }
+
+    fn pump(&mut self) {
+        let mut changed: Vec<PathBuf> = Vec::new();
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::List {
+                    pane,
+                    generation,
+                    ev,
+                } => {
+                    let out = self.out.clone();
+                    if let Some(p) = self.pane_by_id(pane) {
+                        p.on_list(generation, ev, &out);
+                    }
+                }
+                Msg::Sorted {
+                    pane,
+                    generation,
+                    order,
+                } => {
+                    if let Some(p) = self.pane_by_id(pane) {
+                        p.on_sorted(generation, order);
+                    }
+                }
+                Msg::Drives(d) => self.merge_drives(d),
+                Msg::Capacity { root, total, free } => {
+                    if let Some(d) = self.drives.iter_mut().find(|d| d.root == root) {
+                        d.total = total;
+                        d.free = free;
+                        d.has_capacity = true;
+                    }
+                }
+                Msg::UserFolders(u) => self.user = u,
+                Msg::Completion {
+                    generation,
+                    input,
+                    candidates,
+                } => {
+                    if generation == self.pathbar.generation
+                        && self.pathbar.editing
+                        && let Some((t, full)) =
+                            crate::fs::paths::complete(&input, &candidates, self.pathbar.cycle)
+                    {
+                        self.pathbar.base = full.then_some(input);
+                        self.pathbar.last = t.clone();
+                        self.pathbar.text = t;
+                        self.pathbar.request_focus = true;
+                    }
+                }
+                Msg::Toast(k, t) => self.toast(k, t),
+                Msg::Changed(dirs) => changed.extend(dirs),
+                Msg::GoTo(p) => self.navigate(Location::Folder(p)),
+                Msg::OpenPath(p) => self.open_file(p),
+            }
+        }
+        if !changed.is_empty() {
+            self.refresh_dirs(&changed);
+        }
+    }
+
+    /// Refresh every pane showing one of `dirs`.
+    fn refresh_dirs(&mut self, dirs: &[PathBuf]) {
+        let out = self.out.clone();
+        for t in &mut self.tabs {
+            for p in &mut t.panes {
+                if let Some(path) = p.path()
+                    && dirs.iter().any(|d| crate::fs::paths::same_path(d, path))
+                {
+                    p.reload(&out, true);
+                }
+            }
+        }
+    }
+
+    fn merge_drives(&mut self, mut d: Vec<DriveInfo>) {
+        for nd in &mut d {
+            if let Some(old) = self.drives.iter().find(|o| o.root == nd.root) {
+                nd.total = old.total;
+                nd.free = old.free;
+                nd.has_capacity = old.has_capacity;
+            }
+        }
+        self.drives = d;
+    }
+
+    fn handle_actions(&mut self, ctx: &egui::Context) {
+        let actions = std::mem::take(&mut self.actions);
+        for a in actions {
+            match a {
+                Action::SortBy(k) => {
+                    let out = self.out.clone();
+                    let p = self.pane_mut();
+                    if p.sort.key == k {
+                        p.sort.ascending = !p.sort.ascending;
+                    } else {
+                        p.sort.key = k;
+                        p.sort.ascending = !matches!(
+                            k,
+                            crate::model::SortKey::Modified
+                                | crate::model::SortKey::Size
+                                | crate::model::SortKey::Created
+                        );
+                    }
+                    p.resort(&out);
+                    self.remember_view();
+                }
+                Action::OpenEntry { pane, idx } => self.open_entry(pane, idx),
+                Action::OpenInNewTab { pane, idx } => {
+                    let path = self.pane_by_id(pane).and_then(|p| p.list.path_of(idx));
+                    if let Some(path) = path {
+                        self.open_tab(Location::Folder(path), false);
+                    }
+                }
+                Action::Navigate(loc) => self.navigate(loc),
+                Action::ContextMenu { .. }
+                | Action::StartDrag { .. }
+                | Action::DropZone { .. }
+                | Action::RenameEditor { .. } => {}
+            }
+        }
+        let _ = ctx;
+    }
+
+    /// Remember the focused pane's view settings for its folder.
+    fn remember_view(&mut self) {
+        let (path, view, sort, group) = {
+            let p = self.pane();
+            let Some(path) = p.path() else { return };
+            (path.to_path_buf(), p.view, p.sort, p.group)
+        };
+        self.settings.remember_folder_view(&path, view, sort, group);
+        self.settings_dirty = true;
+    }
+
+    fn open_entry(&mut self, pane: u64, idx: u32) {
+        let Some(p) = self.pane_by_id(pane) else {
+            return;
+        };
+        let Some(e) = p.list.entries.get(idx as usize) else {
+            return;
+        };
+        let is_dir = e.is_dir();
+        let Some(path) = p.list.path_of(idx) else {
+            return;
+        };
+        if is_dir {
+            self.navigate(Location::Folder(path));
+        } else {
+            self.open_file(path);
+        }
+    }
+
+    /// Open a file in its default app (on a worker: never blocks the UI).
+    fn open_file(&mut self, path: PathBuf) {
+        self.settings.push_recent_file(path.clone());
+        self.settings_dirty = true;
+        let out = self.out.clone();
+        let _ = std::thread::Builder::new()
+            .name("open".into())
+            .spawn(move || {
+                if let Err(e) = opener::open(&path) {
+                    out.send(Msg::Toast(
+                        ToastKind::Error,
+                        format!("Could not open {}: {e}", crate::fs::paths::display(&path)),
+                    ));
+                }
+            });
+    }
+
+    fn save_settings(&mut self, force: bool) {
+        if !self.settings_dirty && !force {
+            return;
+        }
+        self.capture_session();
+        let text = self.settings.to_toml();
+        self.settings_dirty = false;
+        self.last_save = Instant::now();
+        if force {
+            let _ = crate::settings::save_blocking(&text);
+        } else {
+            let out = self.out.clone();
+            let _ = std::thread::Builder::new()
+                .name("save".into())
+                .spawn(move || {
+                    if let Err(e) = crate::settings::save_blocking(&text) {
+                        out.send(Msg::Toast(
+                            ToastKind::Error,
+                            format!("Could not save settings: {e}"),
+                        ));
+                    }
+                });
+        }
+    }
+
+    fn capture_session(&mut self) {
+        self.settings.tabs = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.pane().path().map(Path::to_path_buf))
+            .collect();
+        self.settings.active_tab = self.active;
+        self.settings.last_folder = self.pane().path().map(Path::to_path_buf);
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        let p = self.tab().pane();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let n = p
+                .rows
+                .iter()
+                .filter(|r| matches!(r, crate::model::Row::Item(_)))
+                .count();
+            ui.label(format!("{} items", crate::util::fmt_count(n)));
+            if !p.sel.is_empty() {
+                let (bytes, files) = p.selected_size();
+                let mut s = format!("{} selected", crate::util::fmt_count(p.sel.len()));
+                if files > 0 {
+                    s.push_str(&format!("  {}", crate::util::fmt_size(bytes)));
+                }
+                ui.label(s);
+            }
+            if p.loading {
+                ui.add(egui::Spinner::new().size(12.0));
+                ui.label(if p.is_slow() {
+                    "Waiting for slow drive…"
+                } else {
+                    "Loading…"
+                });
+            } else if let Some(ms) = p.load_ms {
+                ui.weak(format!("listed in {ms} ms"));
+            }
+        });
+    }
+
+    fn central(&mut self, ui: &mut Ui) {
+        let a = self.active;
+        let n = self.tabs[a].panes.len();
+        let full = ui.available_rect_before_wrap();
+        let w = (full.width() - (n as f32 - 1.0) * 6.0) / n as f32;
+        for i in 0..n {
+            let r = Rect::from_min_size(
+                egui::pos2(full.left() + i as f32 * (w + 6.0), full.top()),
+                egui::vec2(w, full.height()),
+            );
+            let focused = self.tabs[a].focus == i;
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("pane", i)));
+            if n > 1 && focused {
+                child.painter().rect_stroke(
+                    r,
+                    CornerRadius::same(4),
+                    egui::Stroke::new(1.5, child.visuals().selection.bg_fill.gamma_multiply(0.6)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            // Clicking anywhere in a pane focuses it.
+            if child.ui_contains_pointer() && child.input(|i| i.pointer.any_pressed()) {
+                self.tabs[a].focus = i;
+            }
+            self.pane_ui(&mut child, a, i, focused || n == 1);
+        }
+    }
+
+    fn pane_ui(&mut self, ui: &mut Ui, tab: usize, idx: usize, focused: bool) {
+        let show_hidden = self.settings.show_hidden;
+        let show_ext = self.settings.show_extensions;
+        let pane = &mut self.tabs[tab].panes[idx];
+        pane.rebuild_rows(show_hidden);
+        match pane.loc.clone() {
+            Location::Folder(_) => {
+                let type_name =
+                    |e: &crate::model::Entry| crate::model::type_name(&e.name, e.is_dir());
+                let mut meta_text = |_: &Pane, _: u32, _: crate::settings::Column| None;
+                let mut draw_icon = |_: &egui::Painter, _: Rect, _: &Pane, _: u32, _: bool| false;
+                let cut = |_: &Pane, _: u32| false;
+                let mut cx = view::ViewCtx {
+                    columns: &mut self.settings.columns,
+                    show_ext,
+                    focused,
+                    is_search: false,
+                    type_name: &type_name,
+                    meta_text: &mut meta_text,
+                    draw_icon: &mut draw_icon,
+                    renaming: None,
+                    cut: &cut,
+                };
+                view::show(ui, pane, &mut cx, &mut self.actions);
+            }
+            Location::Home => self.home_ui(ui),
+            Location::Gallery | Location::RecycleBin => {
+                ui.centered_and_justified(|ui| ui.weak("Coming soon"));
+            }
+        }
+    }
+
+    fn home_ui(&mut self, ui: &mut Ui) {
+        ui.heading("Home");
+        ui.add_space(8.0);
+        ui.label("Quick access");
+        let pinned: Vec<PathBuf> = self.settings.pinned.clone();
+        for p in pinned {
+            if ui.link(crate::fs::paths::display(&p)).clicked() {
+                self.actions.push(Action::Navigate(Location::Folder(p)));
+            }
+        }
+    }
+
+    fn toasts_ui(&mut self, ctx: &egui::Context) {
+        self.toasts.retain(|t| {
+            t.at.elapsed()
+                < Duration::from_secs(match t.kind {
+                    ToastKind::Info => 5,
+                    ToastKind::Error => 10,
+                })
+        });
+        if self.toasts.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(500));
+        let mut dismiss = None;
+        egui::Area::new(egui::Id::unique("toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -36.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                for (i, t) in self.toasts.iter().enumerate() {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_max_width(380.0);
+                        ui.horizontal(|ui| {
+                            let c = match t.kind {
+                                ToastKind::Info => Color32::from_rgb(0x3B, 0x82, 0xF6),
+                                ToastKind::Error => Color32::from_rgb(0xEF, 0x44, 0x44),
+                            };
+                            let (r, _) =
+                                ui.allocate_exact_size(egui::vec2(4.0, 18.0), egui::Sense::hover());
+                            ui.painter().rect_filled(r, CornerRadius::same(2), c);
+                            ui.label(&t.text);
+                            if ui.small_button("✕").clicked() {
+                                dismiss = Some(i);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        if let Some(i) = dismiss {
+            self.toasts.remove(i);
+        }
+    }
+}
+
+fn cloud_of(drives: &[DriveInfo], loc: &Location) -> bool {
+    let Some(p) = loc.path() else { return false };
+    drives
+        .iter()
+        .filter(|d| d.kind == platform::DriveKind::Cloud && d.root.as_os_str().len() > 1)
+        .any(|d| crate::fs::paths::is_within(p, &d.root))
+}
+
+pub fn apply_style(ctx: &egui::Context, s: &Settings) {
+    ctx.set_theme(match s.theme {
+        Theme::Dark => egui::ThemePreference::Dark,
+        Theme::Light => egui::ThemePreference::Light,
+        Theme::System => egui::ThemePreference::System,
+    });
+    ctx.set_zoom_factor(s.ui_scale);
+    ctx.all_styles_mut(|style| {
+        style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        style.spacing.button_padding = egui::vec2(6.0, 3.0);
+        style.interaction.tooltip_delay = 0.4;
+        for (ts, font) in style.text_styles.iter_mut() {
+            match ts {
+                egui::TextStyle::Body | egui::TextStyle::Button => font.size = 13.5,
+                egui::TextStyle::Small => font.size = 11.0,
+                egui::TextStyle::Heading => font.size = 20.0,
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Background thread: enumerate drives every few seconds and fetch
+/// capacities on per-drive threads (a dead network drive can't block the
+/// others or the UI).
+fn spawn_drive_watcher(out: Outbox<Msg>) {
+    let _ = std::thread::Builder::new()
+        .name("drives".into())
+        .spawn(move || {
+            use std::collections::HashMap;
+            use std::sync::{Arc, Mutex};
+            let in_flight: Arc<Mutex<HashMap<PathBuf, Instant>>> = Arc::default();
+            let mut last: Vec<DriveInfo> = Vec::new();
+            let mut last_cap = Instant::now() - Duration::from_secs(3600);
+            loop {
+                let drives = platform::list_drives();
+                let changed = drives != last;
+                if changed && !out.send(Msg::Drives(drives.clone())) {
+                    return;
+                }
+                if changed || last_cap.elapsed() > Duration::from_secs(20) {
+                    last_cap = Instant::now();
+                    for d in &drives {
+                        let root = d.root.clone();
+                        {
+                            let Ok(mut f) = in_flight.lock() else { return };
+                            if f.get(&root)
+                                .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+                            {
+                                continue;
+                            }
+                            f.insert(root.clone(), Instant::now());
+                        }
+                        let out = out.clone();
+                        let in_flight = in_flight.clone();
+                        let _ =
+                            std::thread::Builder::new()
+                                .name("capacity".into())
+                                .spawn(move || {
+                                    let cap = platform::capacity(&root);
+                                    if let Ok(mut f) = in_flight.lock() {
+                                        f.remove(&root);
+                                    }
+                                    if let Some((total, free)) = cap {
+                                        out.send(Msg::Capacity { root, total, free });
+                                    }
+                                });
+                    }
+                }
+                last = drives;
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.frames += 1;
+        if self.opts.bench_startup && self.frames == 2 {
+            // First frame has been presented: report and quit.
+            println!(
+                "FIRST_FRAME_MS {:.1}",
+                self.opts.t0.elapsed().as_secs_f64() * 1000.0
+            );
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        self.pump();
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            self.tab_bar(ui);
+            self.toolbar(ui);
+        });
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("sidebar")
+            .resizable(true)
+            .default_size(self.settings.sidebar_width)
+            .size_range(140.0..=480.0)
+            .show(ui, |ui| self.sidebar(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.central(ui));
+        self.toasts_ui(&ctx);
+        self.handle_actions(&ctx);
+        if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {
+            self.save_settings(false);
+        }
+        // Keep the slow-drive spinner animating.
+        if self.tabs.iter().any(|t| t.panes.iter().any(|p| p.loading)) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if !self.opts.bench_startup {
+            self.save_settings(true);
+        }
+    }
+}
