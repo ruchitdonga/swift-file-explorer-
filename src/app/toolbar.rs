@@ -111,12 +111,57 @@ impl App {
             if glyph_button(ui, Glyph::Refresh, true, "Refresh (F5)").clicked() {
                 self.refresh();
             }
-            let search_w = 260.0_f32.min(ui.available_width() * 0.35);
-            let path_w = (ui.available_width() - search_w - 12.0).max(100.0);
+            let search_w = 260.0_f32.min(ui.available_width() * 0.30);
+            let right_w = 5.0 * 34.0 + 12.0;
+            let path_w = (ui.available_width() - search_w - right_w - 12.0).max(100.0);
             ui.allocate_ui(vec2(path_w, 28.0), |ui| self.path_bar(ui));
             ui.allocate_ui(vec2(search_w, 28.0), |ui| self.search_box(ui));
+            ui.add_space(4.0);
+            use crate::settings::ViewMode;
+            let view = self.pane().view;
+            for (g, v, tip) in [
+                (Glyph::Details, ViewMode::Details, "Details (Ctrl+Shift+6)"),
+                (Glyph::List, ViewMode::List, "List (Ctrl+Shift+5)"),
+                (
+                    Glyph::Grid,
+                    ViewMode::Grid,
+                    "Grid with thumbnails (Ctrl+Shift+2)",
+                ),
+            ] {
+                let r = glyph_button(ui, g, true, tip);
+                if view == v {
+                    ui.painter().rect_stroke(
+                        r.rect,
+                        egui::CornerRadius::same(4),
+                        ui.visuals().selection.stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if r.clicked() {
+                    self.set_view(v);
+                }
+            }
+            if glyph_button(ui, Glyph::Preview, true, "Preview pane (Alt+P)").clicked() {
+                self.toggle_preview();
+            }
+            if glyph_button(ui, Glyph::Dual, true, "Dual pane (F3)").clicked() {
+                self.toggle_dual();
+            }
         });
         ui.add_space(2.0);
+    }
+
+    pub(super) fn set_view(&mut self, v: crate::settings::ViewMode) {
+        let p = self.pane_mut();
+        if p.view != v {
+            p.view = v;
+            p.rows_dirty = true;
+            if let Some(c) = p.cursor {
+                p.scroll_to_row = Some(c);
+            }
+            self.thumbs.clear_queue();
+            self.remember_view();
+        }
     }
 
     pub(super) fn begin_path_edit(&mut self) {

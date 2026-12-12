@@ -1,0 +1,349 @@
+//! Zip extract / compress on worker threads, with progress and cancel.
+//! Entries that would land outside the target folder ("zip slip") are
+//! refused.
+
+use crate::fs::ops::{OpResult, Progress, Undo};
+use crate::fs::paths::{describe_io_error, unique_path};
+use crate::jobs::Cancel;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+}
+
+fn copy_with_progress(
+    r: &mut dyn Read,
+    w: &mut dyn Write,
+    p: &Progress,
+    cancel: &Cancel,
+) -> io::Result<()> {
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        while p.paused.load(Ordering::Relaxed) && !cancel.is_cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        w.write_all(&buf[..n])?;
+        p.done_bytes.fetch_add(n as u64, Ordering::Relaxed);
+    }
+}
+
+/// Extract `zip` into a new folder next to it named after the archive
+/// ("photos.zip" -> "photos/", or "photos (2)/" if taken).
+pub fn extract(zip: &Path, progress: &Progress, cancel: &Cancel) -> OpResult {
+    let mut res = OpResult::default();
+    let Some(parent) = zip.parent() else {
+        return res;
+    };
+    let stem = zip
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Extracted".into());
+    // An archive holding one top folder extracts as that folder (no
+    // "photos/photos" nesting).
+    let root = single_root(zip);
+    let dest = unique_path(parent, root.as_deref().unwrap_or(&stem));
+    res.changed = vec![parent.to_path_buf()];
+    match extract_into(zip, &dest, root.is_some(), progress, cancel) {
+        Ok(()) => {
+            res.undo = Some(Undo::Copy(vec![dest.clone()]));
+            res.created = vec![dest];
+        }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dest);
+            if e.kind() == io::ErrorKind::Interrupted {
+                res.cancelled = true;
+            } else {
+                res.errors.push(format!(
+                    "Could not extract {}: {}",
+                    crate::fs::paths::display(zip),
+                    e
+                ));
+            }
+        }
+    }
+    res
+}
+
+/// The one top-level folder all entries live in, if there is one.
+fn single_root(zip: &Path) -> Option<String> {
+    let f = fs::File::open(crate::fs::paths::long_path(zip)).ok()?;
+    let mut ar = zip::ZipArchive::new(io::BufReader::new(f)).ok()?;
+    let mut root: Option<String> = None;
+    for i in 0..ar.len() {
+        let e = ar.by_index_raw(i).ok()?;
+        let path = e.enclosed_name()?;
+        let mut comps = path.components();
+        let first = comps.next()?.as_os_str().to_string_lossy().into_owned();
+        // A file at the top level means there is no single root folder.
+        if comps.next().is_none() && !e.is_dir() {
+            return None;
+        }
+        match &root {
+            Some(r) if *r != first => return None,
+            Some(_) => {}
+            None => root = Some(first),
+        }
+    }
+    root
+}
+
+pub fn extract_into(
+    zip: &Path,
+    dest: &Path,
+    strip_root: bool,
+    p: &Progress,
+    cancel: &Cancel,
+) -> io::Result<()> {
+    let f = fs::File::open(crate::fs::paths::long_path(zip))?;
+    let mut ar = zip::ZipArchive::new(io::BufReader::new(f)).map_err(io::Error::other)?;
+    let mut total = 0u64;
+    for i in 0..ar.len() {
+        if let Ok(e) = ar.by_index_raw(i) {
+            total += e.size();
+        }
+    }
+    p.total_bytes.store(total, Ordering::Relaxed);
+    p.total_files.store(ar.len() as u64, Ordering::Relaxed);
+    fs::create_dir_all(dest)?;
+    for i in 0..ar.len() {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let mut e = ar.by_index(i).map_err(io::Error::other)?;
+        let Some(rel) = e.enclosed_name() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unsafe path in archive: {}", e.name().unwrap_or_default()),
+            ));
+        };
+        let rel = if strip_root {
+            rel.components().skip(1).collect::<PathBuf>()
+        } else {
+            rel
+        };
+        let out = dest.join(rel);
+        if let Ok(mut c) = p.current.lock() {
+            *c = e.name().map(|n| n.into_owned()).unwrap_or_default();
+        }
+        if e.is_dir() {
+            fs::create_dir_all(crate::fs::paths::long_path(&out))?;
+        } else {
+            if let Some(d) = out.parent() {
+                fs::create_dir_all(crate::fs::paths::long_path(d))?;
+            }
+            let mut w = fs::File::create(crate::fs::paths::long_path(&out))?;
+            copy_with_progress(&mut e, &mut w, p, cancel)?;
+            if let Some(t) = e.last_modified().and_then(zip_time_to_system) {
+                let _ = w.set_modified(t);
+            }
+        }
+        p.done_files.fetch_add(1, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+fn zip_time_to_system(t: zip::DateTime) -> Option<std::time::SystemTime> {
+    let days = crate::util::days_from_civil(t.year() as i64, t.month() as u32, t.day() as u32);
+    let secs = days * 86400 + t.hour() as i64 * 3600 + t.minute() as i64 * 60 + t.second() as i64;
+    // Zip times are local time.
+    let secs = secs - crate::util::local_offset_secs(secs);
+    (secs >= 0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64))
+}
+
+fn system_to_zip_time(md: &fs::Metadata) -> Option<zip::DateTime> {
+    let t = crate::util::to_local(crate::fs::list::mtime_of(md));
+    zip::DateTime::from_date_and_time(
+        u16::try_from(t.year).ok()?,
+        t.month as u8,
+        t.day as u8,
+        t.hour as u8,
+        t.minute as u8,
+        t.second as u8,
+    )
+    .ok()
+}
+
+/// Compress `paths` into `<first name>.zip` (or "Archive.zip" for several)
+/// in their parent folder.
+pub fn compress(paths: &[PathBuf], progress: &Progress, cancel: &Cancel) -> OpResult {
+    let mut res = OpResult::default();
+    let Some(parent) = paths.first().and_then(|p| p.parent()) else {
+        return res;
+    };
+    let name = if paths.len() == 1 {
+        let n = paths[0]
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let base = if paths[0].is_dir() {
+            n
+        } else {
+            crate::model::stem_of(&n).to_string()
+        };
+        format!("{base}.zip")
+    } else {
+        "Archive.zip".to_string()
+    };
+    let dest = unique_path(parent, &name);
+    res.changed = vec![parent.to_path_buf()];
+    match compress_into(paths, &dest, progress, cancel) {
+        Ok(()) => {
+            res.undo = Some(Undo::Copy(vec![dest.clone()]));
+            res.created = vec![dest];
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&dest);
+            if e.kind() == io::ErrorKind::Interrupted {
+                res.cancelled = true;
+            } else {
+                res.errors.push(describe_io_error(&e, &dest));
+            }
+        }
+    }
+    res
+}
+
+pub fn compress_into(
+    paths: &[PathBuf],
+    dest: &Path,
+    p: &Progress,
+    cancel: &Cancel,
+) -> io::Result<()> {
+    // Collect files first (for the progress total).
+    let mut files: Vec<(PathBuf, String, bool)> = Vec::new();
+    for top in paths {
+        let Some(base) = top.parent() else { continue };
+        let mut stack = vec![top.clone()];
+        while let Some(cur) = stack.pop() {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            let md = cur.symlink_metadata()?;
+            let rel = cur
+                .strip_prefix(base)
+                .unwrap_or(&cur)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if md.is_dir() {
+                files.push((cur.clone(), format!("{rel}/"), true));
+                for e in fs::read_dir(&cur)?.flatten() {
+                    stack.push(e.path());
+                }
+            } else if md.is_file() {
+                p.total_bytes.fetch_add(md.len(), Ordering::Relaxed);
+                p.total_files.fetch_add(1, Ordering::Relaxed);
+                files.push((cur, rel, false));
+            }
+        }
+    }
+    let out = fs::File::create(crate::fs::paths::long_path(dest))?;
+    let mut zw = zip::ZipWriter::new(io::BufWriter::new(out));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(true);
+    for (path, rel, is_dir) in files {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let opts = match path
+            .symlink_metadata()
+            .ok()
+            .and_then(|m| system_to_zip_time(&m))
+        {
+            Some(t) => opts.last_modified_time(t),
+            None => opts,
+        };
+        if is_dir {
+            zw.add_directory(rel, opts).map_err(io::Error::other)?;
+            continue;
+        }
+        if let Ok(mut c) = p.current.lock() {
+            *c = rel.clone();
+        }
+        zw.start_file(rel, opts).map_err(io::Error::other)?;
+        let mut r = fs::File::open(crate::fs::paths::long_path(&path))?;
+        copy_with_progress(&mut r, &mut zw, p, cancel)?;
+        p.done_files.fetch_add(1, Ordering::Relaxed);
+    }
+    zw.finish().map_err(io::Error::other)?.flush()?;
+    Ok(())
+}
+
+pub fn is_zip(name: &str) -> bool {
+    crate::model::ext_of(name).eq_ignore_ascii_case("zip")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compress_then_extract_roundtrip() {
+        let d = crate::fs::paths::test_dir("zip");
+        fs::create_dir_all(d.join("photos/sub")).unwrap();
+        fs::write(d.join("photos/a.txt"), "alpha").unwrap();
+        fs::write(d.join("photos/sub/😀.txt"), vec![42u8; 50_000]).unwrap();
+        let p = Progress::default();
+        let r = compress(&[d.join("photos")], &p, &Cancel::new());
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert_eq!(r.created, vec![d.join("photos.zip")]);
+        assert_eq!(p.done_bytes.load(Ordering::Relaxed), 50_005);
+        fs::rename(d.join("photos"), d.join("orig")).unwrap();
+        let r = extract(&d.join("photos.zip"), &Progress::default(), &Cancel::new());
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        // The archive holds one "photos/" folder: no photos/photos nesting.
+        assert_eq!(fs::read_to_string(d.join("photos/a.txt")).unwrap(), "alpha");
+        // Timestamps survive the round trip (zip has 2 s resolution).
+        let m = |p: &Path| crate::fs::list::mtime_of(&fs::metadata(p).unwrap());
+        assert!((m(&d.join("photos/a.txt")) - m(&d.join("orig/a.txt"))).abs() <= 2);
+        assert_eq!(fs::read(d.join("photos/sub/😀.txt")).unwrap().len(), 50_000);
+        // Extracting again picks a fresh folder name.
+        let r = extract(&d.join("photos.zip"), &Progress::default(), &Cancel::new());
+        assert_eq!(r.created, vec![d.join("photos (2)")]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn refuses_zip_slip() {
+        let d = crate::fs::paths::test_dir("zipslip");
+        let zp = d.join("evil.zip");
+        {
+            let mut zw = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
+            zw.start_file("../escaped.txt", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(b"x").unwrap();
+            zw.finish().unwrap();
+        }
+        let r = extract(&zp, &Progress::default(), &Cancel::new());
+        assert_eq!(r.errors.len(), 1);
+        assert!(!d.join("escaped.txt").exists());
+        assert!(!d.parent().unwrap().join("escaped.txt").exists());
+        assert!(!d.join("evil").exists(), "partial folder removed");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn cancel_stops_extract() {
+        let d = crate::fs::paths::test_dir("zipcancel");
+        fs::write(d.join("f.txt"), "x").unwrap();
+        compress(&[d.join("f.txt")], &Progress::default(), &Cancel::new());
+        let c = Cancel::new();
+        c.cancel();
+        let r = extract(&d.join("f.zip"), &Progress::default(), &c);
+        assert!(r.cancelled);
+        assert!(!d.join("f").exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+}

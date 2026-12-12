@@ -183,6 +183,11 @@ impl App {
             Key::Home => move_cursor(self.pane_mut(), -(isize::MAX / 2), m),
             Key::End => move_cursor(self.pane_mut(), isize::MAX / 2, m),
             Key::A if ctrl => self.pane_mut().select_all(),
+            Key::Num6 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Details),
+            Key::Num5 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::List),
+            Key::Num2 | Key::Num3 | Key::Num4 if ctrl && m.shift => {
+                self.set_view(crate::settings::ViewMode::Grid)
+            }
             Key::Space if ctrl => {
                 let p = self.pane_mut();
                 if let Some(i) = p.focused_entry() {
@@ -223,7 +228,10 @@ impl App {
     }
 
     pub(super) fn escape(&mut self) {
-        if self.ops.menu.take().is_some() || self.ops.drag.take().is_some() {
+        if self.ops.menu.take().is_some()
+            || self.ops.drag.take().is_some()
+            || self.props.take().is_some()
+        {
             return;
         }
         if self.pathbar.editing {

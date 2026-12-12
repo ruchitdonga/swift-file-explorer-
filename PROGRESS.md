@@ -1,13 +1,13 @@
 # Swift: progress
 
-**Status:** M4 done (file operations, system clipboard, conflicts, progress, undo/redo). Starting M5.
+**Status:** M5 done (views, thumbnails, preview pane, properties, zip). Starting M6 Windows integration.
 
 ## Done
 - [x] M1 Skeleton, worker listing, virtualized Details view, navigation, sidebar + capacity bars (92c04fa)
 - [x] M2 Sorting, multi-select, keyboard shortcuts, opening files, status bar (c49c313)
 - [x] M3 Streaming filename search (debounce, fuzzy, globs, filters, scope, cap, Esc) (6903260)
 - [x] M4 File operations: system clipboard (Ctrl+C/X/V, Explorer-compatible cut), copy/move with progress (bytes, speed, ETA, pause, cancel), conflict dialog (Replace sends the old file to the Recycle Bin / Skip / Keep both / apply to all, folder merge), new folder/file into inline rename, F2 rename, batch rename (`Photo_{n}`, `{n:3}`, `{name}`, `{ext}`), Del to Recycle Bin, Shift+Del only after a confirm dialog, undo/redo journal (50), context menu, internal drag and drop, files dropped from other apps (863ca44)
-- [ ] M5 Tabs, dual pane, List/Grid, thumbnails, preview, properties, zip
+- [x] M5 Details/List/Grid switcher (toolbar + Ctrl+Shift+6/5/2), Grid thumbnails (128 px, 2 decode workers, newest-first bounded queue, 32 MB texture LRU, never for cloud files), preview pane (Alt+P: images, text, folder counts), Properties window (Alt+Enter: size computed on a worker, dates, attributes), zip compress / Extract all (progress, cancel, zip-slip refused, timestamps kept, undoable), dual pane button
 - [ ] M6 Windows integration
 - [ ] M7 Explorer extras
 - [ ] M8 Google Drive
@@ -31,4 +31,4 @@
 4. FYI (M4): on Linux there is no standard "cut" marker arboard can write, so a cut is a move only when pasted in Swift (other file managers see a copy). On Windows, cut/copy set Explorer's "Preferred DropEffect", so cut in Swift moves in Explorer and the other way round. Clipboard paste interop is verified on Linux/X11; the Windows code compiles and passes clippy for x86_64-pc-windows-msvc but I can't run it here.
 
 ## Next
-- M5: tab polish, dual pane, List/Grid views, thumbnails (32 MB LRU), preview pane (Alt+P), properties (Alt+Enter), zip extract/compress.
+- M6: Windows system icons, native context menu ("Show more options"), Recycle Bin view with restore/empty, OS drag-out, .lnk targets, UNC browsing, map network drive, OneDrive cloud badges. Written against the `windows` crate and checked with clippy for x86_64-pc-windows-msvc; it can't run in this Linux container.

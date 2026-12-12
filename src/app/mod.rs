@@ -6,6 +6,7 @@ mod icons;
 mod keys;
 mod ops_ui;
 mod pane;
+mod preview;
 mod search_ui;
 mod sidebar;
 mod toolbar;
@@ -52,6 +53,14 @@ pub enum Msg {
         candidates: Vec<(String, bool)>,
     },
     Toast(ToastKind, String),
+    Preview {
+        generation: u64,
+        data: preview::PreviewData,
+    },
+    Props {
+        generation: u64,
+        info: preview::PropsInfo,
+    },
     /// File operation finished / needs an answer.
     Op(ops_ui::OpMsg),
     /// A worker finished something that changed `dir`: refresh panes showing it.
@@ -161,6 +170,9 @@ pub struct App {
     /// Script fallback fonts loaded or being loaded (fonts::CJK etc.).
     fonts_requested: u8,
     ops: ops_ui::OpsState,
+    preview: preview::PreviewState,
+    props: Option<preview::Props>,
+    thumbs: crate::thumbs::Thumbs,
 }
 
 impl App {
@@ -199,6 +211,9 @@ impl App {
             search_opts: Default::default(),
             fonts_requested: 0,
             ops: ops_ui::OpsState::default(),
+            preview: preview::PreviewState::default(),
+            props: None,
+            thumbs: crate::thumbs::Thumbs::default(),
         };
         let mut start_tabs: Vec<Location> = Vec::new();
         if let Some(p) = app.opts.start.clone() {
@@ -410,6 +425,8 @@ impl App {
                 }
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
+                Msg::Preview { generation, data } => self.on_preview(generation, data),
+                Msg::Props { generation, info } => self.on_props(generation, info),
                 Msg::Changed(dirs) => changed.extend(dirs),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::OpenPath(p) => self.open_file(p),
@@ -464,8 +481,6 @@ impl App {
         self.settings.preview_open = !self.settings.preview_open;
         self.settings_dirty = true;
     }
-
-    pub(super) fn show_properties(&mut self) {}
 
     /// Refresh every pane showing one of `dirs`.
     fn refresh_dirs(&mut self, dirs: &[PathBuf]) {
@@ -686,7 +701,12 @@ impl App {
                 let type_name =
                     |e: &crate::model::Entry| crate::model::type_name(&e.name, e.is_dir());
                 let mut meta_text = |_: &Pane, _: u32, _: crate::settings::Column| None;
-                let mut draw_icon = |_: &egui::Painter, _: Rect, _: &Pane, _: u32, _: bool| false;
+                let ctx = ui.ctx().clone();
+                let thumbs = &mut self.thumbs;
+                let mut draw_icon =
+                    |p: &egui::Painter, r: Rect, pane: &Pane, i: u32, large: bool| {
+                        draw_thumb(thumbs, &ctx, p, r, pane, i, large)
+                    };
                 let cut = |p: &Pane, i: u32| {
                     !cut_set.is_empty() && p.list.path_of(i).is_some_and(|x| cut_set.contains(&x))
                 };
@@ -763,6 +783,45 @@ impl App {
             self.toasts.remove(i);
         }
     }
+}
+
+/// Thumbnail for image files in Grid view (never for cloud files).
+fn draw_thumb(
+    thumbs: &mut crate::thumbs::Thumbs,
+    ctx: &egui::Context,
+    p: &egui::Painter,
+    r: Rect,
+    pane: &Pane,
+    i: u32,
+    large: bool,
+) -> bool {
+    use crate::model::flags;
+    if !large {
+        return false;
+    }
+    let Some(e) = pane.list.entries.get(i as usize) else {
+        return false;
+    };
+    if e.flags & (flags::CLOUD | flags::DIR | flags::ERR) != 0 || !crate::thumbs::can_thumb(e.ext())
+    {
+        return false;
+    }
+    let Some(path) = pane.list.path_of(i) else {
+        return false;
+    };
+    let Some(t) = thumbs.get(ctx, &path, e.mtime, crate::thumbs::THUMB_PX) else {
+        return false;
+    };
+    let s = t.resolution_vec2();
+    let scale = (r.width() / s.x).min(r.height() / s.y).min(1.0);
+    let rect = Rect::from_center_size(r.center(), s * scale);
+    p.image(
+        t.id(),
+        rect,
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+    true
 }
 
 fn cloud_of(drives: &[DriveInfo], loc: &Location) -> bool {
@@ -873,7 +932,16 @@ impl eframe::App for App {
             .default_size(self.settings.sidebar_width)
             .size_range(140.0..=480.0)
             .show(ui, |ui| self.sidebar(ui));
+        if self.settings.preview_open {
+            egui::Panel::right("preview")
+                .resizable(true)
+                .default_size(300.0)
+                .size_range(200.0..=700.0)
+                .show(ui, |ui| self.preview_ui(ui));
+        }
+        self.thumbs.pump(&ctx);
         egui::CentralPanel::default().show(ui, |ui| self.central(ui));
+        self.properties_ui(&ctx);
         self.toasts_ui(&ctx);
         self.handle_actions(&ctx);
         if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {
