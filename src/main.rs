@@ -16,6 +16,7 @@ mod platform;
 mod settings;
 mod tags;
 mod thumbs;
+mod update;
 mod util;
 
 /// Headless benchmarks (no window): `--bench-list DIR`, `--bench-search DIR QUERY [--contents]`.
@@ -97,6 +98,7 @@ fn main() {
     if bench_cli(&args) {
         return;
     }
+    update::cleanup();
     let mut start: Option<PathBuf> = None;
     let mut bench_startup = false;
     for a in std::env::args_os().skip(1) {

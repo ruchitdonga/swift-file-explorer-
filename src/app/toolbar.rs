@@ -198,6 +198,7 @@ impl App {
             if resp.on_hover_text("New tab (Ctrl+T)").clicked() {
                 self.new_tab_here();
             }
+            self.update_pill(ui);
         });
         if let Some(i) = activate {
             self.active = i;
@@ -1126,4 +1127,58 @@ pub(super) fn submenu_row<R>(
         ),
         pal.text3,
     ));
+}
+
+impl App {
+    /// Right end of the tab bar: "Update" / progress / "Restart", shown only
+    /// when there is something to do.
+    fn update_pill(&mut self, ui: &mut Ui) {
+        use crate::update::State;
+        let (label, tip, enabled) = match &self.update {
+            State::Available(c) => (
+                "Update".to_string(),
+                format!(
+                    "{} new changes:\n{}",
+                    c.len(),
+                    c.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
+                ),
+                true,
+            ),
+            State::Working(step) => (
+                step.clone(),
+                "Updating Swift. You can keep working.".into(),
+                false,
+            ),
+            State::Ready(_) => (
+                "Restart to update".into(),
+                "Restarts Swift into the new version. Your tabs come back.".into(),
+                true,
+            ),
+            _ => return,
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(6.0);
+            let pal = theme::pal(ui);
+            let text = RichText::new(label)
+                .font(theme::semibold(12.5))
+                .color(if enabled { pal.on_accent } else { pal.text2 });
+            let btn = egui::Button::new(text)
+                .fill(if enabled { pal.accent } else { pal.chrome })
+                .corner_radius(CornerRadius::same(8))
+                .min_size(vec2(0.0, 26.0));
+            let r = ui.add_enabled(enabled, btn).on_hover_text(tip);
+            if matches!(self.update, State::Working(_)) {
+                ui.add(egui::Spinner::new().size(14.0));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            if r.clicked() {
+                match self.update.clone() {
+                    State::Available(_) => self.run_update(),
+                    State::Ready(exe) => self.restart_into(&exe),
+                    _ => {}
+                }
+            }
+        });
+    }
 }

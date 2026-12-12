@@ -129,10 +129,16 @@ pub fn serve<M: Send + 'static>(out: Outbox<M>, wrap: fn(Request) -> M) {
         .name("ipc".into())
         .spawn(move || {
             let send = move |r: Request| out.send(wrap(r));
-            #[cfg(unix)]
-            unix::run(&socket_path(), &send);
-            #[cfg(windows)]
-            win::run(&send);
+            // `run` returns when another Swift owns the channel (or after an
+            // error). Try again later: after an update restart, the old
+            // window lets go within a moment.
+            loop {
+                #[cfg(unix)]
+                unix::run(&socket_path(), &send);
+                #[cfg(windows)]
+                win::run(&send);
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
         });
 }
 
