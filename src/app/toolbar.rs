@@ -263,6 +263,39 @@ impl App {
         if let Some(v) = set_view {
             self.set_view(v);
         }
+        if self.tab().panes.len() > 1 {
+            let on = self.compare.is_some();
+            if strip_button(
+                ui,
+                &pal,
+                Glyph::Dual,
+                "Compare",
+                true,
+                on.then_some(pal.accent),
+                false,
+            )
+            .clicked()
+            {
+                cmd = Some(Cmd::Compare);
+            }
+            if let Some((only, newer)) = self.compare_counts() {
+                if strip_button(
+                    ui,
+                    &pal,
+                    Glyph::Copy,
+                    &format!("Copy {} →", only + newer),
+                    only + newer > 0,
+                    None,
+                    false,
+                )
+                .on_hover_text("Copy files that are only here or newer here to the other side")
+                .clicked()
+                {
+                    cmd = Some(Cmd::CopyDifferences);
+                }
+            }
+            vsep(ui, &pal);
+        }
         let sort_btn = strip_button(ui, &pal, Glyph::Sort, "Sort", true, None, true);
         egui::Popup::menu(&sort_btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

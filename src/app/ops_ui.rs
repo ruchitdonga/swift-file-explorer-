@@ -131,6 +131,10 @@ pub enum Cmd {
     BrowseArchive,
     /// Extract the selection out of the archive being browsed.
     ExtractSelected,
+    /// Dual pane: mark differences between the two folders.
+    Compare,
+    /// Compare mode: copy only-here and newer files to the other side.
+    CopyDifferences,
 }
 
 pub enum Dialog {
@@ -142,7 +146,7 @@ pub enum Dialog {
     },
     BatchRename {
         items: Vec<(PathBuf, bool)>,
-        pattern: String,
+        rule: ops::RenameRule,
         start: String,
     },
 }
@@ -608,6 +612,8 @@ impl App {
                 }
             }
             Cmd::ExtractSelected => {}
+            Cmd::Compare => self.toggle_compare(),
+            Cmd::CopyDifferences => self.copy_differences(),
             Cmd::Mount => {
                 if let Some(img) = sel.into_iter().next() {
                     let out = self.out.clone();
@@ -893,7 +899,7 @@ impl App {
                 .collect();
             self.ops.dialog = Some(Dialog::BatchRename {
                 items,
-                pattern: "Photo_{n}".into(),
+                rule: ops::RenameRule::default(),
                 start: "1".into(),
             });
             return;
@@ -1693,55 +1699,115 @@ impl App {
                     close = true;
                 }
             }
-            Dialog::BatchRename {
-                items,
-                pattern,
-                start,
-            } => {
+            Dialog::BatchRename { items, rule, start } => {
                 let first = start.trim().parse::<usize>().ok();
                 let m = egui::Modal::new(egui::Id::unique("batch-rename")).show(ctx, |ui| {
-                    ui.set_width(460.0);
+                    ui.set_width(620.0);
                     ui.heading(format!("Rename {}", plural(items.len())));
-                    ui.add_space(6.0);
-                    egui::Grid::new("br-grid").num_columns(2).show(ui, |ui| {
-                        ui.label("Pattern");
-                        let r = ui.add(egui::TextEdit::singleline(pattern).desired_width(300.0));
-                        if ui.memory(|m| m.focused().is_none()) {
-                            r.request_focus();
-                        }
-                        ui.end_row();
-                        ui.label("Start at");
-                        ui.add(egui::TextEdit::singleline(start).desired_width(60.0));
-                        ui.end_row();
-                    });
-                    ui.weak(
-                        "{n} number   {n:3} padded number   {name} original name   {ext} extension",
-                    );
-                    ui.add_space(6.0);
-                    match first {
-                        Some(s) => {
-                            for (k, (p, is_dir)) in items.iter().take(5).enumerate() {
-                                let old = file_name(p);
-                                let new = ops::apply_pattern(pattern, &old, s + k, *is_dir);
-                                ui.label(format!("{old}  ->  {new}"));
-                            }
-                            if items.len() > 5 {
-                                ui.weak("…");
-                            }
-                        }
-                        None => {
-                            ui.colored_label(
-                                Color32::from_rgb(0xEF, 0x44, 0x44),
-                                "Start must be a number",
-                            );
-                        }
+                    ui.add_space(8.0);
+                    egui::Grid::new("br-grid")
+                        .num_columns(2)
+                        .spacing(vec2(12.0, 8.0))
+                        .show(ui, |ui| {
+                            ui.label("Pattern");
+                            ui.horizontal(|ui| {
+                                let r = ui.add(egui::TextEdit::singleline(&mut rule.pattern).desired_width(300.0));
+                                if ui.memory(|m| m.focused().is_none()) {
+                                    r.request_focus();
+                                }
+                                ui.label("start at");
+                                ui.add(egui::TextEdit::singleline(start).desired_width(50.0));
+                            });
+                            ui.end_row();
+                            ui.label("");
+                            ui.weak("{name} original name   {n} number   {n:3} padded   {ext} extension");
+                            ui.end_row();
+                            ui.label("Find");
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(&mut rule.find).desired_width(170.0));
+                                ui.label("replace with");
+                                ui.add(egui::TextEdit::singleline(&mut rule.replace).desired_width(170.0));
+                            });
+                            ui.end_row();
+                            ui.label("");
+                            ui.checkbox(&mut rule.match_case, "Match case");
+                            ui.end_row();
+                            ui.label("Case");
+                            ui.horizontal(|ui| {
+                                for (c, l) in [
+                                    (ops::CaseMode::Keep, "Keep"),
+                                    (ops::CaseMode::Lower, "lower"),
+                                    (ops::CaseMode::Upper, "UPPER"),
+                                    (ops::CaseMode::Title, "Title Case"),
+                                ] {
+                                    ui.radio_value(&mut rule.case, c, l);
+                                }
+                            });
+                            ui.end_row();
+                        });
+                    ui.add_space(8.0);
+                    let pal = super::theme::pal(ui);
+                    let mut changes = 0;
+                    let mut problems = 0;
+                    if let Some(s) = first {
+                        rule.start = s;
+                        // Live preview: old -> new, conflicts in red.
+                        let news: Vec<String> = items
+                            .iter()
+                            .enumerate()
+                            .map(|(k, (p, d))| ops::rule_name(rule, &file_name(p), s + k, *d))
+                            .collect();
+                        egui::Frame::new()
+                            .fill(pal.field)
+                            .corner_radius(8)
+                            .inner_margin(8)
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                                    egui::Grid::new("br-preview").num_columns(3).spacing(vec2(10.0, 4.0)).striped(false).show(ui, |ui| {
+                                        for (k, (p, _)) in items.iter().enumerate() {
+                                            let old = file_name(p);
+                                            let new = &news[k];
+                                            let dup = news.iter().filter(|n| n.eq_ignore_ascii_case(new)).count() > 1;
+                                            let bad = ops::validate_name(new).is_err();
+                                            let changed = *new != old;
+                                            if changed {
+                                                changes += 1;
+                                            }
+                                            if dup || bad {
+                                                problems += 1;
+                                            }
+                                            ui.label(egui::RichText::new(&old).color(pal.text2));
+                                            ui.label(egui::RichText::new("→").color(pal.text3));
+                                            let c = if dup || bad {
+                                                pal.danger
+                                            } else if changed {
+                                                pal.accent
+                                            } else {
+                                                pal.text3
+                                            };
+                                            ui.label(egui::RichText::new(new.as_str()).color(c));
+                                            ui.end_row();
+                                        }
+                                    });
+                                });
+                            });
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(if problems > 0 {
+                                format!("{changes} will change · {problems} conflict(s) will be skipped")
+                            } else {
+                                format!("{changes} will change")
+                            })
+                            .color(if problems > 0 { pal.danger } else { pal.text2 }),
+                        );
+                    } else {
+                        ui.colored_label(pal.danger, "Start must be a number");
                     }
                     ui.add_space(8.0);
+                    let can = first.is_some() && changes > 0;
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(first.is_some(), egui::Button::new("Rename"))
-                            .clicked()
-                            || (first.is_some() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        if ui.add_enabled(can, egui::Button::new("Rename")).clicked()
+                            || (can && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                         {
                             confirm = true;
                         }
@@ -1777,17 +1843,17 @@ impl App {
                 }
                 Some(Dialog::BatchRename {
                     items,
-                    pattern,
+                    mut rule,
                     start,
                 }) => {
-                    let s = start.trim().parse().unwrap_or(1);
+                    rule.start = start.trim().parse().unwrap_or(1);
                     let paths: Vec<PathBuf> = items.into_iter().map(|(p, _)| p).collect();
                     self.spawn_op(
                         format!("Renaming {}", plural(paths.len())),
                         JMode::Record,
                         After::Select,
                         move |_, _, _| {
-                            let (undo, errors) = ops::batch_rename(&paths, &pattern, s);
+                            let (undo, errors) = ops::batch_rename_rule(&paths, &rule);
                             let created = match &undo {
                                 Some(ops::Undo::Rename(v)) => {
                                     v.iter().map(|(_, t)| t.clone()).collect()

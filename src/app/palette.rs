@@ -168,6 +168,13 @@ impl App {
                 Do::Theme(Theme::System),
             ),
             e("New tab", "Ctrl+T", Glyph::Plus, Do::NewTab),
+            e(
+                "Compare folders (dual pane)",
+                "",
+                Glyph::Dual,
+                Do::Cmd(Cmd::Compare),
+            ),
+            e("Batch rename…", "F2", Glyph::Rename, Do::Cmd(Cmd::Rename)),
             e("Settings", "", Glyph::Settings, Do::Settings),
             e("Go to Home", "", Glyph::Up, Do::Go(Location::Home)),
             e("Go to Gallery", "", Glyph::Grid, Do::Go(Location::Gallery)),
