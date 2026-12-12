@@ -32,6 +32,7 @@ enum Do {
     NewTab,
     Settings,
     CheckUpdates,
+    Workspace(usize),
 }
 
 #[derive(Clone)]
@@ -207,6 +208,14 @@ impl App {
                 Do::Tab(i),
             ));
         }
+        for (i, w) in self.settings.workspaces.iter().enumerate() {
+            v.push(e(
+                &format!("Workspace: {}", w.name),
+                &format!("{} tabs", w.tabs.len()),
+                Glyph::Grid,
+                Do::Workspace(i),
+            ));
+        }
         let mut places: Vec<(String, PathBuf)> = Vec::new();
         for p in &self.settings.pinned {
             places.push((Location::Folder(p.clone()).title(), p.clone()));
@@ -271,6 +280,7 @@ impl App {
             Do::NewTab => self.new_tab_here(),
             Do::Settings => self.settings_ui.open = true,
             Do::CheckUpdates => self.check_for_updates(true),
+            Do::Workspace(i) => self.open_workspace(i),
         }
     }
 

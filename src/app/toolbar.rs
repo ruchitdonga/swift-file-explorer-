@@ -198,6 +198,22 @@ impl App {
             if resp.on_hover_text("New tab (Ctrl+T)").clicked() {
                 self.new_tab_here();
             }
+            // Workspaces: saved sets of tabs.
+            let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
+            if resp.hovered() {
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(8), pal.hover);
+            }
+            super::icons::glyph(
+                ui.painter(),
+                Rect::from_center_size(r.center(), vec2(13.0, 13.0)),
+                Glyph::Grid,
+                pal.text2,
+            );
+            let resp = resp.on_hover_text("Workspaces: save and switch sets of tabs");
+            egui::Popup::menu(&resp)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.workspace_menu(ui));
             self.update_pill(ui);
         });
         if let Some(i) = activate {

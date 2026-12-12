@@ -233,20 +233,24 @@ impl App {
                     .as_ref()
                     .is_some_and(|d| d.paths.iter().take(16).any(|p| p.is_dir()));
                 section(ui, "Quick access");
-                for p in self.settings.pinned.clone() {
+                for (k, p) in self.settings.pinned.clone().into_iter().enumerate() {
                     let label = Location::Folder(p.clone()).title();
                     let sel = cur.path() == Some(p.as_path());
                     let r = item(ui, SideIcon::Pinned, &label, sel);
                     if r.clicked() {
                         nav = Some(Location::Folder(p.clone()));
                     }
-                    r.on_hover_text(crate::fs::paths::display(&p))
-                        .context_menu(|ui| {
-                            if ui.button("Unpin from Quick access").clicked() {
-                                unpin = Some(p.clone());
-                                ui.close();
-                            }
-                        });
+                    let tip = if k < 9 {
+                        format!("{}\nCtrl+{}", crate::fs::paths::display(&p), k + 1)
+                    } else {
+                        crate::fs::paths::display(&p).to_string()
+                    };
+                    r.on_hover_text(tip).context_menu(|ui| {
+                        if ui.button("Unpin from Quick access").clicked() {
+                            unpin = Some(p.clone());
+                            ui.close();
+                        }
+                    });
                 }
                 self.ops.pin_zone = None;
                 if folder_drag {

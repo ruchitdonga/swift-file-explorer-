@@ -159,6 +159,28 @@ impl App {
                 self.refresh();
                 return;
             }
+            // Ctrl+1..9: the first nine Quick access folders.
+            Key::Num1
+            | Key::Num2
+            | Key::Num3
+            | Key::Num4
+            | Key::Num5
+            | Key::Num6
+            | Key::Num7
+            | Key::Num8
+            | Key::Num9
+                if ctrl && !m.shift =>
+            {
+                let n = key.name().parse::<usize>().unwrap_or(1);
+                match self.settings.pinned.get(n - 1).cloned() {
+                    Some(p) => self.navigate(super::pane::Location::Folder(p)),
+                    None => self.toast(
+                        super::ToastKind::Info,
+                        format!("Pin a folder to Quick access to use Ctrl+{n}"),
+                    ),
+                }
+                return;
+            }
             Key::F3 => {
                 self.toggle_dual();
                 return;

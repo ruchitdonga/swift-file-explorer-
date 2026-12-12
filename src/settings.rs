@@ -108,6 +108,15 @@ pub fn default_columns() -> Vec<ColumnSpec> {
         .collect()
 }
 
+/// A saved set of tabs ("Work", "Photos").
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Workspace {
+    pub name: String,
+    pub tabs: Vec<PathBuf>,
+    pub active: usize,
+}
+
 /// View settings remembered per folder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FolderView {
@@ -190,6 +199,7 @@ pub struct Settings {
     pub density: Density,
     /// Rebound keys: action id -> "Ctrl+Shift+N" ("" = no key).
     pub shortcuts: std::collections::BTreeMap<String, String>,
+    pub workspaces: Vec<Workspace>,
 }
 
 /// How tightly rows are packed.
@@ -243,6 +253,7 @@ impl Default for Settings {
             accent: None,
             density: Density::Comfortable,
             shortcuts: Default::default(),
+            workspaces: Vec::new(),
         }
     }
 }

@@ -24,6 +24,7 @@ mod tools_ui;
 mod treemap;
 mod view;
 mod watch;
+mod workspaces;
 
 use crate::fs::list::ListEvent;
 use crate::msg::{self, Outbox};
@@ -237,6 +238,7 @@ pub struct App {
     checksum: Option<tools_ui::ChecksumWin>,
     locks: Option<tools_ui::LocksWin>,
     taskbar_last: Option<(u64, bool)>,
+    ws_name: String,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -297,6 +299,7 @@ impl App {
             checksum: None,
             locks: None,
             taskbar_last: None,
+            ws_name: String::new(),
             update_manual: false,
             hwnd: 0,
         };

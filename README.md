@@ -333,6 +333,26 @@ the backup and removes Swift's keys.
 | `HKCU\Software\Classes\Drive\shell\SwiftOpen\command` | `"…\swift.exe" "%1"` |
 | `HKCU\Software\Swift\Backup` | previous default values; removed when you switch back |
 
+**"Add "Open in Swift" to Explorer's right-click menu"** (Settings, off by
+default). Adds the entry to folders, drives and the empty space inside a
+folder, without changing Explorer's default. Unticking removes it (the
+folder and drive entries stay only while Swift is the default file manager).
+
+| Key | What Swift does |
+|---|---|
+| `HKCU\Software\Classes\Directory\shell\SwiftOpen` (+ `\command`) | "Open in Swift" on folders, `"…\swift.exe" "%1"` |
+| `HKCU\Software\Classes\Drive\shell\SwiftOpen` (+ `\command`) | same for drives |
+| `HKCU\Software\Classes\Directory\Background\shell\SwiftOpen` (+ `\command`) | right-click inside a folder, `"…\swift.exe" "%V"` |
+| `HKCU\Software\Swift` value `OpenInSwiftMenu` | remembers that you asked for the entry |
+
+**"Win+E opens Swift"** (Settings, off by default). Unticking deletes the
+key and Win+E opens Explorer again. If another app already uses this key,
+Swift refuses rather than overwriting it.
+
+| Key | What Swift does |
+|---|---|
+| `HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` | default value `"…\swift.exe"`, `DelegateExecute` = empty |
+
 **"Set as desktop background"** (image context menu) calls Windows'
 `SystemParametersInfo(SPI_SETDESKWALLPAPER)`. Windows itself then stores
 the path in `HKCU\Control Panel\Desktop\Wallpaper`.

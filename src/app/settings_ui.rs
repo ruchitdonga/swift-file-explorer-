@@ -15,6 +15,13 @@ pub struct SettingsUi {
     /// Shortcut being recorded: waits for the next key press.
     pub recording: Option<super::shortcuts::Act>,
     pub shortcut_note: Option<String>,
+    /// Cached registry state for the Windows extras (None = read again).
+    #[cfg(windows)]
+    pub menu_entry: Option<bool>,
+    #[cfg(windows)]
+    pub win_e: Option<bool>,
+    #[cfg(windows)]
+    pub extras_error: Option<String>,
 }
 
 impl App {
@@ -230,6 +237,8 @@ impl App {
                             ui.monospace(k);
                         }
                     });
+                    #[cfg(windows)]
+                    windows_extras_ui(ui, &mut self.settings_ui);
                 } else {
                     ui.weak("On Linux, set Swift as the handler for inode/directory with: xdg-mime default swift.desktop inode/directory");
                 }
@@ -510,4 +519,47 @@ fn turn_on_portable() -> std::io::Result<()> {
         dir.join("portable.txt"),
         "Swift keeps its settings in the SwiftData folder next to this file.\nDelete this file to use your user profile again.\n",
     )
+}
+
+/// "Open in Swift" menu entry and Win+E toggles (Windows, HKCU only;
+/// written only when the box is clicked).
+#[cfg(windows)]
+fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi) {
+    use crate::platform::windows::default_fm as fm;
+    let menu = *st.menu_entry.get_or_insert_with(fm::menu_entry_enabled);
+    let wine = *st.win_e.get_or_insert_with(fm::win_e_enabled);
+    let set = |on: bool, f: fn(&std::path::Path, bool) -> std::io::Result<()>| -> Option<String> {
+        match std::env::current_exe() {
+            Ok(exe) => f(&exe, on).err().map(|e| e.to_string()),
+            Err(e) => Some(e.to_string()),
+        }
+    };
+    ui.add_space(6.0);
+    let mut m = menu;
+    if ui
+        .checkbox(
+            &mut m,
+            "Add \"Open in Swift\" to Explorer's right-click menu",
+        )
+        .on_hover_text(fm::MENU_KEYS.join("\n"))
+        .changed()
+    {
+        st.extras_error = set(m, fm::set_menu_entry);
+        st.menu_entry = None;
+    }
+    let mut w = wine;
+    if ui
+        .checkbox(&mut w, "Win+E opens Swift")
+        .on_hover_text(format!(
+            "Turn off to give Win+E back to Explorer.\n{}",
+            fm::WIN_E_KEYS.join("\n")
+        ))
+        .changed()
+    {
+        st.extras_error = set(w, fm::set_win_e);
+        st.win_e = None;
+    }
+    if let Some(e) = &st.extras_error {
+        ui.colored_label(super::theme::pal(ui).danger, e);
+    }
 }

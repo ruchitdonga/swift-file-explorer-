@@ -72,8 +72,103 @@ pub fn disable() -> std::io::Result<()> {
                 let _ = shell.delete_value("");
             }
         }
-        let _ = shell.delete_subkey_all(VERB);
+        // Keep the verb when the user also wants "Open in Swift" in menus.
+        if !menu_entry_enabled() {
+            let _ = shell.delete_subkey_all(VERB);
+        }
     }
     let _ = hkcu.delete_subkey_all(BACKUP);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// "Open in Swift" in Explorer's right-click menu (without becoming default).
+
+/// Marks that the user asked for the menu entry, so turning the default
+/// file manager off keeps it.
+const MENU_FLAG: &str = r"Software\Swift";
+const MENU_VALUE: &str = "OpenInSwiftMenu";
+const BACKGROUND: &str = r"Software\Classes\Directory\Background\shell\SwiftOpen";
+
+pub const MENU_KEYS: [&str; 4] = [
+    r"HKCU\Software\Classes\Directory\shell\SwiftOpen (+ \command)",
+    r"HKCU\Software\Classes\Drive\shell\SwiftOpen (+ \command)",
+    r"HKCU\Software\Classes\Directory\Background\shell\SwiftOpen (+ \command)",
+    r"HKCU\Software\Swift  (value OpenInSwiftMenu = 1)",
+];
+
+pub fn menu_entry_enabled() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(MENU_FLAG)
+        .and_then(|k| k.get_value::<u32, _>(MENU_VALUE))
+        .is_ok_and(|v| v == 1)
+}
+
+pub fn set_menu_entry(exe: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if on {
+        let cmd = format!("\"{}\" \"%1\"", exe.display());
+        for t in TYPES {
+            let (verb, _) = hkcu.create_subkey(format!(r"{}\{VERB}", shell_key(t)))?;
+            verb.set_value("", &"Open in Swift")?;
+            verb.set_value("Icon", &format!("\"{}\",0", exe.display()))?;
+            let (c, _) = verb.create_subkey("command")?;
+            c.set_value("", &cmd)?;
+        }
+        // Right-click on empty space inside a folder: open that folder.
+        let (bg, _) = hkcu.create_subkey(BACKGROUND)?;
+        bg.set_value("", &"Open in Swift")?;
+        bg.set_value("Icon", &format!("\"{}\",0", exe.display()))?;
+        let (c, _) = bg.create_subkey("command")?;
+        c.set_value("", &format!("\"{}\" \"%V\"", exe.display()))?;
+        let (flag, _) = hkcu.create_subkey(MENU_FLAG)?;
+        flag.set_value(MENU_VALUE, &1u32)?;
+    } else {
+        if let Ok(flag) = hkcu.open_subkey_with_flags(MENU_FLAG, winreg::enums::KEY_ALL_ACCESS) {
+            let _ = flag.delete_value(MENU_VALUE);
+        }
+        let _ = hkcu.delete_subkey_all(BACKGROUND);
+        // The folder/drive verbs also serve "default file manager".
+        if !is_enabled() {
+            for t in TYPES {
+                let _ = hkcu.delete_subkey_all(format!(r"{}\{VERB}", shell_key(t)));
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Win+E opens Swift. Windows runs the "opennewwindow" verb of the This PC /
+// Quick access shell folder for Win+E; a per-user override of that verb is
+// how other Explorer replacements do it. Removing the key restores Explorer.
+
+const WIN_E_CLSID: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+
+pub const WIN_E_KEYS: [&str; 1] = [
+    r"HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command",
+];
+
+pub fn win_e_enabled() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(format!(r"{WIN_E_CLSID}\shell\opennewwindow\command"))
+        .and_then(|k| k.get_value::<String, _>(""))
+        .is_ok_and(|v| v.to_ascii_lowercase().contains("swift"))
+}
+
+pub fn set_win_e(exe: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if on {
+        if hkcu.open_subkey(WIN_E_CLSID).is_ok() && !win_e_enabled() {
+            return Err(std::io::Error::other(
+                "another app already handles Win+E; turn it off there first",
+            ));
+        }
+        let (c, _) = hkcu.create_subkey(format!(r"{WIN_E_CLSID}\shell\opennewwindow\command"))?;
+        c.set_value("", &format!("\"{}\"", exe.display()))?;
+        c.set_value("DelegateExecute", &"")?;
+    } else if win_e_enabled() {
+        hkcu.delete_subkey_all(WIN_E_CLSID)?;
+    }
     Ok(())
 }
