@@ -121,3 +121,25 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.skrifa]
 opt-level = "s"
+
+# Cold paths too: regex parsing (once per search) and Linux window-system glue.
+[profile.release.package.regex-syntax]
+opt-level = "s"
+[profile.release.package.smithay-client-toolkit]
+opt-level = "s"
+[profile.release.package.x11rb]
+opt-level = "s"
+[profile.release.package.x11rb-protocol]
+opt-level = "s"
+[profile.release.package.calloop]
+opt-level = "s"
+[profile.release.package.xkbcommon-dl]
+opt-level = "s"
+[profile.release.package.x11-dl]
+opt-level = "s"
+[profile.release.package.wayland-protocols]
+opt-level = "s"
+[profile.release.package.wayland-backend]
+opt-level = "s"
+[profile.release.package.gif]
+opt-level = "s"
