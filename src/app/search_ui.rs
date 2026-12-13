@@ -187,10 +187,47 @@ impl App {
             ui.end_row();
         });
         ui.label(
-            egui::RichText::new("Tips: *.pdf globs · several words match in any order")
-                .small()
-                .weak(),
+            egui::RichText::new(
+                "Tips: *.pdf globs · several words match in any order\n\
+                 Type filters: ext:pdf,docx  type:image  size:>100MB  modified:week  modified:>2024-01-01",
+            )
+            .small()
+            .weak(),
         );
+        ui.separator();
+        let text = self.pane().search_text.trim().to_string();
+        let folder = self.pane().path().map(|p| p.to_path_buf());
+        ui.add_enabled_ui(!text.is_empty() && folder.is_some(), |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.saved_search_name)
+                        .hint_text("Name")
+                        .desired_width(110.0),
+                );
+                if ui
+                    .button("Save search")
+                    .on_hover_text("Keep this search in the sidebar")
+                    .clicked()
+                    && let Some(folder) = folder
+                {
+                    let name = match self.saved_search_name.trim() {
+                        "" => text.clone(),
+                        n => n.to_string(),
+                    };
+                    self.settings
+                        .saved_searches
+                        .push(crate::settings::SavedSearch {
+                            name,
+                            folder,
+                            text: text.clone(),
+                        });
+                    self.saved_search_name.clear();
+                    self.settings_dirty = true;
+                    ui.close();
+                }
+            });
+        });
+        let o = &mut self.search_opts;
         if ui.button("Clear filters").clicked() {
             *o = SearchOpts::default();
             changed = true;

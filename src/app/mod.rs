@@ -239,6 +239,7 @@ pub struct App {
     locks: Option<tools_ui::LocksWin>,
     taskbar_last: Option<(u64, bool)>,
     ws_name: String,
+    saved_search_name: String,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -300,6 +301,7 @@ impl App {
             locks: None,
             taskbar_last: None,
             ws_name: String::new(),
+            saved_search_name: String::new(),
             update_manual: false,
             hwnd: 0,
         };

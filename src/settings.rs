@@ -117,6 +117,16 @@ pub struct Workspace {
     pub active: usize,
 }
 
+/// A search kept in the sidebar: where, and what was typed (filter words
+/// such as ext:pdf included).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SavedSearch {
+    pub name: String,
+    pub folder: PathBuf,
+    pub text: String,
+}
+
 /// View settings remembered per folder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FolderView {
@@ -200,6 +210,7 @@ pub struct Settings {
     /// Rebound keys: action id -> "Ctrl+Shift+N" ("" = no key).
     pub shortcuts: std::collections::BTreeMap<String, String>,
     pub workspaces: Vec<Workspace>,
+    pub saved_searches: Vec<SavedSearch>,
 }
 
 /// How tightly rows are packed.
@@ -254,6 +265,7 @@ impl Default for Settings {
             density: Density::Comfortable,
             shortcuts: Default::default(),
             workspaces: Vec::new(),
+            saved_searches: Vec::new(),
         }
     }
 }

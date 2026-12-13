@@ -16,6 +16,7 @@ pub enum SideIcon {
     Trash,
     Kind(Kind),
     Tag(u8),
+    Search,
 }
 
 fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
@@ -83,6 +84,14 @@ fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
         }
         SideIcon::Tag(t) => {
             p.circle_filled(r.center(), 5.5, crate::tags::color(*t));
+        }
+        SideIcon::Search => {
+            icons::glyph(
+                p,
+                r.shrink(1.0),
+                icons::Glyph::Search,
+                super::theme::pal(ui).accent,
+            );
         }
         SideIcon::Kind(k) => {
             if *k == Kind::Folder {
@@ -212,6 +221,8 @@ impl App {
         let cur = self.pane().loc.clone();
         let mut nav: Option<Location> = None;
         let mut unpin: Option<PathBuf> = None;
+        let mut run_saved: Option<usize> = None;
+        let mut remove_saved: Option<usize> = None;
         ui.spacing_mut().item_spacing.y = 0.0;
         super::theme::panel_header(ui, Some(icons::Glyph::Details), "Browser", |_| {});
         egui::ScrollArea::vertical()
@@ -313,6 +324,26 @@ impl App {
                         }
                     }
                 }
+                if !self.settings.saved_searches.is_empty() {
+                    section(ui, "Saved searches");
+                    for (i, s) in self.settings.saved_searches.clone().into_iter().enumerate() {
+                        let r = item(ui, SideIcon::Search, &s.name, false);
+                        if r.clicked() {
+                            run_saved = Some(i);
+                        }
+                        r.on_hover_text(format!(
+                            "{}\nin {}",
+                            s.text,
+                            crate::fs::paths::display(&s.folder)
+                        ))
+                        .context_menu(|ui| {
+                            if ui.button("Remove saved search").clicked() {
+                                remove_saved = Some(i);
+                                ui.close();
+                            }
+                        });
+                    }
+                }
                 let r = ui.add_space_and(|ui| section_resp(ui, "This PC"));
                 if cfg!(windows) {
                     r.context_menu(|ui| {
@@ -355,6 +386,16 @@ impl App {
         }
         if let Some(loc) = nav {
             self.actions.push(Action::Navigate(loc));
+        }
+        if let Some(i) = remove_saved {
+            self.settings.saved_searches.remove(i);
+            self.settings_dirty = true;
+        }
+        if let Some(s) = run_saved.and_then(|i| self.settings.saved_searches.get(i).cloned()) {
+            self.navigate(Location::Folder(s.folder));
+            let p = self.pane_mut();
+            p.search_text = s.text;
+            p.search_dirty_at = Some(std::time::Instant::now());
         }
     }
 
