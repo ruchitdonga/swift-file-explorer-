@@ -76,6 +76,8 @@ pub struct Detect {
     pub fuse: bool,
     /// `<remote>:` exists in rclone's config.
     pub remote_ok: bool,
+    /// Every remote in rclone's config (for "Other cloud drives").
+    pub remotes: Vec<String>,
 }
 
 impl Detect {
@@ -281,6 +283,16 @@ fn desktop_installed() -> bool {
 }
 
 /// `rclone listremotes` output contains `<remote>:`.
+/// Remote names from `rclone listremotes` ("onedrive:" → "onedrive").
+pub fn parse_remotes(listremotes: &str) -> Vec<String> {
+    listremotes
+        .lines()
+        .filter_map(|l| l.trim().strip_suffix(':'))
+        .filter(|n| !n.is_empty() && !n.contains(char::is_whitespace))
+        .map(str::to_owned)
+        .collect()
+}
+
 pub fn has_remote(listremotes: &str, remote: &str) -> bool {
     listremotes
         .lines()
@@ -334,6 +346,9 @@ pub fn detect(
         }
         if let Ok(o) = r.run(&["listremotes".into()], &[], false, t) {
             d.remote_ok = o.ok && has_remote(&o.stdout, &s.remote);
+            if o.ok {
+                d.remotes = parse_remotes(&o.stdout);
+            }
         }
     }
     d
@@ -437,7 +452,12 @@ pub fn mount_args(s: &GDriveSettings, target: &Path) -> Vec<String> {
     if cfg!(windows) {
         // UNC name Swift's drive list recognises as Google Drive (cloud:
         // search never reads its files).
-        a.extend(["--volname".into(), r"\\rclone\GoogleDrive".into()]);
+        let vol = if s.volname.is_empty() {
+            "GoogleDrive"
+        } else {
+            s.volname.as_str()
+        };
+        a.extend(["--volname".into(), format!(r"\\rclone\{vol}")]);
         // Show as a network drive so Explorer treats it as remote.
         a.push("--network-mode".into());
     }

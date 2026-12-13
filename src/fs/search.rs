@@ -427,7 +427,7 @@ pub fn parse_size(s: &str) -> Option<u64> {
         "t" => 1024f64.powi(4),
         _ => return None,
     };
-    (n >= 0.0).then(|| (n * mul) as u64)
+    (n >= 0.0).then_some((n * mul) as u64)
 }
 
 /// "2024-01-31" → seconds since the epoch at 00:00 UTC.

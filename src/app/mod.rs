@@ -13,6 +13,7 @@ mod palette;
 mod pane;
 mod preview;
 mod quicklook;
+mod remotes_ui;
 mod search_ui;
 mod settings_ui;
 mod shelf;
@@ -112,6 +113,9 @@ pub enum Msg {
     /// A request from another app over the local control channel.
     Ipc(crate::ipc::Request),
     Update(crate::update::State),
+    /// Events from another rclone remote's mount manager.
+    Remote(String, crate::gdrive::Event),
+    RemoteConnected,
     /// Path bar resolved a typed folder / file.
     GoTo(PathBuf),
     OpenPath(PathBuf),
@@ -243,6 +247,7 @@ pub struct App {
     saved_search_name: String,
     /// The shelf (session only).
     shelf: Vec<PathBuf>,
+    remotes: remotes_ui::Remotes,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -306,6 +311,7 @@ impl App {
             ws_name: String::new(),
             saved_search_name: String::new(),
             shelf: Vec::new(),
+            remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
         };
@@ -583,6 +589,8 @@ impl App {
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::Ipc(r) => self.on_ipc(r),
                 Msg::Update(s) => self.on_update(s),
+                Msg::Remote(n, e) => self.on_remote_event(n, e),
+                Msg::RemoteConnected => self.on_remote_connected(),
                 Msg::OpenPath(p) => self.open_file(p),
             }
         }
@@ -1732,8 +1740,9 @@ impl eframe::App for App {
         if !self.opts.bench_startup {
             self.save_settings(true);
         }
-        // Unmount Google Drive (waits until rclone has stopped).
+        // Unmount Google Drive and other remotes (waits until rclone stops).
         self.gdrive.handle = None;
+        self.remotes = remotes_ui::Remotes::default();
     }
 }
 

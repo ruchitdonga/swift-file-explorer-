@@ -142,6 +142,7 @@ pub enum Cmd {
     Checksums,
     WhoLocks,
     AddToShelf,
+    Compress7z,
 }
 
 pub enum Dialog {
@@ -591,7 +592,23 @@ impl App {
                     move |p, c, _| crate::fs::archive::compress(&sel, p, c),
                 );
             }
-            Cmd::Compress | Cmd::Restore | Cmd::EmptyBin => {}
+            Cmd::Compress7z if !sel.is_empty() => {
+                let title = format!("Compressing {} to 7z", plural(sel.len()));
+                self.spawn_op(
+                    title,
+                    JMode::Record,
+                    After::Rename(self.pane().id),
+                    move |p, c, _| {
+                        crate::fs::archive::compress_as(
+                            &sel,
+                            crate::fs::archive::Format::SevenZ,
+                            p,
+                            c,
+                        )
+                    },
+                );
+            }
+            Cmd::Compress | Cmd::Compress7z | Cmd::Restore | Cmd::EmptyBin => {}
             Cmd::RotateRight | Cmd::RotateLeft => {
                 let cw = matches!(cmd, Cmd::RotateRight);
                 let imgs: Vec<PathBuf> = sel
@@ -1535,6 +1552,7 @@ impl App {
                             item(ui, "Extract all", "", Cmd::Extract, true);
                         }
                         item(ui, "Compress to ZIP", "", Cmd::Compress, true);
+                        item(ui, "Compress to 7z", "", Cmd::Compress7z, true);
                         if single_disk {
                             item(ui, "Mount", "", Cmd::Mount, true);
                         }
@@ -2264,7 +2282,7 @@ fn cmd_glyph(c: Cmd) -> Option<super::icons::Glyph> {
         Cmd::Properties | Cmd::MoreOptions => G::Settings,
         Cmd::Restore => G::Up,
         Cmd::OpenNewTab => G::Plus,
-        Cmd::Extract | Cmd::Compress => G::Group,
+        Cmd::Extract | Cmd::Compress | Cmd::Compress7z => G::Group,
         Cmd::SetWallpaper => G::Preview,
         Cmd::Open => G::ChevronRight,
         _ => return None,

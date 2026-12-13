@@ -219,6 +219,23 @@ cargo test
 - **Workspaces**: the grid button next to + in the tab bar saves your open
   tabs under a name ("Work", "Photos") and switches between saved sets.
   Pinned tabs stay put. Also in the command palette.
+- **Search filters**: type `ext:pdf,docx`, `type:image` (folder, file,
+  image, video, audio, doc, code, archive), `size:>100MB` or
+  `size:10MB..1GB`, `modified:today` / `week` / `month` / `year` or
+  `modified:>2024-01-01` alongside the name. Save a search (filter menu ›
+  Save search) to keep it in the sidebar.
+- **Shelf**: right-click › Add to shelf, or drag items onto the sidebar,
+  from as many folders as you like; then Copy or Move them all into the
+  current folder.
+- **Image viewer** in Quick Look: mouse wheel zooms, drag pans,
+  double-click toggles fit / 100 %, F full screen, R rotate, Del sends to
+  the Recycle Bin and shows the next picture.
+- **Compress to 7z** next to Compress to ZIP (7-Zip, WinRAR and Windows 11
+  open it).
+- **Other cloud drives**: Settings › Google Drive › Other cloud drives
+  mounts any rclone remote (OneDrive, Dropbox, Box, SFTP, S3…) and has
+  one-click Connect for OneDrive, Dropbox and Box. Like Google Drive,
+  search never downloads their files.
 - **Win+E and "Open in Swift"** (Windows, Settings, both off by default):
   make Win+E open Swift, and/or add "Open in Swift" to Explorer's
   right-click menu. See [Registry keys](#registry-keys).

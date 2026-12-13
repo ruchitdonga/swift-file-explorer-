@@ -152,6 +152,8 @@ pub struct GDriveSettings {
     pub configured: bool,
     /// rclone remote-control port used for status queries.
     pub rc_port: u16,
+    /// Windows volume name; empty = "GoogleDrive".
+    pub volname: String,
 }
 
 impl Default for GDriveSettings {
@@ -164,6 +166,7 @@ impl Default for GDriveSettings {
             mount_at_startup: false,
             configured: false,
             rc_port: 5572,
+            volname: String::new(),
         }
     }
 }

@@ -244,6 +244,7 @@ impl App {
                 }
                 ui.separator();
                 self.gdrive_settings(ui);
+                self.remotes_settings(ui);
             });
         if !open {
             self.settings_ui.open = false;

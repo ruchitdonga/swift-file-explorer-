@@ -182,7 +182,27 @@ fn system_to_zip_time(md: &fs::Metadata) -> Option<zip::DateTime> {
 
 /// Compress `paths` into `<first name>.zip` (or "Archive.zip" for several)
 /// in their parent folder.
+/// Archive format to create.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Zip,
+    SevenZ,
+}
+
 pub fn compress(paths: &[PathBuf], progress: &Progress, cancel: &Cancel) -> OpResult {
+    compress_as(paths, Format::Zip, progress, cancel)
+}
+
+pub fn compress_as(
+    paths: &[PathBuf],
+    format: Format,
+    progress: &Progress,
+    cancel: &Cancel,
+) -> OpResult {
+    let ext = match format {
+        Format::Zip => "zip",
+        Format::SevenZ => "7z",
+    };
     let mut res = OpResult::default();
     let Some(parent) = paths.first().and_then(|p| p.parent()) else {
         return res;
@@ -197,13 +217,17 @@ pub fn compress(paths: &[PathBuf], progress: &Progress, cancel: &Cancel) -> OpRe
         } else {
             crate::model::stem_of(&n).to_string()
         };
-        format!("{base}.zip")
+        format!("{base}.{ext}")
     } else {
-        "Archive.zip".to_string()
+        format!("Archive.{ext}")
     };
     let dest = unique_path(parent, &name);
     res.changed = vec![parent.to_path_buf()];
-    match compress_into(paths, &dest, progress, cancel) {
+    let r = match format {
+        Format::Zip => compress_into(paths, &dest, progress, cancel),
+        Format::SevenZ => compress_7z_into(paths, &dest, progress, cancel),
+    };
+    match r {
         Ok(()) => {
             res.undo = Some(Undo::Copy(vec![dest.clone()]));
             res.created = vec![dest];
@@ -220,13 +244,13 @@ pub fn compress(paths: &[PathBuf], progress: &Progress, cancel: &Cancel) -> OpRe
     res
 }
 
-pub fn compress_into(
+/// Files and folders under `paths` with archive-relative names ("a/b.txt",
+/// folders end in "/"); adds file sizes to the progress total.
+fn collect(
     paths: &[PathBuf],
-    dest: &Path,
     p: &Progress,
     cancel: &Cancel,
-) -> io::Result<()> {
-    // Collect files first (for the progress total).
+) -> io::Result<Vec<(PathBuf, String, bool)>> {
     let mut files: Vec<(PathBuf, String, bool)> = Vec::new();
     for top in paths {
         let Some(base) = top.parent() else { continue };
@@ -255,6 +279,16 @@ pub fn compress_into(
             }
         }
     }
+    Ok(files)
+}
+
+pub fn compress_into(
+    paths: &[PathBuf],
+    dest: &Path,
+    p: &Progress,
+    cancel: &Cancel,
+) -> io::Result<()> {
+    let files = collect(paths, p, cancel)?;
     let out = fs::File::create(crate::fs::paths::long_path(dest))?;
     let mut zw = zip::ZipWriter::new(io::BufWriter::new(out));
     let opts = zip::write::SimpleFileOptions::default()
@@ -288,6 +322,71 @@ pub fn compress_into(
     Ok(())
 }
 
+/// Counts bytes into the progress and stops on cancel (for writers that
+/// pull from a reader, like the 7z encoder).
+struct ProgressReader<'a, R> {
+    inner: R,
+    p: &'a Progress,
+    cancel: &'a Cancel,
+}
+
+impl<R: Read> Read for ProgressReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        while self.p.paused.load(Ordering::Relaxed) && !self.cancel.is_cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let n = self.inner.read(buf)?;
+        self.p.done_bytes.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+/// Create a .7z (LZMA2) that 7-Zip, WinRAR and Windows 11 can open.
+pub fn compress_7z_into(
+    paths: &[PathBuf],
+    dest: &Path,
+    p: &Progress,
+    cancel: &Cancel,
+) -> io::Result<()> {
+    let files = collect(paths, p, cancel)?;
+    let mut w = sevenz_rust::SevenZWriter::create(crate::fs::paths::long_path(dest))
+        .map_err(io::Error::other)?;
+    for (path, rel, is_dir) in files {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let name = rel.trim_end_matches('/').to_string();
+        let entry = sevenz_rust::SevenZArchiveEntry::from_path(&path, name);
+        if is_dir {
+            w.push_archive_entry::<fs::File>(entry, None)
+                .map_err(io::Error::other)?;
+            continue;
+        }
+        if let Ok(mut c) = p.current.lock() {
+            *c = rel.clone();
+        }
+        let f = fs::File::open(crate::fs::paths::long_path(&path))?;
+        let r = ProgressReader {
+            inner: io::BufReader::new(f),
+            p,
+            cancel,
+        };
+        w.push_archive_entry(entry, Some(r)).map_err(|e| {
+            if cancel.is_cancelled() {
+                cancelled()
+            } else {
+                io::Error::other(e)
+            }
+        })?;
+        p.done_files.fetch_add(1, Ordering::Relaxed);
+    }
+    w.finish()?;
+    Ok(())
+}
+
 pub fn is_zip(name: &str) -> bool {
     crate::model::ext_of(name).eq_ignore_ascii_case("zip")
 }
@@ -295,6 +394,39 @@ pub fn is_zip(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seven_z_roundtrip() {
+        let base = std::env::temp_dir().join(format!("swift-7z-{}", std::process::id()));
+        let src = base.join("src");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), "hello 7z").unwrap();
+        let big: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        fs::write(src.join("sub").join("b.bin"), &big).unwrap();
+        let p = Progress::default();
+        let res = compress_as(
+            std::slice::from_ref(&src),
+            Format::SevenZ,
+            &p,
+            &Cancel::new(),
+        );
+        assert!(res.errors.is_empty(), "{:?}", res.errors);
+        let archive = base.join("src.7z");
+        assert!(archive.is_file());
+        assert_eq!(p.done_bytes.load(Ordering::Relaxed), 8 + 300_000);
+        let out = base.join("out");
+        sevenz_rust::decompress_file(&archive, &out).unwrap();
+        assert_eq!(
+            fs::read_to_string(out.join("src").join("a.txt")).unwrap(),
+            "hello 7z"
+        );
+        assert_eq!(
+            fs::read(out.join("src").join("sub").join("b.bin")).unwrap(),
+            big
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn compress_then_extract_roundtrip() {

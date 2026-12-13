@@ -20,6 +20,12 @@
 - [x] Batch D: transfer queue, BLAKE3-verified copies, colour tags, duplicate finder (cd9cd15)
 - [x] Batch E: accent colours, row density, custom shortcuts, pinned and draggable tabs, drop to pin (01831a9)
 
+- [x] Batch F: what's using this file, checksums, portable mode, taskbar progress (dac3603)
+- [x] Google Drive: own client ID when rclone's shared one is rate-limited (919f35e)
+- [x] Batch G: Ctrl+1–9, workspaces, Open in Swift / Win+E (opt-in), Office previews in Quick Look
+- [x] Batch H: search filter words + saved searches, shelf, image viewer, 7z creation, other rclone remotes
+- [x] Releases: GitHub Actions builds swift-windows-x86_64.exe on version tags; the Update button installs them
+
 ## Numbers (M9, Linux container, software GL; details in bench/README.md)
 | Metric | Goal | Result |
 |---|---|---|
