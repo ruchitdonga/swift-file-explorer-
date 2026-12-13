@@ -15,8 +15,9 @@ Windows Explorer on Windows 11 and also builds and runs on Linux.
 
 Get `swift-windows-x86_64.exe` (or `swift-linux-x86_64`) from the
 [latest release](https://github.com/ruchitdonga/swift-file-explorer-/releases/latest),
-put it in any folder you can write to (for example `C:\Tools\Swift`), and
-run it. No installer, no Rust needed.
+and run it. No installer, no Rust needed. To make it a regular app (Start
+menu, its own icon, uninstall from Settings › Apps), open Settings › Install
+Swift.
 
 Windows SmartScreen may warn the first time because the file isn't
 code-signed: click **More info › Run anyway**.
@@ -378,7 +379,22 @@ Swift refuses rather than overwriting it.
 
 | Key | What Swift does |
 |---|---|
-| `HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` | default value `"…\swift.exe"`, `DelegateExecute` = empty |
+| `HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` | Quick access (Windows 10): default value `"…\swift.exe"`, `DelegateExecute` = empty |
+| `HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}\shell\opennewwindow\command` | Home (Windows 11), same values |
+| `HKCU\Software\Classes\CLSID\{20d04fe0-3aea-1069-a2d8-08002b30309d}\shell\opennewwindow\command` | This PC, same values |
+
+Turning it off deletes these `opennewwindow` keys and any parent key Swift
+created that is left empty.
+
+**"Install Swift"** (Settings, Windows). Copies `swift.exe` to
+`%LOCALAPPDATA%\Programs\Swift`, adds `Swift.lnk` to the Start menu (and the
+desktop if ticked), and registers the uninstaller. Uninstall (Settings ›
+Apps, or Settings › Install) removes all of that and Swift's other registry
+entries; your Swift settings are kept.
+
+| Key | What Swift does |
+|---|---|
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Swift` | DisplayName, DisplayVersion, Publisher, DisplayIcon, InstallLocation, UninstallString (`"…\swift.exe" --uninstall`), NoModify, NoRepair, EstimatedSize |
 
 **"Set as desktop background"** (image context menu) calls Windows'
 `SystemParametersInfo(SPI_SETDESKWALLPAPER)`. Windows itself then stores

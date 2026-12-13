@@ -3,6 +3,7 @@
 
 pub mod clipboard;
 pub mod default_fm;
+pub mod install;
 pub mod mft;
 pub mod preview_host;
 pub mod props;

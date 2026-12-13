@@ -22,6 +22,8 @@ pub struct SettingsUi {
     pub win_e: Option<bool>,
     #[cfg(windows)]
     pub extras_error: Option<String>,
+    #[cfg(windows)]
+    pub desktop_shortcut: bool,
 }
 
 impl App {
@@ -239,6 +241,8 @@ impl App {
                     });
                     #[cfg(windows)]
                     windows_extras_ui(ui, &mut self.settings_ui);
+                    #[cfg(windows)]
+                    self.install_ui(ui);
                 } else {
                     ui.weak("On Linux, set Swift as the handler for inode/directory with: xdg-mime default swift.desktop inode/directory");
                 }
@@ -562,5 +566,49 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi) {
     }
     if let Some(e) = &st.extras_error {
         ui.colored_label(super::theme::pal(ui).danger, e);
+    }
+}
+
+#[cfg(windows)]
+impl App {
+    /// "Install Swift" (per user): Start menu, Settings › Apps entry.
+    fn install_ui(&mut self, ui: &mut Ui) {
+        use crate::platform::windows::install;
+        ui.add_space(8.0);
+        ui.strong("Install");
+        if install::running_installed() {
+            ui.label("Swift is installed: Start menu, and Settings › Apps to uninstall.");
+            if ui.button("Uninstall…").clicked() {
+                install::uninstall_from_cli();
+                if !install::is_installed() {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            return;
+        }
+        ui.label(
+            "Copy Swift to your programs folder and add it to the Start menu and Settings › Apps \
+             (for your user, no admin needed). Updates then install there.",
+        );
+        ui.horizontal(|ui| {
+            ui.checkbox(
+                &mut self.settings_ui.desktop_shortcut,
+                "Desktop shortcut too",
+            );
+            if ui.button("Install Swift").clicked() {
+                match install::install(self.settings_ui.desktop_shortcut) {
+                    Ok(exe) => {
+                        self.toast(ToastKind::Info, "Installed. Starting the installed copy…");
+                        self.restart_into(&exe);
+                    }
+                    Err(e) => self.toast(ToastKind::Error, format!("Install failed: {e}")),
+                }
+            }
+        });
+        ui.collapsing("Registry keys this changes", |ui| {
+            for k in install::KEYS {
+                ui.monospace(k);
+            }
+        });
     }
 }

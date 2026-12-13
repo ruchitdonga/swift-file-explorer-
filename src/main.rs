@@ -8,6 +8,7 @@ mod dirsize;
 mod fs;
 mod gdrive;
 mod hash;
+mod icon_art;
 mod ipc;
 mod jobs;
 mod locks;
@@ -100,6 +101,11 @@ fn main() {
     if bench_cli(&args) {
         return;
     }
+    #[cfg(windows)]
+    if args.iter().any(|a| a == "--uninstall") {
+        platform::windows::install::uninstall_from_cli();
+        return;
+    }
     update::cleanup();
     let mut start: Option<PathBuf> = None;
     let mut bench_startup = false;
@@ -120,7 +126,12 @@ fn main() {
         .with_app_id("swift")
         .with_inner_size([w, h])
         .with_min_inner_size([480.0, 320.0])
-        .with_drag_and_drop(true);
+        .with_drag_and_drop(true)
+        .with_icon(std::sync::Arc::new(eframe::egui::IconData {
+            rgba: icon_art::icon_rgba(64),
+            width: 64,
+            height: 64,
+        }));
     let options = eframe::NativeOptions {
         viewport,
         multisampling: 0,

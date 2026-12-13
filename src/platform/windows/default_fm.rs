@@ -139,36 +139,79 @@ pub fn set_menu_entry(exe: &std::path::Path, on: bool) -> std::io::Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Win+E opens Swift. Windows runs the "opennewwindow" verb of the This PC /
-// Quick access shell folder for Win+E; a per-user override of that verb is
-// how other Explorer replacements do it. Removing the key restores Explorer.
+// Win+E opens Swift. Win+E runs the "opennewwindow" verb of File Explorer's
+// start page: Quick access (Windows 10), Home or This PC (Windows 11,
+// depending on "Open File Explorer to"). A per-user override of that verb
+// on all three is how other Explorer replacements do it. Turning it off
+// deletes only those verbs (and keys Swift created), restoring Explorer.
 
-const WIN_E_CLSID: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
-
-pub const WIN_E_KEYS: [&str; 1] = [
-    r"HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command",
+const WIN_E_CLSIDS: [&str; 3] = [
+    "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}", // Quick access
+    "{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", // Home (Windows 11)
+    "{20d04fe0-3aea-1069-a2d8-08002b30309d}", // This PC
 ];
 
-pub fn win_e_enabled() -> bool {
+pub const WIN_E_KEYS: [&str; 3] = [
+    r"HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command",
+    r"HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}\shell\opennewwindow\command",
+    r"HKCU\Software\Classes\CLSID\{20d04fe0-3aea-1069-a2d8-08002b30309d}\shell\opennewwindow\command",
+];
+
+fn verb_key(clsid: &str) -> String {
+    format!(r"Software\Classes\CLSID\{clsid}\shell\opennewwindow")
+}
+
+fn ours(clsid: &str) -> bool {
     RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(format!(r"{WIN_E_CLSID}\shell\opennewwindow\command"))
+        .open_subkey(format!(r"{}\command", verb_key(clsid)))
         .and_then(|k| k.get_value::<String, _>(""))
         .is_ok_and(|v| v.to_ascii_lowercase().contains("swift"))
+}
+
+pub fn win_e_enabled() -> bool {
+    WIN_E_CLSIDS.iter().any(|c| ours(c))
+}
+
+/// Delete `path` if it has no subkeys and no values (cleans up keys Swift
+/// created without touching ones that hold something else).
+fn delete_if_empty(hkcu: &RegKey, path: &str) {
+    if let Ok(k) = hkcu.open_subkey(path)
+        && k.enum_keys().next().is_none()
+        && k.enum_values().next().is_none()
+    {
+        drop(k);
+        let _ = hkcu.delete_subkey(path);
+    }
 }
 
 pub fn set_win_e(exe: &std::path::Path, on: bool) -> std::io::Result<()> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if on {
-        if hkcu.open_subkey(WIN_E_CLSID).is_ok() && !win_e_enabled() {
-            return Err(std::io::Error::other(
-                "another app already handles Win+E; turn it off there first",
-            ));
+        // Never overwrite another app's Win+E handler.
+        for c in WIN_E_CLSIDS {
+            if hkcu
+                .open_subkey(format!(r"{}\command", verb_key(c)))
+                .is_ok()
+                && !ours(c)
+            {
+                return Err(std::io::Error::other(
+                    "another app already handles Win+E; turn it off there first",
+                ));
+            }
         }
-        let (c, _) = hkcu.create_subkey(format!(r"{WIN_E_CLSID}\shell\opennewwindow\command"))?;
-        c.set_value("", &format!("\"{}\"", exe.display()))?;
-        c.set_value("DelegateExecute", &"")?;
-    } else if win_e_enabled() {
-        hkcu.delete_subkey_all(WIN_E_CLSID)?;
+        for c in WIN_E_CLSIDS {
+            let (k, _) = hkcu.create_subkey(format!(r"{}\command", verb_key(c)))?;
+            k.set_value("", &format!("\"{}\"", exe.display()))?;
+            k.set_value("DelegateExecute", &"")?;
+        }
+    } else {
+        for c in WIN_E_CLSIDS {
+            if ours(c) {
+                let _ = hkcu.delete_subkey_all(verb_key(c));
+                delete_if_empty(&hkcu, &format!(r"Software\Classes\CLSID\{c}\shell"));
+                delete_if_empty(&hkcu, &format!(r"Software\Classes\CLSID\{c}"));
+            }
+        }
     }
     Ok(())
 }
