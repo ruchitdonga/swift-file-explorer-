@@ -15,6 +15,7 @@ mod preview;
 mod quicklook;
 mod search_ui;
 mod settings_ui;
+mod shelf;
 mod shortcuts;
 mod sidebar;
 mod sysicons;
@@ -240,6 +241,8 @@ pub struct App {
     taskbar_last: Option<(u64, bool)>,
     ws_name: String,
     saved_search_name: String,
+    /// The shelf (session only).
+    shelf: Vec<PathBuf>,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -302,6 +305,7 @@ impl App {
             taskbar_last: None,
             ws_name: String::new(),
             saved_search_name: String::new(),
+            shelf: Vec::new(),
             update_manual: false,
             hwnd: 0,
         };

@@ -141,6 +141,7 @@ pub enum Cmd {
     FindDuplicates,
     Checksums,
     WhoLocks,
+    AddToShelf,
 }
 
 pub enum Dialog {
@@ -196,6 +197,8 @@ pub struct OpsState {
     pub drop_zones: Vec<(u64, Rect, Option<u32>)>,
     /// Sidebar "Quick access" area: dropping folders there pins them.
     pub pin_zone: Option<Rect>,
+    /// Sidebar shelf: dropping items there collects them.
+    pub shelf_zone: Option<Rect>,
     clip: Option<Clip>,
     undo_busy: bool,
     /// Where the custom menu was, for "Show more options".
@@ -237,7 +240,7 @@ impl App {
     }
 
     /// Folder of the focused pane, if it is a real folder (not search).
-    fn target_dir(&self) -> Option<PathBuf> {
+    pub(super) fn target_dir(&self) -> Option<PathBuf> {
         let p = self.pane();
         match &p.loc {
             Location::Folder(d) if p.search.is_none() => Some(d.clone()),
@@ -641,6 +644,15 @@ impl App {
                 }
             }
             Cmd::WhoLocks => self.open_locks(sel.clone()),
+            Cmd::AddToShelf => {
+                let n = self.shelf_add(sel.clone());
+                if n > 0 {
+                    self.toast(
+                        ToastKind::Info,
+                        format!("Added {} to the shelf (sidebar)", plural(n)),
+                    );
+                }
+            }
             Cmd::FindDuplicates => {
                 let p = self.pane();
                 let target = p
@@ -1265,6 +1277,31 @@ impl App {
             }
         }
         let Some(pos) = pos else { return };
+        if self.ops.shelf_zone.is_some_and(|z| z.contains(pos)) {
+            let paths = drag.paths.clone();
+            if released {
+                self.ops.drag = None;
+                let n = self.shelf_add(paths);
+                if n > 0 {
+                    self.toast(ToastKind::Info, format!("Added {} to the shelf", plural(n)));
+                }
+                return;
+            }
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            egui::Area::new(egui::Id::unique("drag-label"))
+                .fixed_pos(pos + vec2(14.0, 16.0))
+                .order(egui::Order::Tooltip)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(format!("Put {} on the shelf", plural(paths.len())))
+                                .extend(),
+                        );
+                    });
+                });
+            return;
+        }
         if self.ops.pin_zone.is_some_and(|z| z.contains(pos)) {
             let dirs: Vec<PathBuf> = drag.paths.iter().filter(|p| p.is_dir()).cloned().collect();
             if released {
@@ -1536,6 +1573,7 @@ impl App {
                         }
                         if n > 0 {
                             item(ui, "What's using this?", "", Cmd::WhoLocks, true);
+                            item(ui, "Add to shelf", "", Cmd::AddToShelf, true);
                         }
                         if single_dir {
                             item(ui, "Disk usage map", "", Cmd::DiskUsage, true);

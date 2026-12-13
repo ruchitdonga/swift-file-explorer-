@@ -230,6 +230,8 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add_space(4.0);
+                let any_drag = self.ops.drag.is_some();
+                self.shelf_ui(ui, any_drag);
                 if item(ui, SideIcon::Home, "Home", cur == Location::Home).clicked() {
                     nav = Some(Location::Home);
                 }
