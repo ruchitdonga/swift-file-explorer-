@@ -239,7 +239,9 @@ impl App {
         q.include_hidden = self.settings.show_hidden;
         q.cloud_volume = self.pane().cloud_volume;
         q.instant = self.search_opts.whole_drive && self.settings.instant_search;
-        let content = o.contents && !text.is_empty();
+        // Typed filters (ext:, type:, size:, modified:) override the menu's.
+        q.apply_filters();
+        let content = o.contents && !q.text.is_empty();
         self.pane_mut().start_search(q, root, content, &out);
     }
 

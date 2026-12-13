@@ -239,6 +239,13 @@ pub struct Query {
     pub cloud_volume: bool,
     /// Whole-drive search may use the NTFS index (Windows, admin).
     pub instant: bool,
+    /// `ext:pdf,docx` (lowercase, no dot). Empty = any.
+    pub exts: Vec<String>,
+    /// `type:file`: files only.
+    pub files_only: bool,
+    /// `modified:>2024-01-01` / `modified:<…` (unix seconds).
+    pub modified_after: Option<i64>,
+    pub modified_before: Option<i64>,
 }
 
 impl Query {
@@ -253,12 +260,137 @@ impl Query {
             include_hidden: false,
             cloud_volume: false,
             instant: false,
+            exts: Vec::new(),
+            files_only: false,
+            modified_after: None,
+            modified_before: None,
         }
+    }
+
+    /// Pull filter words out of the search text (`ext:`, `type:`, `size:`,
+    /// `modified:`) into the query; the rest stays the name to match.
+    /// Unknown or malformed filters are left in the text, unchanged.
+    pub fn apply_filters(&mut self) {
+        let mut rest: Vec<&str> = Vec::new();
+        let text = std::mem::take(&mut self.text);
+        for word in text.split_whitespace() {
+            let Some((key, val)) = word.split_once(':') else {
+                rest.push(word);
+                continue;
+            };
+            let ok = match key.to_ascii_lowercase().as_str() {
+                "ext" => {
+                    let v: Vec<String> = val
+                        .split(',')
+                        .map(|e| e.trim_start_matches('.').to_ascii_lowercase())
+                        .filter(|e| !e.is_empty())
+                        .collect();
+                    let any = !v.is_empty();
+                    self.exts.extend(v);
+                    any
+                }
+                "type" | "kind" => self.set_kind(val),
+                "size" => self.set_size(val),
+                "modified" | "date" => self.set_modified(val),
+                _ => false,
+            };
+            if !ok {
+                rest.push(word);
+            }
+        }
+        self.text = rest.join(" ");
+    }
+
+    fn set_kind(&mut self, v: &str) -> bool {
+        self.kind = match v.to_ascii_lowercase().trim_end_matches('s') {
+            "folder" | "dir" | "directory" => KindFilter::Folder,
+            "image" | "picture" | "photo" => KindFilter::Image,
+            "video" | "movie" => KindFilter::Video,
+            "audio" | "music" | "song" => KindFilter::Audio,
+            "doc" | "document" => KindFilter::Document,
+            "code" | "source" => KindFilter::Code,
+            "archive" | "zip" => KindFilter::Archive,
+            "file" => {
+                self.files_only = true;
+                return true;
+            }
+            _ => return false,
+        };
+        true
+    }
+
+    fn set_size(&mut self, v: &str) -> bool {
+        if let Some((a, b)) = v.split_once("..") {
+            return match (parse_size(a), parse_size(b)) {
+                (Some(a), Some(b)) => {
+                    self.min_size = Some(a);
+                    self.max_size = Some(b);
+                    true
+                }
+                _ => false,
+            };
+        }
+        if let Some(n) = v
+            .strip_prefix(">=")
+            .or_else(|| v.strip_prefix('>'))
+            .and_then(parse_size)
+        {
+            self.min_size = Some(n);
+            return true;
+        }
+        if let Some(n) = v
+            .strip_prefix("<=")
+            .or_else(|| v.strip_prefix('<'))
+            .and_then(parse_size)
+        {
+            self.max_size = Some(n);
+            return true;
+        }
+        false
+    }
+
+    fn set_modified(&mut self, v: &str) -> bool {
+        let lower = v.to_ascii_lowercase();
+        let d = match lower
+            .trim_start_matches("this-")
+            .trim_start_matches("last-")
+        {
+            "today" => Some(DateFilter::Today),
+            "week" => Some(DateFilter::Week),
+            "month" => Some(DateFilter::Month),
+            "year" => Some(DateFilter::Year),
+            _ => None,
+        };
+        if let Some(d) = d {
+            self.date = d;
+            return true;
+        }
+        let local = |s: &str| parse_date(s).map(|t| t - crate::util::local_offset_secs(t));
+        if let Some(t) = v.strip_prefix('>').and_then(local) {
+            self.modified_after = Some(t);
+            return true;
+        }
+        if let Some(t) = v.strip_prefix('<').and_then(local) {
+            self.modified_before = Some(t);
+            return true;
+        }
+        false
     }
 
     /// Size/date/kind filters (name already matched).
     pub fn accepts(&self, e: &Entry, since: Option<i64>) -> bool {
         if !self.kind.accepts(e.kind()) {
+            return false;
+        }
+        if (self.files_only || !self.exts.is_empty()) && e.is_dir() {
+            return false;
+        }
+        if !self.exts.is_empty() && !self.exts.iter().any(|x| e.ext().eq_ignore_ascii_case(x)) {
+            return false;
+        }
+        if self.modified_after.is_some_and(|t| e.mtime < t)
+            || self.modified_before.is_some_and(|t| e.mtime >= t)
+        {
             return false;
         }
         if !e.is_dir() {
@@ -277,6 +409,44 @@ impl Query {
         }
         true
     }
+}
+
+/// "100MB", "1.5gb", "500k", "42" (bytes).
+pub fn parse_size(s: &str) -> Option<u64> {
+    let s = s.trim().to_ascii_lowercase();
+    let split = s
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(s.len());
+    let (num, unit) = s.split_at(split);
+    let n: f64 = num.parse().ok()?;
+    let mul: f64 = match unit.trim_end_matches('b') {
+        "" => 1.0,
+        "k" => 1024.0,
+        "m" => 1024.0 * 1024.0,
+        "g" => 1024.0 * 1024.0 * 1024.0,
+        "t" => 1024f64.powi(4),
+        _ => return None,
+    };
+    (n >= 0.0).then(|| (n * mul) as u64)
+}
+
+/// "2024-01-31" → seconds since the epoch at 00:00 UTC.
+pub fn parse_date(s: &str) -> Option<i64> {
+    let mut it = s.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let d: i64 = it.next()?.parse().ok()?;
+    if it.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days from civil (Howard Hinnant's algorithm).
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146_097 + doe - 719_468) * 86_400)
 }
 
 #[derive(Default, Debug)]
@@ -476,6 +646,38 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_words() {
+        let mut q = Query::new("report ext:pdf,.DOCX size:>1.5MB modified:>2024-01-01 type:file");
+        q.apply_filters();
+        assert_eq!(q.text, "report");
+        assert_eq!(q.exts, vec!["pdf", "docx"]);
+        assert_eq!(q.min_size, Some((1.5 * 1024.0 * 1024.0) as u64));
+        assert!(q.files_only);
+        assert!(q.modified_after.is_some());
+        let mut q = Query::new("size:10mb..1gb modified:this-week type:images");
+        q.apply_filters();
+        assert_eq!(q.text, "");
+        assert_eq!((q.min_size, q.max_size), (Some(10 << 20), Some(1 << 30)));
+        assert_eq!(q.date, DateFilter::Week);
+        assert_eq!(q.kind, KindFilter::Image);
+        // Unknown filters and URLs stay in the text.
+        let mut q = Query::new("http://x foo:bar size:huge");
+        q.apply_filters();
+        assert_eq!(q.text, "http://x foo:bar size:huge");
+    }
+
+    #[test]
+    fn dates_and_sizes() {
+        assert_eq!(parse_date("1970-01-01"), Some(0));
+        assert_eq!(parse_date("2000-03-01"), Some(951_868_800));
+        assert_eq!(parse_date("2024-13-01"), None);
+        assert_eq!(parse_size("500k"), Some(512_000));
+        assert_eq!(parse_size("2GB"), Some(2 << 30));
+        assert_eq!(parse_size("7"), Some(7));
+        assert_eq!(parse_size("x"), None);
+    }
     use std::sync::Mutex;
 
     #[test]
