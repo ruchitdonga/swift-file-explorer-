@@ -72,6 +72,10 @@ pub struct QuickLook {
     job: JobSlot,
     opened_at: Instant,
     loaded_at: Instant,
+    /// Image viewer: zoom relative to "fit", pan offset, full screen.
+    zoom: f32,
+    pan: egui::Vec2,
+    full: bool,
     #[cfg(windows)]
     native: Option<crate::platform::windows::preview_host::Host>,
     #[cfg(windows)]
@@ -87,6 +91,9 @@ impl Default for QuickLook {
             job: JobSlot::default(),
             opened_at: Instant::now(),
             loaded_at: Instant::now(),
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            full: false,
             #[cfg(windows)]
             native: None,
             #[cfg(windows)]
@@ -155,6 +162,11 @@ impl App {
         self.quicklook.job.stop();
         self.quicklook.content = Content::Loading;
         self.audio.stop();
+        if self.quicklook.full {
+            self.quicklook.full = false;
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
         #[cfg(windows)]
         {
             self.quicklook.native = None;
@@ -166,8 +178,36 @@ impl App {
         if !self.quicklook.open {
             return false;
         }
+        let image = matches!(self.quicklook.content, Content::Image(_));
         match key {
+            Key::Escape if self.quicklook.full => {
+                self.quicklook.full = false;
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            }
             Key::Escape | Key::Space => self.close_quicklook(),
+            Key::F if !m.any() => {
+                self.quicklook.full = !self.quicklook.full;
+                self.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.quicklook.full));
+            }
+            Key::Plus | Key::Equals if image => {
+                self.quicklook.zoom = (self.quicklook.zoom * 1.25).min(40.0)
+            }
+            Key::Minus if image => self.quicklook.zoom = (self.quicklook.zoom / 1.25).max(0.1),
+            Key::Num0 if image => {
+                self.quicklook.zoom = 1.0;
+                self.quicklook.pan = egui::Vec2::ZERO;
+            }
+            Key::R if image && !m.any() => {
+                let ctx = self.ctx.clone();
+                self.run_cmd(&ctx, super::ops_ui::Cmd::RotateRight);
+            }
+            Key::Delete if !m.any() => {
+                // Recycle Bin, as always; Quick Look moves on to the next item.
+                let ctx = self.ctx.clone();
+                self.run_cmd(&ctx, super::ops_ui::Cmd::Trash);
+            }
             Key::ArrowLeft | Key::ArrowUp => {
                 super::keys::move_cursor(self.pane_mut(), -1, Modifiers::NONE)
             }
@@ -237,6 +277,8 @@ impl App {
         if self.quicklook.key.as_ref() != Some(&key) {
             self.quicklook.key = Some(key);
             self.audio.stop();
+            self.quicklook.zoom = 1.0;
+            self.quicklook.pan = egui::Vec2::ZERO;
             #[cfg(windows)]
             {
                 self.quicklook.native = None;
@@ -291,6 +333,8 @@ impl App {
         let mut close = false;
         let mut open = false;
         let mut native_rect: Option<egui::Rect> = None;
+        let (mut zoom, mut pan, full) =
+            (self.quicklook.zoom, self.quicklook.pan, self.quicklook.full);
         egui::Area::new(egui::Id::unique("quicklook"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
@@ -305,8 +349,14 @@ impl App {
                 if bg.clicked() {
                     close = true;
                 }
-                let w = (screen.width() * 0.8).min(1200.0);
-                let h = (screen.height() * 0.84).min(900.0);
+                let (w, h) = if full {
+                    (screen.width(), screen.height())
+                } else {
+                    (
+                        (screen.width() * 0.8).min(1200.0),
+                        (screen.height() * 0.84).min(900.0),
+                    )
+                };
                 let scale = 0.96 + 0.04 * appear;
                 let panel = egui::Rect::from_center_size(screen.center(), vec2(w, h) * scale);
                 ui.painter().rect(
@@ -365,9 +415,43 @@ impl App {
                     }
                     Content::Image(t) => {
                         let s = t.resolution_vec2();
-                        let k = (body.width() / s.x).min(body.height() / s.y).min(2.0);
-                        let r = egui::Rect::from_center_size(body.center(), s * k);
-                        ui.painter().add(
+                        let fit = (body.width() / s.x).min(body.height() / s.y).min(2.0);
+                        // Zoom with the wheel (around the pointer), drag to
+                        // pan, double-click toggles fit / actual size.
+                        let resp = ui.interact(
+                            body,
+                            ui.scope_id().with("ql-image"),
+                            egui::Sense::click_and_drag(),
+                        );
+                        if resp.hovered() {
+                            let dy = ui.input(|i| i.smooth_scroll_delta.y);
+                            if dy != 0.0 {
+                                let old = zoom;
+                                zoom = (zoom * (dy * 0.0025).exp()).clamp(0.1, 40.0);
+                                if let Some(p) = resp.hover_pos() {
+                                    let c = body.center() + pan;
+                                    pan += (p - c) * (1.0 - zoom / old);
+                                }
+                            }
+                        }
+                        if resp.dragged() {
+                            pan += resp.drag_delta();
+                        }
+                        if resp.double_clicked() {
+                            if (zoom - 1.0).abs() < 0.01 {
+                                zoom = (1.0 / fit).max(1.0);
+                            } else {
+                                zoom = 1.0;
+                                pan = egui::Vec2::ZERO;
+                            }
+                        }
+                        if zoom > 1.0 {
+                            resp.on_hover_cursor(egui::CursorIcon::Grab);
+                        }
+                        let k = fit * zoom;
+                        let r = egui::Rect::from_center_size(body.center() + pan, s * k);
+                        let p = ui.painter().with_clip_rect(body);
+                        p.add(
                             egui::epaint::RectShape::filled(
                                 r,
                                 CornerRadius::same(6),
@@ -543,11 +627,17 @@ impl App {
                 ui.painter().text(
                     hint,
                     egui::Align2::CENTER_CENTER,
-                    "← →  browse     Enter  open     Space / Esc  close",
+                    if matches!(self.quicklook.content, Content::Image(_)) {
+                        "← →  browse   wheel  zoom   F  full screen   R  rotate   Del  delete   Esc  close"
+                    } else {
+                        "← →  browse     Enter  open     Space / Esc  close"
+                    },
                     theme::mono(11.0),
                     pal.text3,
                 );
             });
+        self.quicklook.zoom = zoom;
+        self.quicklook.pan = pan;
         #[cfg(windows)]
         self.native_tick(ctx, native_rect, &path, appear);
         #[cfg(not(windows))]
