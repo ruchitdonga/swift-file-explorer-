@@ -127,6 +127,8 @@ pub enum Msg {
 /// Things views ask the app to do after drawing.
 pub enum Action {
     SortBy(crate::model::SortKey),
+    /// Show a folder in the other pane (turns dual pane on if needed).
+    OpenOther(Location),
     OpenEntry {
         pane: u64,
         idx: u32,
@@ -656,15 +658,45 @@ impl App {
     pub(super) fn toggle_dual(&mut self) {
         let a = self.active;
         if self.tabs[a].panes.len() > 1 {
+            self.remember_other_pane();
             let mut p = self.tabs[a].panes.remove(1);
             p.release();
             self.tabs[a].focus = 0;
         } else {
-            let loc = self.tabs[a].pane().loc.clone();
+            // The second pane opens where it was last time (if that folder
+            // still exists), else in the same folder as the first.
+            let loc = match self.settings.dual_other.clone() {
+                Some(p) if p.is_dir() => Location::Folder(p),
+                _ => self.tabs[a].pane().loc.clone(),
+            };
             let p = self.new_pane(loc);
             self.tabs[a].panes.push(p);
             self.tabs[a].focus = 1;
         }
+    }
+
+    /// Store the second pane's folder for next time.
+    fn remember_other_pane(&mut self) {
+        let a = self.active;
+        if let Some(p) = self.tabs[a].panes.get(1).and_then(|p| p.path()) {
+            self.settings.dual_other = Some(p.to_path_buf());
+            self.settings_dirty = true;
+        }
+    }
+
+    /// "Open in other pane": show `loc` in the pane that isn't focused,
+    /// turning dual pane on first if needed. Focus stays where it is.
+    pub(super) fn open_in_other_pane(&mut self, loc: Location) {
+        let a = self.active;
+        if self.tabs[a].panes.len() < 2 {
+            let p = self.new_pane(loc);
+            self.tabs[a].panes.push(p);
+            return; // focus stays on the first pane
+        }
+        let other = 1 - self.tabs[a].focus.min(1);
+        let cloud = self.is_cloud_location(&loc);
+        let out = self.out.clone();
+        self.tabs[a].panes[other].navigate(loc, true, &out, &self.settings, cloud);
     }
 
     pub(super) fn toggle_preview(&mut self) {
@@ -726,6 +758,7 @@ impl App {
                     }
                 }
                 Action::Navigate(loc) => self.navigate(loc),
+                Action::OpenOther(loc) => self.open_in_other_pane(loc),
                 Action::Cmd(c) => self.run_cmd(ctx, c),
                 a @ (Action::ContextMenu { .. }
                 | Action::StartDrag { .. }
@@ -1074,6 +1107,9 @@ impl App {
             .collect();
         self.settings.active_tab = self.active.saturating_sub(pinned);
         self.settings.last_folder = self.pane().path().map(Path::to_path_buf);
+        if let Some(p) = self.tabs[self.active].panes.get(1).and_then(|p| p.path()) {
+            self.settings.dual_other = Some(p.to_path_buf());
+        }
     }
 
     fn status_bar(&mut self, ui: &mut Ui) {

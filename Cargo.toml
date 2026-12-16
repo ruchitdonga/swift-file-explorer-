@@ -204,3 +204,7 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.urlencoding]
 opt-level = "s"
+[profile.release.package.zopfli]
+opt-level = "s"
+[profile.release.package.polling]
+opt-level = "s"

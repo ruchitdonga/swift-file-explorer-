@@ -266,6 +266,10 @@ cargo test
   switch back to name-only, like Explorer); area select starts from empty
   space. While dragging, a preview shows the item's icon or thumbnail, a
   stack with a count badge for several items, and what the drop will do.
+- **Two folders side by side**: click a pane to make it the active one (the
+  sidebar, address bar and keys act on it). Right-click a folder in the
+  sidebar or the file list › Open in other pane (or Open in dual pane) to show
+  it on the other side. The second pane reopens where it was last time.
 - **Dual pane options** (right-click the divider, Settings › Dual pane, or
   the command palette): side by side or one above the other, drag the
   divider to resize (double-click: equal sizes), swap panes (Ctrl+U), same

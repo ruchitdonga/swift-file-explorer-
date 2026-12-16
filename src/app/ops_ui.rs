@@ -98,6 +98,7 @@ pub enum DropMode {
 pub enum Cmd {
     Open,
     OpenNewTab,
+    OpenOtherPane,
     Cut,
     Copy,
     Paste,
@@ -450,6 +451,17 @@ impl App {
         let sel = self.pane().selected_paths();
         match cmd {
             Cmd::Open => self.open_selection(),
+            Cmd::OpenOtherPane => {
+                let p = self.pane();
+                let dir = p
+                    .selected()
+                    .into_iter()
+                    .filter(|i| p.list.entries.get(*i as usize).is_some_and(|e| e.is_dir()))
+                    .find_map(|i| p.list.path_of(i));
+                if let Some(d) = dir {
+                    self.open_in_other_pane(Location::Folder(d));
+                }
+            }
             Cmd::OpenNewTab => {
                 let p = self.pane();
                 let dirs: Vec<PathBuf> = p
@@ -1713,6 +1725,7 @@ impl App {
                         item(ui, "Open", "Enter", Cmd::Open, true);
                         if any_dir {
                             item(ui, "Open in new tab", "", Cmd::OpenNewTab, true);
+                            item(ui, "Open in other pane", "", Cmd::OpenOtherPane, true);
                         }
                         ui.separator();
                         item(ui, "Cut", "Ctrl+X", Cmd::Cut, true);
@@ -2465,6 +2478,7 @@ fn cmd_glyph(c: Cmd) -> Option<super::icons::Glyph> {
         Cmd::Properties | Cmd::MoreOptions => G::Settings,
         Cmd::Restore => G::Up,
         Cmd::OpenNewTab => G::Plus,
+        Cmd::OpenOtherPane => G::Dual,
         Cmd::Extract | Cmd::Compress | Cmd::Compress7z => G::Group,
         Cmd::SetWallpaper => G::Preview,
         Cmd::Open => G::ChevronRight,

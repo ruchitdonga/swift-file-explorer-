@@ -263,6 +263,9 @@ pub struct Settings {
     pub dual_stacked: bool,
     /// Dual pane: share of the first pane (0.15–0.85).
     pub dual_ratio: f32,
+    /// Dual pane: the second pane's folder when it was last open (it opens
+    /// there again instead of copying the first pane's folder).
+    pub dual_other: Option<PathBuf>,
     /// Dual pane: show the F3…F8 bar.
     pub fkey_bar: bool,
     /// New windows open in dual pane.
@@ -346,6 +349,7 @@ impl Default for Settings {
             commander_keys: false,
             dual_stacked: false,
             dual_ratio: 0.5,
+            dual_other: None,
             fkey_bar: true,
             dual_at_start: false,
             sync_nav: false,

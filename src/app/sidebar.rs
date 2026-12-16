@@ -231,6 +231,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add_space(4.0);
                 let any_drag = self.ops.drag.is_some();
+                let dual = self.tabs[self.active].panes.len() > 1;
                 self.shelf_ui(ui, any_drag);
                 if item(ui, SideIcon::Home, "Home", cur == Location::Home).clicked() {
                     nav = Some(Location::Home);
@@ -259,6 +260,7 @@ impl App {
                         crate::fs::paths::display(&p).to_string()
                     };
                     r.on_hover_text(tip).context_menu(|ui| {
+                        other_pane_item(ui, &mut self.actions, &p, dual);
                         if ui.button("Unpin from Quick access").clicked() {
                             unpin = Some(p.clone());
                             ui.close();
@@ -310,7 +312,9 @@ impl App {
                 for (name, path, kind) in folders {
                     let Some(path) = path else { continue };
                     let sel = cur.path() == Some(path.as_path());
-                    if item(ui, SideIcon::Kind(kind), name, sel).clicked() {
+                    let r = item(ui, SideIcon::Kind(kind), name, sel);
+                    r.context_menu(|ui| other_pane_item(ui, &mut self.actions, &path, dual));
+                    if r.clicked() {
                         nav = Some(Location::Folder(path));
                     }
                 }
@@ -573,5 +577,25 @@ impl App {
                 };
                 out.send(super::Msg::Toast(msg.0, msg.1));
             });
+    }
+}
+
+/// Sidebar folder menu entry: show this folder in the other pane.
+fn other_pane_item(
+    ui: &mut egui::Ui,
+    actions: &mut Vec<super::Action>,
+    path: &std::path::Path,
+    dual: bool,
+) {
+    let label = if dual {
+        "Open in other pane"
+    } else {
+        "Open in dual pane"
+    };
+    if ui.button(label).clicked() {
+        actions.push(super::Action::OpenOther(Location::Folder(
+            path.to_path_buf(),
+        )));
+        ui.close();
     }
 }
