@@ -273,14 +273,18 @@ impl Pane {
             return;
         }
         if let Some(p) = self.loc.path() {
-            if let Some(v) = settings.folder_view(p) {
-                self.view = v.view;
-                self.sort = v.sort;
-                self.group = v.group;
-            } else {
-                self.view = settings.default_view;
-                self.sort = SortSpec::default();
-                self.group = GroupBy::None;
+            match settings.folder_view(p).filter(|_| settings.per_folder_view) {
+                Some(v) => {
+                    self.view = v.view;
+                    self.sort = v.sort;
+                    self.group = v.group;
+                }
+                None => {
+                    // Shared view: the same layout everywhere.
+                    self.view = settings.default_view;
+                    self.sort = settings.default_sort;
+                    self.group = settings.default_group;
+                }
             }
         } else {
             // Recycle Bin, tags, duplicates…: don't inherit the last
@@ -920,6 +924,15 @@ impl Pane {
         for r in lo..=hi.min(self.rows.len().saturating_sub(1)) {
             if let Row::Item(i) = self.rows[r] {
                 self.sel.set(i, true);
+            }
+        }
+    }
+
+    /// Select what isn't selected and the other way round.
+    pub fn invert_selection(&mut self) {
+        for r in &self.rows {
+            if let Row::Item(i) = r {
+                self.sel.toggle(*i);
             }
         }
     }

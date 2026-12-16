@@ -338,6 +338,8 @@ pub enum Glyph {
     Dual,
     Settings,
     Group,
+    /// Three dots ("See more").
+    More,
 }
 
 fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, s: Stroke) {
@@ -498,6 +500,11 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
             p.line_segment([pos2(x1, c.y - u), pos2(x1, c.y + u)], s);
             p.line_segment([pos2(x1, c.y + u), pos2(x1 - u * 0.35, c.y + u * 0.6)], s);
             p.line_segment([pos2(x1, c.y + u), pos2(x1 + u * 0.35, c.y + u * 0.6)], s);
+        }
+        Glyph::More => {
+            for dx in [-0.6, 0.0, 0.6] {
+                p.circle_filled(pos2(c.x + dx * h, c.y), h * 0.16, color);
+            }
         }
         Glyph::Group => {
             for i in 0..2 {

@@ -9,6 +9,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub const THUMB_PX: u32 = 128;
 pub const CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// Don't decode images larger than this (keeps worker RAM bounded).

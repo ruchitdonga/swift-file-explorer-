@@ -339,14 +339,31 @@ fn row_interact(
     row: usize,
     resp: &egui::Response,
     name_rect: Rect,
+    check: Rect,
     actions: &mut Vec<Action>,
 ) {
     let mods = ui.input(|i| i.modifiers);
     let Some(Row::Item(i)) = pane.rows.get(row).copied() else {
         return;
     };
+    let on_check = resp
+        .interact_pointer_pos()
+        .is_some_and(|p| check.expand(3.0).contains(p));
+    if resp.clicked() && on_check {
+        // Item check box: add to / remove from the selection.
+        pane.sel.toggle(i);
+        pane.cursor = Some(row);
+        pane.anchor = Some(row);
+        return;
+    }
     if resp.clicked() {
         click_row(pane, row, mods);
+        if SINGLE_CLICK.load(std::sync::atomic::Ordering::Relaxed) && !mods.any() {
+            actions.push(Action::OpenEntry {
+                pane: pane.id,
+                idx: i,
+            });
+        }
     }
     if resp.double_clicked() {
         pane.select_only_row(row);
@@ -712,13 +729,24 @@ fn row_body(
                     };
                     let cut = (cx.cut)(pane, i);
                     let mut name_rect = Rect::NOTHING;
+                    let mut check_rect = Rect::NOTHING;
                     for &(col, x0, x1) in cols {
                         let cell =
                             Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
                         match col {
                             Column::Name => {
+                                let cb_x = if check_boxes() { 22.0 } else { 0.0 };
+                                if cb_x > 0.0 {
+                                    check_rect = Rect::from_center_size(
+                                        pos2(cell.left() + 24.0, cell.center().y),
+                                        vec2(14.0, 14.0),
+                                    );
+                                    if selected || resp.hovered() {
+                                        paint_check(ui, &p, check_rect, selected, solid);
+                                    }
+                                }
                                 let icon = Rect::from_min_size(
-                                    pos2(cell.left() + 18.0, cell.center().y - 8.0),
+                                    pos2(cell.left() + 18.0 + cb_x, cell.center().y - 8.0),
                                     vec2(16.0, 16.0),
                                 );
                                 if !(cx.draw_icon)(&p, icon, pane, i, false) {
@@ -835,7 +863,7 @@ fn row_body(
                             }
                         }
                     }
-                    row_interact(ui, pane, row, &resp, name_rect, actions);
+                    row_interact(ui, pane, row, &resp, name_rect, check_rect, actions);
                     if e.is_dir() {
                         actions.push(Action::DropZone {
                             pane: pane.id,
@@ -905,7 +933,66 @@ fn cell_text(pane: &Pane, cx: &mut ViewCtx, e: &Entry, i: u32, col: Column) -> S
     }
 }
 
-pub const GRID_CELL: egui::Vec2 = egui::Vec2::new(112.0, 144.0);
+static ICON_PX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x42B8_0000); // 92.0
+
+static CHECK_BOXES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SINGLE_CLICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// View › Show › Item check boxes, and "single-click to open".
+pub fn set_click_options(check_boxes: bool, single_click: bool) {
+    CHECK_BOXES.store(check_boxes, std::sync::atomic::Ordering::Relaxed);
+    SINGLE_CLICK.store(single_click, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn check_boxes() -> bool {
+    CHECK_BOXES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Draw an item check box (ticked = selected).
+fn paint_check(ui: &Ui, p: &egui::Painter, r: Rect, on: bool, solid: bool) {
+    let pal = super::theme::pal(ui);
+    let fill = if on {
+        if solid { pal.on_accent } else { pal.accent }
+    } else {
+        pal.field
+    };
+    p.rect(
+        r,
+        CornerRadius::same(3),
+        fill,
+        Stroke::new(1.0, pal.text3),
+        StrokeKind::Inside,
+    );
+    if on {
+        let c = if solid { pal.accent } else { pal.on_accent };
+        let pts = vec![
+            pos2(r.left() + r.width() * 0.22, r.center().y),
+            pos2(r.left() + r.width() * 0.43, r.bottom() - r.height() * 0.25),
+            pos2(r.right() - r.width() * 0.2, r.top() + r.height() * 0.25),
+        ];
+        p.add(egui::Shape::line(pts, Stroke::new(1.6, c)));
+    }
+}
+
+/// Icon size of the icon layout (Settings / View › icon sizes).
+pub fn set_icon_px(px: f32) {
+    ICON_PX.store(px.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn icon_px() -> f32 {
+    f32::from_bits(ICON_PX.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Thumbnail resolution to ask for at the current icon size.
+pub fn thumb_px() -> u32 {
+    if icon_px() > 130.0 { 256 } else { 128 }
+}
+
+/// One cell of the icon layout: the icon plus up to two lines of name.
+pub fn grid_cell() -> egui::Vec2 {
+    let s = icon_px();
+    egui::Vec2::new((s + 20.0).max(84.0), s + 52.0)
+}
 
 fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
     let body = ui.available_rect_before_wrap();
@@ -940,7 +1027,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         rect: body,
         idx: None,
     });
-    let cols = ((body.width() - 8.0) / GRID_CELL.x).floor().max(1.0) as usize;
+    let cols = ((body.width() - 8.0) / grid_cell().x).floor().max(1.0) as usize;
     pane.grid_cols = cols;
     // Lines: group headers take a full line; items wrap within groups.
     let mut lines: Vec<(usize, usize)> = Vec::new(); // (start row, end row)
@@ -966,7 +1053,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         y += if matches!(pane.rows[s], Row::Header(_)) {
             header_h
         } else {
-            GRID_CELL.y
+            grid_cell().y
         };
     }
     tops.push(y);
@@ -1026,8 +1113,8 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     continue;
                 };
                 let rect = Rect::from_min_size(
-                    pos2(origin.x + 4.0 + k as f32 * GRID_CELL.x, top),
-                    GRID_CELL,
+                    pos2(origin.x + 4.0 + k as f32 * grid_cell().x, top),
+                    grid_cell(),
                 )
                 .shrink(3.0);
                 let resp = ui.interact(
@@ -1072,13 +1159,18 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 let e = &entries[i as usize];
                 let solid = selected && focused;
                 let icon = Rect::from_min_size(
-                    pos2(rect.center().x - 46.0, rect.top() + 6.0),
-                    vec2(92.0, 92.0),
+                    pos2(rect.center().x - icon_px() / 2.0, rect.top() + 6.0),
+                    vec2(icon_px(), icon_px()),
                 );
                 if !(cx.draw_icon)(&p, icon, pane, i, true) {
-                    icons::entry(&p, icons::icon_rect(icon, 72.0), e.kind(), e.ext());
+                    icons::entry(
+                        &p,
+                        icons::icon_rect(icon, icon_px() * 0.78),
+                        e.kind(),
+                        e.ext(),
+                    );
                 }
-                let badge = icons::icon_rect(icon, 72.0);
+                let badge = icons::icon_rect(icon, icon_px() * 0.78);
                 if e.flags & flags::CLOUD != 0 {
                     icons::cloud_badge(&p, badge);
                 } else if e.flags & flags::PINNED != 0 {
@@ -1124,7 +1216,14 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                         if solid { pal.on_accent } else { type_color(e) },
                     );
                 }
-                row_interact(ui, pane, row, &resp, rect, actions);
+                let mut check_rect = Rect::NOTHING;
+                if check_boxes() {
+                    check_rect = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(16.0, 16.0));
+                    if selected || resp.hovered() {
+                        paint_check(ui, &p, check_rect, selected, solid);
+                    }
+                }
+                row_interact(ui, pane, row, &resp, rect, check_rect, actions);
                 if e.is_dir() {
                     actions.push(Action::DropZone {
                         pane: pane.id,
@@ -1151,8 +1250,8 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 continue;
             }
             for (k, row) in (s..e).enumerate() {
-                let x0 = body.left() + 4.0 + k as f32 * GRID_CELL.x;
-                if x0 + GRID_CELL.x >= cr.left() && x0 <= cr.right() && row < rows_len {
+                let x0 = body.left() + 4.0 + k as f32 * grid_cell().x;
+                if x0 + grid_cell().x >= cr.left() && x0 <= cr.right() && row < rows_len {
                     v.push(row);
                 }
             }

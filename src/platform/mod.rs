@@ -211,6 +211,30 @@ pub fn eject(root: &Path) -> Result<(), String> {
     }
 }
 
+/// Explorer's "Create shortcut": a shortcut to `target` next to it
+/// ("name - Shortcut.lnk" on Windows, a "name (link)" symlink on Linux).
+pub fn create_shortcut(target: &Path) -> std::io::Result<PathBuf> {
+    let dir = target
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no parent folder"))?;
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    #[cfg(windows)]
+    {
+        let link = crate::fs::paths::unique_path(dir, &format!("{name} - Shortcut.lnk"));
+        windows::install::shortcut(&link, target)?;
+        Ok(link)
+    }
+    #[cfg(unix)]
+    {
+        let link = crate::fs::paths::unique_path(dir, &format!("{name} (link)"));
+        std::os::unix::fs::symlink(target, &link)?;
+        Ok(link)
+    }
+}
+
 /// Open a terminal in `dir`. Worker only.
 pub fn open_terminal(dir: &Path) -> std::io::Result<()> {
     #[cfg(windows)]

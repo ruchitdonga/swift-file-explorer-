@@ -112,6 +112,11 @@ pub enum Cmd {
     Undo,
     Redo,
     SelectAll,
+    SelectNone,
+    InvertSelection,
+    NewWindow,
+    CreateShortcut,
+    PinCurrent,
     Pin,
     Terminal,
     Properties,
@@ -549,6 +554,50 @@ impl App {
             Cmd::Refresh => self.refresh(),
             Cmd::Undo | Cmd::Redo => self.undo_redo(cmd == Cmd::Undo),
             Cmd::SelectAll => self.pane_mut().select_all(),
+            Cmd::SelectNone => self.pane_mut().sel.clear(),
+            Cmd::PinCurrent => {
+                if let Some(p) = self.pane().path().map(Path::to_path_buf)
+                    && !self.settings.pinned.contains(&p)
+                {
+                    self.settings.pinned.push(p);
+                    self.settings_dirty = true;
+                }
+            }
+            Cmd::InvertSelection => self.pane_mut().invert_selection(),
+            Cmd::NewWindow => {
+                // A folder selected: open it; else this folder.
+                let target = sel
+                    .iter()
+                    .find(|p| p.is_dir())
+                    .cloned()
+                    .or_else(|| self.pane().path().map(Path::to_path_buf));
+                let mut c = match std::env::current_exe() {
+                    Ok(exe) => std::process::Command::new(exe),
+                    Err(e) => {
+                        self.toast(ToastKind::Error, format!("Could not open a window: {e}"));
+                        return;
+                    }
+                };
+                if let Some(t) = target {
+                    c.arg(t);
+                }
+                if let Err(e) = c.spawn() {
+                    self.toast(ToastKind::Error, format!("Could not open a window: {e}"));
+                }
+            }
+            Cmd::CreateShortcut => {
+                let mut made = 0;
+                for p in &sel {
+                    if crate::platform::create_shortcut(p).is_ok() {
+                        made += 1;
+                    }
+                }
+                if made > 0 {
+                    self.refresh();
+                } else if !sel.is_empty() {
+                    self.toast(ToastKind::Error, "Could not create the shortcut");
+                }
+            }
             Cmd::Pin => {
                 for p in sel {
                     if !self.settings.pinned.contains(&p) {
@@ -1704,6 +1753,7 @@ impl App {
                             item(ui, "Compare contents", "", Cmd::CompareFiles, true);
                         }
                         if n > 0 {
+                            item(ui, "Create shortcut", "", Cmd::CreateShortcut, true);
                             item(ui, "What's using this?", "", Cmd::WhoLocks, true);
                             item(ui, "Add to shelf", "", Cmd::AddToShelf, true);
                         }

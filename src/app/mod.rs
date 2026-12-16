@@ -724,14 +724,42 @@ impl App {
     }
 
     /// Remember the focused pane's view settings for its folder.
+    /// A view, sort or grouping changed in the focused pane. Shared views
+    /// (default): make it the view of every folder, open panes included.
+    /// Per-folder views: remember it for this folder only.
     fn remember_view(&mut self) {
         let (path, view, sort, group) = {
             let p = self.pane();
             let Some(path) = p.path() else { return };
             (path.to_path_buf(), p.view, p.sort, p.group)
         };
-        self.settings.remember_folder_view(&path, view, sort, group);
         self.settings_dirty = true;
+        if self.settings.per_folder_view {
+            self.settings.remember_folder_view(&path, view, sort, group);
+            return;
+        }
+        self.settings.default_view = view;
+        self.settings.default_sort = sort;
+        self.settings.default_group = group;
+        let out = self.out.clone();
+        for t in &mut self.tabs {
+            for p in &mut t.panes {
+                if p.path().is_none() || p.search.is_some() {
+                    continue;
+                }
+                let resort = p.sort != sort;
+                p.view = view;
+                p.sort = sort;
+                if p.group != group {
+                    p.group = group;
+                    p.collapsed.clear();
+                }
+                p.rows_dirty = true;
+                if resort {
+                    p.resort(&out);
+                }
+            }
+        }
     }
 
     fn open_entry(&mut self, pane: u64, idx: u32) {
@@ -1451,7 +1479,7 @@ fn draw_thumb(
         return false;
     };
     let fade_id = fx::id(("thumb", &path, e.mtime));
-    let Some(t) = thumbs.get(ctx, &path, e.mtime, crate::thumbs::THUMB_PX) else {
+    let Some(t) = thumbs.get(ctx, &path, e.mtime, view::thumb_px()) else {
         // Register "not shown yet" so the thumbnail fades in when ready.
         fx::fade(ctx, fade_id, false, 0.25);
         return false;
@@ -1637,13 +1665,15 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .show(ui, |ui| self.transfers_ui(ui));
         }
-        egui::Panel::left("sidebar")
-            .frame(card.outer_margin(m(g, 0, 0, 0)))
-            .show_separator_line(false)
-            .resizable(true)
-            .default_size(self.settings.sidebar_width)
-            .size_range(170.0..=480.0)
-            .show(ui, |ui| self.sidebar(ui));
+        if self.settings.show_sidebar {
+            egui::Panel::left("sidebar")
+                .frame(card.outer_margin(m(g, 0, 0, 0)))
+                .show_separator_line(false)
+                .resizable(true)
+                .default_size(self.settings.sidebar_width)
+                .size_range(170.0..=480.0)
+                .show(ui, |ui| self.sidebar(ui));
+        }
         if self.settings.preview_open {
             egui::Panel::right("preview")
                 .frame(card.outer_margin(m(0, g, 0, 0)))

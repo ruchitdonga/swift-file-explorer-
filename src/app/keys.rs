@@ -140,6 +140,11 @@ impl App {
                 self.focus_search = true;
                 return;
             }
+            Key::N if ctrl && !m.shift => {
+                let ctx2 = ctx.clone();
+                self.run_cmd(&ctx2, super::ops_ui::Cmd::NewWindow);
+                return;
+            }
             Key::T if ctrl => {
                 self.new_tab_here();
                 return;

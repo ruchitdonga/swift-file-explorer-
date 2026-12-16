@@ -4,6 +4,7 @@ use super::icons::Glyph;
 use super::pane::Location;
 use super::theme;
 use super::{Action, App, Msg};
+use crate::settings::ViewMode;
 use eframe::egui::{self, Color32, CornerRadius, Key, Modifiers, Rect, RichText, Stroke, Ui, vec2};
 
 pub const PATH_ID: &str = "pathbar";
@@ -350,7 +351,6 @@ impl App {
             let path_w = (ui.available_width() - search_w - right_w - 12.0).max(120.0);
             ui.allocate_ui(vec2(path_w, 30.0), |ui| self.path_bar(ui));
             ui.allocate_ui(vec2(search_w, 30.0), |ui| self.search_box(ui));
-            use crate::settings::ViewMode;
             let view = self.pane().view;
             if let Some(v) = segmented_text(
                 ui,
@@ -397,41 +397,56 @@ impl App {
         let compact = ui.available_width() < 700.0;
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("strip-compact"), compact));
-        use crate::settings::ViewMode;
-        let view = self.pane().view;
-        let view_btn = strip_button(ui, &pal, Glyph::Grid, "View", true, None, true);
-        let mut set_view = None;
-        egui::Popup::menu(&view_btn)
+        // "See more", like Explorer's … button.
+        let more =
+            strip_button(ui, &pal, Glyph::More, "", true, None, false).on_hover_text("See more");
+        egui::Popup::menu(&more)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
-                ui.set_min_width(220.0);
-                for (g, v, label, keys) in [
-                    (Glyph::Details, ViewMode::Details, "Details", "Ctrl+Shift+6"),
-                    (Glyph::List, ViewMode::List, "List", "Ctrl+Shift+5"),
-                    (Glyph::Grid, ViewMode::Grid, "Thumbnails", "Ctrl+Shift+2"),
-                ] {
-                    if checked_item(ui, g, label, keys, view == v) {
-                        set_view = Some(v);
-                    }
+                ui.set_min_width(230.0);
+                ui.set_max_width(260.0);
+                let undo_ok = self.ops.journal.can_undo();
+                if menu_row(ui, Some(Glyph::Back), "Undo", "Ctrl+Z", undo_ok) {
+                    cmd = Some(Cmd::Undo);
+                }
+                if menu_row(
+                    ui,
+                    Some(Glyph::Forward),
+                    "Redo",
+                    "Ctrl+Y",
+                    self.ops.journal.can_redo(),
+                ) {
+                    cmd = Some(Cmd::Redo);
                 }
                 ui.separator();
-                if checked_item(
-                    ui,
-                    Glyph::Preview,
-                    "Inspector",
-                    "Alt+P",
-                    self.settings.preview_open,
-                ) {
-                    self.toggle_preview();
+                if menu_row(ui, None, "Pin to Quick access", "", in_folder) {
+                    cmd = Some(if has_sel { Cmd::Pin } else { Cmd::PinCurrent });
                 }
-                let dual = self.tab().panes.len() > 1;
-                if checked_item(ui, Glyph::Dual, "Dual pane", "F3", dual) {
-                    self.toggle_dual();
+                if menu_row(ui, None, "Open in new window", "Ctrl+N", in_folder) {
+                    cmd = Some(Cmd::NewWindow);
+                }
+                ui.separator();
+                if menu_row(ui, Some(Glyph::Grid), "Select all", "Ctrl+A", true) {
+                    cmd = Some(Cmd::SelectAll);
+                }
+                if menu_row(ui, None, "Select none", "", has_sel) {
+                    cmd = Some(Cmd::SelectNone);
+                }
+                if menu_row(ui, None, "Invert selection", "", true) {
+                    cmd = Some(Cmd::InvertSelection);
+                }
+                ui.separator();
+                if menu_row(ui, Some(Glyph::Settings), "Properties", "Alt+Enter", true) {
+                    cmd = Some(Cmd::Properties);
+                }
+                if menu_row(ui, Some(Glyph::Settings), "Options", "", true) {
+                    self.settings_ui.open = true;
                 }
             });
-        if let Some(v) = set_view {
-            self.set_view(v);
-        }
+        let view_btn = strip_button(ui, &pal, Glyph::Grid, "View", true, None, true);
+        egui::Popup::menu(&view_btn)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| self.layout_menu(ui));
         if self.tab().panes.len() > 1 {
             let on = self.compare.is_some();
             if strip_button(
@@ -1182,10 +1197,6 @@ pub(super) fn menu_item(ui: &mut Ui, g: Glyph, label: &str, keys: &str) -> bool 
 /// Menu row that can be disabled and may have no icon (context menu).
 pub(super) fn menu_row(ui: &mut Ui, g: Option<Glyph>, label: &str, keys: &str, on: bool) -> bool {
     row_item(ui, g, label, keys, None, on)
-}
-
-fn checked_item(ui: &mut Ui, g: Glyph, label: &str, keys: &str, on: bool) -> bool {
-    row_item(ui, Some(g), label, keys, Some(on), true)
 }
 
 fn row_item(

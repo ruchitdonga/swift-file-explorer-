@@ -25,6 +25,42 @@ pub enum ViewMode {
     Grid,
 }
 
+/// Icon size for the icon (grid) layout, like Explorer's icon views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum IconSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+impl IconSize {
+    /// Icon edge in points.
+    pub fn px(self) -> f32 {
+        match self {
+            IconSize::Small => 48.0,
+            IconSize::Medium => 92.0,
+            IconSize::Large => 150.0,
+            IconSize::ExtraLarge => 240.0,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            IconSize::Small => "Small icons",
+            IconSize::Medium => "Medium icons",
+            IconSize::Large => "Large icons",
+            IconSize::ExtraLarge => "Extra large icons",
+        }
+    }
+    pub const ALL: [IconSize; 4] = [
+        IconSize::ExtraLarge,
+        IconSize::Large,
+        IconSize::Medium,
+        IconSize::Small,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Column {
     Name,
@@ -229,6 +265,19 @@ pub struct Settings {
     pub sync_nav: bool,
     /// Drag files from anywhere on their row (off: only from the name).
     pub drag_anywhere: bool,
+    /// Off (default): one view, sort and grouping for every folder.
+    /// On: each folder remembers its own, like Explorer's per-folder views.
+    pub per_folder_view: bool,
+    /// Sort and grouping used everywhere when views are shared.
+    pub default_sort: SortSpec,
+    pub default_group: GroupBy,
+    pub icon_size: IconSize,
+    /// Sidebar (Explorer's "Navigation pane").
+    pub show_sidebar: bool,
+    /// A tick box on every item for selecting with the mouse.
+    pub check_boxes: bool,
+    /// Open items with a single click (Explorer folder option).
+    pub single_click: bool,
 }
 
 /// How tightly rows are packed.
@@ -291,6 +340,13 @@ impl Default for Settings {
             dual_at_start: false,
             sync_nav: false,
             drag_anywhere: true,
+            per_folder_view: false,
+            default_sort: SortSpec::default(),
+            default_group: GroupBy::None,
+            icon_size: IconSize::Medium,
+            show_sidebar: true,
+            check_boxes: false,
+            single_click: false,
         }
     }
 }

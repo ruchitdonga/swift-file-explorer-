@@ -49,7 +49,7 @@ pub fn is_installed() -> bool {
         .is_ok()
 }
 
-fn shortcut(link: &Path, target: &Path) -> std::io::Result<()> {
+pub fn shortcut(link: &Path, target: &Path) -> std::io::Result<()> {
     // SAFETY: COM calls on this thread; strings live across each call.
     unsafe {
         crate::platform::windows::shell::com_init();

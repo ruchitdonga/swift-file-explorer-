@@ -246,6 +246,15 @@ cargo test
   the other pane, F7 New folder, F8 Delete. Settings › Commander keys makes
   those keys (and Tab to switch panes) work from the keyboard; refresh moves
   to Ctrl+R and dual pane to Ctrl+F3.
+- **Explorer-style menus**: View has Extra large / Large / Medium / Small
+  icons, List, Details, Compact view, and Show › Navigation pane, Details
+  pane, Item check boxes, File name extensions, Hidden items. The "…" menu
+  has Undo, Redo, Pin to Quick access, Open in new window (Ctrl+N), Select
+  all, Select none, Invert selection, Properties and Options. Right-click ›
+  Create shortcut. Settings: single-click to open.
+- **One view everywhere**: changing the layout, sort or grouping applies
+  to every folder (turn on View › Remember view per folder for Explorer's
+  per-folder behaviour).
 - **Drag and drop**: drag files from anywhere on their row (Settings can
   switch back to name-only, like Explorer); area select starts from empty
   space. While dragging, a preview shows the item's icon or thumbnail, a

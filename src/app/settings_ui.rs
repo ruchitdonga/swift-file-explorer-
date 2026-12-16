@@ -28,8 +28,96 @@ pub struct SettingsUi {
 
 impl App {
     /// Popup content for the toolbar's sort/group button.
+    /// The View button: layouts and icon sizes, compact view, and what to
+    /// show, like Explorer's View menu.
+    pub(super) fn layout_menu(&mut self, ui: &mut Ui) {
+        ui.set_min_width(230.0);
+        // Layout, like Explorer's View menu.
+        let view = self.pane().view;
+        ui.label(egui::RichText::new("Layout").small().weak());
+        for size in crate::settings::IconSize::ALL {
+            let on = view == ViewMode::Grid && self.settings.icon_size == size;
+            if ui.radio(on, size.label()).clicked() && !on {
+                self.settings.icon_size = size;
+                self.settings_dirty = true;
+                super::apply_style(ui.ctx(), &self.settings);
+                self.thumbs.clear_queue();
+                self.set_view(ViewMode::Grid);
+                self.remember_view();
+            }
+        }
+        if ui.radio(view == ViewMode::List, "List").clicked() {
+            self.set_view(ViewMode::List);
+        }
+        if ui.radio(view == ViewMode::Details, "Details").clicked() {
+            self.set_view(ViewMode::Details);
+        }
+        let mut compact = self.settings.density == crate::settings::Density::Compact;
+        if ui.checkbox(&mut compact, "Compact view").changed() {
+            self.settings.density = if compact {
+                crate::settings::Density::Compact
+            } else {
+                crate::settings::Density::Comfortable
+            };
+            self.settings_dirty = true;
+            super::apply_style(ui.ctx(), &self.settings);
+        }
+        ui.separator();
+        ui.label(egui::RichText::new("Show").small().weak());
+        if ui
+            .checkbox(&mut self.settings.show_sidebar, "Navigation pane")
+            .changed()
+        {
+            self.settings_dirty = true;
+        }
+        let mut details = self.settings.preview_open;
+        if ui.checkbox(&mut details, "Details pane").changed() {
+            self.toggle_preview();
+        }
+        if ui
+            .checkbox(&mut self.settings.check_boxes, "Item check boxes")
+            .changed()
+        {
+            self.settings_dirty = true;
+            super::apply_style(ui.ctx(), &self.settings);
+        }
+        if ui
+            .checkbox(&mut self.settings.show_extensions, "File name extensions")
+            .changed()
+        {
+            self.settings_dirty = true;
+        }
+        if ui
+            .checkbox(&mut self.settings.show_hidden, "Hidden items")
+            .changed()
+        {
+            self.settings_dirty = true;
+            for t in &mut self.tabs {
+                for p in &mut t.panes {
+                    p.rows_dirty = true;
+                }
+            }
+        }
+        ui.separator();
+        if ui
+            .checkbox(&mut self.settings.per_folder_view, "Remember view per folder")
+            .on_hover_text("Off: one layout, sort and grouping for every folder (change it once, it applies everywhere).\nOn: each folder keeps its own, like Explorer.")
+            .changed()
+        {
+            self.settings_dirty = true;
+            if !self.settings.per_folder_view {
+                self.remember_view();
+            }
+        }
+        ui.separator();
+        let dual = self.tab().panes.len() > 1;
+        if ui.checkbox(&mut dual.clone(), "Dual pane  (F3)").clicked() {
+            self.toggle_dual();
+        }
+    }
+
     pub(super) fn view_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(200.0);
+        ui.set_min_width(220.0);
         let (sort, group) = {
             let p = self.pane();
             (p.sort, p.group)
@@ -68,24 +156,6 @@ impl App {
                 p.rows_dirty = true;
                 self.remember_view();
             }
-        }
-        ui.separator();
-        if ui
-            .checkbox(&mut self.settings.show_hidden, "Hidden items")
-            .changed()
-        {
-            self.settings_dirty = true;
-            for t in &mut self.tabs {
-                for p in &mut t.panes {
-                    p.rows_dirty = true;
-                }
-            }
-        }
-        if ui
-            .checkbox(&mut self.settings.show_extensions, "File name extensions")
-            .changed()
-        {
-            self.settings_dirty = true;
         }
     }
 
@@ -178,6 +248,9 @@ impl App {
                             dirty |= ui.checkbox(&mut s.show_extensions, "Show file name extensions").changed();
                             dirty |= ui.checkbox(&mut s.fuzzy_search, "Fuzzy filename search").changed();
                             dirty |= ui.checkbox(&mut s.animations, "Animations").changed();
+                            dirty |= ui
+                                .checkbox(&mut s.single_click, "Single-click to open an item")
+                                .changed();
                             dirty |= ui
                                 .checkbox(&mut s.drag_anywhere, "Drag files from anywhere on the row")
                                 .on_hover_text("Off: drag only by the name; the rest of the row starts an area select (like Explorer). Area select always works from empty space.")
