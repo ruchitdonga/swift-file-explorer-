@@ -1157,7 +1157,9 @@ impl App {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).id_salt(("pane", i)));
             child.set_clip_rect(r.shrink(1.0));
             // Clicking anywhere in a pane focuses it.
-            if child.ui_contains_pointer() && child.input(|i| i.pointer.any_pressed()) {
+            // (The pane's full rect: a fresh child Ui's min_rect is still
+            // empty here, so ui_contains_pointer() was always false.)
+            if child.rect_contains_pointer(r) && child.input(|i| i.pointer.any_pressed()) {
                 self.tabs[a].focus = i;
             }
             child.spacing_mut().item_spacing.y = 0.0;
