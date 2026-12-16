@@ -227,6 +227,8 @@ pub struct Settings {
     /// Dual pane: opening or leaving a folder in one pane does the same
     /// in the other when it has a folder of that name.
     pub sync_nav: bool,
+    /// Drag files from anywhere on their row (off: only from the name).
+    pub drag_anywhere: bool,
 }
 
 /// How tightly rows are packed.
@@ -288,6 +290,7 @@ impl Default for Settings {
             fkey_bar: true,
             dual_at_start: false,
             sync_nav: false,
+            drag_anywhere: true,
         }
     }
 }

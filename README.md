@@ -246,6 +246,10 @@ cargo test
   the other pane, F7 New folder, F8 Delete. Settings › Commander keys makes
   those keys (and Tab to switch panes) work from the keyboard; refresh moves
   to Ctrl+R and dual pane to Ctrl+F3.
+- **Drag and drop**: drag files from anywhere on their row (Settings can
+  switch back to name-only, like Explorer); area select starts from empty
+  space. While dragging, a preview shows the item's icon or thumbnail, a
+  stack with a count badge for several items, and what the drop will do.
 - **Dual pane options** (right-click the divider, Settings › Dual pane, or
   the command palette): side by side or one above the other, drag the
   divider to resize (double-click: equal sizes), swap panes (Ctrl+U), same

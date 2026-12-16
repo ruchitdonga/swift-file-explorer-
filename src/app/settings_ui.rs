@@ -179,6 +179,10 @@ impl App {
                             dirty |= ui.checkbox(&mut s.fuzzy_search, "Fuzzy filename search").changed();
                             dirty |= ui.checkbox(&mut s.animations, "Animations").changed();
                             dirty |= ui
+                                .checkbox(&mut s.drag_anywhere, "Drag files from anywhere on the row")
+                                .on_hover_text("Off: drag only by the name; the rest of the row starts an area select (like Explorer). Area select always works from empty space.")
+                                .changed();
+                            dirty |= ui
                                 .checkbox(&mut s.commander_keys, "Commander keys (F3 view, F4 edit, F5 copy, F6 move, F7 folder, F8 delete, Tab)")
                                 .on_hover_text("Double Commander / Total Commander keys for dual pane. Refresh moves to Ctrl+R and dual pane to Ctrl+F3.")
                                 .changed();

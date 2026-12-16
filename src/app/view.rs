@@ -15,6 +15,14 @@ use eframe::epaint::text::{LayoutJob, TextFormat, TextWrapping};
 
 static ROW_H_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x41E0_0000); // 28.0
 
+static DRAG_ANYWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Drag files from anywhere on their row (else only from the name, with
+/// the rest of the row starting an area select). Settings.
+pub fn set_drag_anywhere(on: bool) {
+    DRAG_ANYWHERE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Details row height (set from Settings › Density).
 pub fn row_h() -> f32 {
     f32::from_bits(ROW_H_BITS.load(std::sync::atomic::Ordering::Relaxed))
@@ -370,7 +378,8 @@ fn row_interact(
         let origin = ui
             .input(|inp| inp.pointer.press_origin())
             .unwrap_or(name_rect.center());
-        if name_rect.contains(origin) {
+        let anywhere = DRAG_ANYWHERE.load(std::sync::atomic::Ordering::Relaxed);
+        if anywhere || name_rect.contains(origin) {
             // Drag the item(s): select first if needed.
             if !pane.sel.contains(i) {
                 pane.select_only_row(row);
@@ -629,7 +638,11 @@ fn row_body(
     let font = FontId::proportional(13.0);
     let weak = super::theme::pal(ui).text2;
     let strong = ui.visuals().text_color();
-    let out = sa.show_rows(ui, row_h, pane.rows.len(), |ui, range| {
+    // Extra empty rows at the end so there is always room to start an
+    // area select below the last item.
+    let n_rows = pane.rows.len();
+    let out = sa.show_rows(ui, row_h, n_rows + 3, |ui, range| {
+        let range = range.start.min(n_rows)..range.end.min(n_rows);
         ui.spacing_mut().item_spacing.y = 0.0;
         pane.visible = range.clone();
         let entries = std::sync::Arc::clone(&pane.list.entries);

@@ -182,6 +182,8 @@ pub struct Menu {
 pub struct Drag {
     pub paths: Vec<PathBuf>,
     pub start: Instant,
+    /// Up to three dragged entries (pane id, index) for the preview.
+    pub preview: Vec<(u64, u32)>,
 }
 
 #[derive(Default)]
@@ -1208,9 +1210,23 @@ impl App {
                 if let Some(p) = self.pane_by_id(pane) {
                     let paths = p.selected_paths();
                     if !paths.is_empty() {
+                        // Focused item first, like Explorer's drag image.
+                        let mut preview: Vec<(u64, u32)> = Vec::new();
+                        if let Some(f) = p.focused_entry().filter(|f| p.sel.contains(*f)) {
+                            preview.push((pane, f));
+                        }
+                        for i in p.selected() {
+                            if preview.len() >= 3 {
+                                break;
+                            }
+                            if !preview.contains(&(pane, i)) {
+                                preview.push((pane, i));
+                            }
+                        }
                         self.ops.drag = Some(Drag {
                             paths,
                             start: Instant::now(),
+                            preview,
                         });
                     }
                 }
@@ -1396,6 +1412,7 @@ impl App {
                 };
                 format!("{verb} {} to {}", plural(n), file_name(t))
             }
+            _ if n == 1 => file_name(&drag.paths[0]),
             _ => plural(n),
         };
         if let Some(t) = &target
@@ -1419,13 +1436,99 @@ impl App {
                 egui::StrokeKind::Inside,
             );
         }
+        let preview = drag.preview.clone();
+        self.drag_preview(ctx, pos, &preview, n, &label);
+    }
+
+    /// Explorer-style drag image: the item's icon (or thumbnail), a stack
+    /// with a count badge for several items, and what the drop will do.
+    fn drag_preview(
+        &mut self,
+        ctx: &egui::Context,
+        pos: Pos2,
+        items: &[(u64, u32)],
+        n: usize,
+        caption: &str,
+    ) {
+        let pal = super::theme::pal_ctx(ctx);
+        let size = 64.0;
         egui::Area::new(egui::Id::unique("drag-label"))
-            .fixed_pos(pos + vec2(14.0, 16.0))
+            .fixed_pos(pos + vec2(10.0, 12.0))
             .order(egui::Order::Tooltip)
             .interactable(false)
             .show(ctx, |ui| {
+                ui.multiply_opacity(0.9);
+                let stack = items.len().max(1);
+                let (r, _) = ui.allocate_exact_size(
+                    vec2(size + 8.0 * (stack - 1) as f32 + 8.0, size + 8.0),
+                    egui::Sense::hover(),
+                );
+                // Back to front: later items peek out behind the first.
+                for (k, &(pid, i)) in items.iter().enumerate().rev() {
+                    let off = vec2(8.0 * k as f32, 8.0 * k as f32 * 0.5);
+                    let cell = egui::Rect::from_min_size(r.min + off, vec2(size, size));
+                    ui.painter().rect(
+                        cell,
+                        egui::CornerRadius::same(8),
+                        pal.chrome,
+                        egui::Stroke::new(1.0, pal.card_stroke),
+                        egui::StrokeKind::Inside,
+                    );
+                    let icon = cell.shrink(6.0);
+                    let p = ui.painter();
+                    let drawn = self
+                        .tabs
+                        .iter()
+                        .flat_map(|t| &t.panes)
+                        .find(|pp| pp.id == pid)
+                        .map(|pane| {
+                            let ok =
+                                super::draw_thumb(&mut self.thumbs, ctx, p, icon, pane, i, true)
+                                    || super::draw_sysicon(
+                                        &mut self.sysicons,
+                                        ctx,
+                                        p,
+                                        icon,
+                                        pane,
+                                        i,
+                                        true,
+                                    );
+                            if !ok && let Some(e) = pane.list.entries.get(i as usize) {
+                                super::icons::entry(
+                                    p,
+                                    super::icons::icon_rect(icon, 44.0),
+                                    e.kind(),
+                                    e.ext(),
+                                );
+                            }
+                        })
+                        .is_some();
+                    if !drawn {
+                        super::icons::glyph(
+                            p,
+                            icon.shrink(10.0),
+                            super::icons::Glyph::Copy,
+                            pal.text2,
+                        );
+                    }
+                }
+                if n > 1 {
+                    let c = egui::pos2(r.right() - 10.0, r.top() + 10.0);
+                    ui.painter().circle_filled(c, 11.0, pal.accent);
+                    ui.painter().text(
+                        c,
+                        egui::Align2::CENTER_CENTER,
+                        if n > 99 {
+                            "99+".to_string()
+                        } else {
+                            n.to_string()
+                        },
+                        egui::FontId::proportional(11.5),
+                        pal.on_accent,
+                    );
+                }
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.add(egui::Label::new(label).extend());
+                    ui.add(egui::Label::new(caption).extend());
                 });
             });
     }
