@@ -1039,6 +1039,25 @@ impl App {
         }
     }
 
+    /// Text copied in egui (Ctrl+C in a text field, Copy buttons) goes to
+    /// the system clipboard through Swift's own clipboard: eframe is built
+    /// without its clipboard feature, so it would otherwise be dropped.
+    fn forward_copies(&mut self, ctx: &egui::Context) {
+        let mut copied = None;
+        ctx.output_mut(|o| {
+            o.commands.retain(|c| match c {
+                egui::OutputCommand::CopyText(t) => {
+                    copied = Some(t.clone());
+                    false
+                }
+                _ => true,
+            });
+        });
+        if let Some(t) = copied.filter(|t| !t.is_empty()) {
+            self.clip().set_text(t);
+        }
+    }
+
     fn capture_session(&mut self) {
         let pinned = self.tabs.iter().filter(|t| t.pinned).count();
         self.settings.pinned_tabs = self
@@ -1794,6 +1813,7 @@ impl eframe::App for App {
         if self.tabs.iter().any(|t| t.panes.iter().any(|p| p.loading)) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        self.forward_copies(&ctx);
     }
 
     /// Text fields still get Cut/Copy/Paste (see `clipboard_shortcuts`).

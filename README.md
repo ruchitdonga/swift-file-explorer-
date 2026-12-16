@@ -278,6 +278,9 @@ cargo test
 - **Compare contents**: select two text files (or one in each pane) ›
   right-click › Compare contents for a side-by-side diff with line numbers
   and "Next change".
+- **Address bar**: click it to type a path, web address or command; right-click
+  it for Copy address and Edit address (right-click one folder in the path to
+  copy just that folder's path).
 - **Win+E and "Open in Swift"** (Windows, Settings, both off by default):
   make Win+E open Swift, and/or add "Open in Swift" to Explorer's
   right-click menu. See [Registry keys](#registry-keys).

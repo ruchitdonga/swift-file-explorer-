@@ -614,6 +614,7 @@ impl App {
         }
         // Breadcrumb mode: an inset field with clickable segments.
         let pal = theme::pal(ui);
+        let mut edit = false;
         let (rect, bg) =
             ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::click());
         ui.painter().rect(
@@ -659,14 +660,17 @@ impl App {
                     let text = RichText::new(shown[i - skip].as_str())
                         .font(theme::mono(12.0))
                         .color(if i == last { pal.text } else { pal.text3 });
-                    if ui
-                        .add(
-                            egui::Button::new(text)
-                                .frame(false)
-                                .min_size(vec2(0.0, 24.0)),
-                        )
-                        .clicked()
-                    {
+                    let b = ui.add(
+                        egui::Button::new(text)
+                            .frame(false)
+                            .min_size(vec2(0.0, 24.0)),
+                    );
+                    b.context_menu(|ui| {
+                        if address_menu(ui, &crate::fs::paths::display(path)) {
+                            edit = true;
+                        }
+                    });
+                    if b.clicked() {
                         self.actions
                             .push(Action::Navigate(Location::Folder(path.clone())));
                     }
@@ -746,7 +750,22 @@ impl App {
                 );
             }
         }
-        if bg.clicked() {
+        let address = match &self.pane().loc {
+            Location::Folder(p) => crate::fs::paths::display(p),
+            Location::Archive { file, inner } if inner.is_empty() => {
+                crate::fs::paths::display(file)
+            }
+            Location::Archive { file, inner } => {
+                format!("{}/{inner}", crate::fs::paths::display(file))
+            }
+            other => other.title(),
+        };
+        bg.context_menu(|ui| {
+            if address_menu(ui, &address) {
+                edit = true;
+            }
+        });
+        if bg.clicked() || edit {
             self.begin_path_edit();
         }
     }
@@ -889,6 +908,19 @@ fn run_command(cmd: &str, dir: Option<&std::path::Path>) -> Result<(), String> {
 /// How many leading breadcrumbs to hide (shown as "…") so the rest fit in
 /// `avail` points, plus the labels to draw. The last segment is always
 /// shown; if even it doesn't fit, it is shortened in the middle.
+/// Right-click menu of the address bar (as in Explorer). True = edit.
+fn address_menu(ui: &mut Ui, address: &str) -> bool {
+    if ui.button("Copy address").clicked() {
+        ui.ctx().copy_text(address.to_string());
+        ui.close();
+    }
+    if ui.button("Edit address").clicked() {
+        ui.close();
+        return true;
+    }
+    false
+}
+
 fn fit_crumbs(ui: &Ui, labels: &[String], avail: f32) -> (usize, Vec<String>) {
     const CHEVRON: f32 = 16.0;
     const PAD: f32 = 10.0; // frameless button padding

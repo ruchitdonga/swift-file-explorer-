@@ -1,6 +1,6 @@
 [package]
 name = "swift"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "Swift: a fast, low-RAM desktop file explorer"
 license = "MIT"
@@ -195,4 +195,12 @@ opt-level = "s"
 [profile.release.package.url]
 opt-level = "s"
 [profile.release.package.idna]
+opt-level = "s"
+[profile.release.package.trash]
+opt-level = "s"
+[profile.release.package.percent-encoding]
+opt-level = "s"
+[profile.release.package.dlib]
+opt-level = "s"
+[profile.release.package.urlencoding]
 opt-level = "s"
