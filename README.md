@@ -137,7 +137,9 @@ cargo test
 - Undo and redo (Ctrl+Z, Ctrl+Y) for rename, move, copy, new, delete,
   restore and rotate, up to 50 steps.
 - Drag and drop inside Swift and from other apps. On Windows you can also
-  drag out to Explorer and other apps.
+  drag out to Explorer and other apps (Windows: drag files or folders past
+  the edge of Swift's window; on Linux, dragging out of Swift isn't
+  supported yet).
 - Zip: Compress to ZIP and Extract all, with progress. Zip-slip archives are
   refused and timestamps are kept.
 - Images: Rotate right and Rotate left. JPEG rotation is lossless (it changes
@@ -279,6 +281,11 @@ cargo test
 - **Win+E and "Open in Swift"** (Windows, Settings, both off by default):
   make Win+E open Swift, and/or add "Open in Swift" to Explorer's
   right-click menu. See [Registry keys](#registry-keys).
+- **Browser uploads through Swift** (Chrome, Edge, Firefox; Settings ›
+  Browser uploads, off until you set it up): upload buttons on web pages
+  open Swift instead of the system file dialog. Pick files, click Upload,
+  and the page gets them as if chosen in the dialog. Shift+click an upload
+  button for the usual dialog. See [Browser uploads](#browser-uploads).
 - **Ctrl+G in file dialogs** (Windows, Settings, off by default): in a
   standard Open or Save dialog, such as a browser's upload picker, Ctrl+G
   goes to the folder open in Swift and types the names of the files
@@ -446,12 +453,63 @@ created that is left empty. It also deletes the `SwiftWinE` sign-in entry
 `DisabledHotkeys`, but only if Swift added it. Explorer takes Win+E back
 at its next restart.
 
+### Browser uploads
+
+The "Swift file picker" extension (folder [`extension/`](extension)) makes
+upload buttons open Swift. It uses the browser's own native-messaging API,
+so no hooks and nothing is injected into the browser.
+
+- **Set up:** Settings › Browser uploads › "Set up browser uploads". Swift
+  writes the extension folder and a small host file into its settings
+  folder. Then load the extension once: in Chrome or Edge, open
+  `chrome://extensions` (`edge://extensions`), turn on Developer mode,
+  click Load unpacked and choose the folder Settings shows. In Firefox
+  (128 or newer), open `about:debugging` › This Firefox › Load Temporary
+  Add-on. Firefox keeps unsigned add-ons only until it restarts.
+- **Use:** click any upload button. A Swift window opens ("Upload to
+  example.com") at your last folder. Select files and click Upload, or
+  double-click a file. Cancel leaves the page as it was.
+- **What it does:**
+  - Catches clicks on file inputs. It also catches pages that open the
+    dialog from script (`input.click()` or `showPicker()`), even on an
+    input that isn't in the page.
+  - Hands the files to the input with the same `change` event the dialog
+    would fire.
+  - The browser starts `swift` for each pick, and Swift quits when you're
+    done or the tab closes. Swift sends the files to the browser in pieces
+    of 512 KB. They go only to that tab: the extension stores nothing and
+    makes no network requests.
+- **Speed:** Swift itself encodes 100 MB in about 0.1 s. The handoff is
+  limited by the browser's message channel: 100 MB took about 2 s in a
+  test (a slow 4-core cloud machine; a desktop PC is likely faster). Photos
+  and documents arrive in a blink. The upload to the website over your
+  internet connection usually takes far longer than this handoff.
+- **Limits:**
+  - 1 GB per upload (larger uploads: Shift+click for the usual dialog).
+  - Folder uploads (`webkitdirectory`) and the newer
+    `showOpenFilePicker()` API keep the usual dialog.
+  - A page that checks `event.isTrusted` on `change` could ignore the files.
+- **If Swift isn't set up** or fails to start, the usual dialog opens.
+- **Remove:** Settings › Remove (deletes the files and keys below), then
+  remove the extension in the browser. Uninstalling Swift also removes
+  them.
+
+| Written on click | What it is |
+|---|---|
+| `<settings folder>/browser-extension/` | the extension to load (`manifest.json`, `background.js`, `content.js`, `page.js`) |
+| `<settings folder>/native-host/com.swift.picker.json` (+ `.firefox.json`) | tells the browser where `swift` is and which extension may start it |
+| Windows: `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.swift.picker` | default value = path of that file |
+| Windows: `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.swift.picker` | same |
+| Windows: `HKCU\Software\Mozilla\NativeMessagingHosts\com.swift.picker` | same, Firefox's file |
+| Linux: `~/.config/<browser>/NativeMessagingHosts/com.swift.picker.json` | for each installed Chrome, Chromium, Edge, Brave, Vivaldi |
+| Linux: `~/.mozilla/native-messaging-hosts/com.swift.picker.json` | Firefox |
+
 ### File dialogs
 
-Swift can't replace the file dialog that other programs open (a browser's
-upload picker, for example). That dialog runs inside the other program, so
-swapping it would mean injecting code into that program or hooking it.
-Swift does neither. What it offers instead:
+Swift doesn't replace the file dialog that other programs open: that
+dialog runs inside the other program, so swapping it would mean injecting
+code into that program or hooking it. For browsers, use
+[Browser uploads](#browser-uploads). Elsewhere:
 
 - **Drag and drop**: drag files from Swift onto the page or the dialog.
 - **Copy as path** (Ctrl+Shift+C), then paste into the dialog's File name

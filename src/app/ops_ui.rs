@@ -1361,15 +1361,22 @@ impl App {
         // the desktop, mail...). Blocks in OLE's modal loop until dropped.
         #[cfg(windows)]
         {
-            let inside = pos.is_some_and(|p| ctx.content_rect().shrink(2.0).contains(p));
-            if !inside && !released {
+            use crate::platform::windows::shell;
+            // Keep checking even when egui gets no more mouse events.
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            let left = shell::pointer_left_window(self.hwnd).unwrap_or_else(|| {
+                !released && !pos.is_some_and(|p| ctx.content_rect().shrink(2.0).contains(p))
+            });
+            if left {
                 let paths = drag.paths.clone();
                 self.ops.drag = None;
                 let dirs = paths
                     .iter()
                     .filter_map(|p| p.parent().map(Path::to_path_buf))
                     .collect::<Vec<_>>();
-                crate::platform::windows::shell::drag_out(self.hwnd, &paths);
+                if let Err(e) = shell::drag_out(self.hwnd, &paths) {
+                    self.toast(ToastKind::Error, e);
+                }
                 // A move out removes the files here.
                 self.refresh_dirs(&dirs);
                 return;

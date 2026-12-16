@@ -1,6 +1,6 @@
 [package]
 name = "swift"
-version = "0.5.3"
+version = "0.6.0"
 edition = "2024"
 description = "Swift: a fast, low-RAM desktop file explorer"
 license = "MIT"
@@ -163,4 +163,36 @@ opt-level = "s"
 [profile.release.package.encoding_rs_io]
 opt-level = "s"
 [profile.release.package.walkdir]
+opt-level = "s"
+[profile.release.package.winnow]
+opt-level = "s"
+[profile.release.package.toml_parser]
+opt-level = "s"
+[profile.release.package.toml_datetime]
+opt-level = "s"
+[profile.release.package.toml_writer]
+opt-level = "s"
+[profile.release.package.serde_spanned]
+opt-level = "s"
+[profile.release.package.arboard]
+opt-level = "s"
+[profile.release.package.opener]
+opt-level = "s"
+[profile.release.package.xcursor]
+opt-level = "s"
+[profile.release.package.glutin]
+opt-level = "s"
+[profile.release.package.glutin-winit]
+opt-level = "s"
+[profile.release.package.glutin_egl_sys]
+opt-level = "s"
+[profile.release.package.glutin_glx_sys]
+opt-level = "s"
+[profile.release.package.glutin_wgl_sys]
+opt-level = "s"
+[profile.release.package.libloading]
+opt-level = "s"
+[profile.release.package.url]
+opt-level = "s"
+[profile.release.package.idna]
 opt-level = "s"

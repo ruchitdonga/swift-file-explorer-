@@ -24,6 +24,10 @@ pub struct SettingsUi {
     pub extras_error: Option<String>,
     #[cfg(windows)]
     pub desktop_shortcut: bool,
+    /// Browser uploads: installed state (None = check again) and the last
+    /// result line.
+    pub picker_installed: Option<bool>,
+    pub picker_note: Option<String>,
 }
 
 impl App {
@@ -365,6 +369,8 @@ impl App {
                 } else {
                     ui.weak("On Linux, set Swift as the handler for inode/directory with: xdg-mime default swift.desktop inode/directory");
                 }
+                ui.separator();
+                self.browser_uploads_ui(ui);
                 ui.separator();
                 self.gdrive_settings(ui);
                 self.remotes_settings(ui);
@@ -830,6 +836,81 @@ impl App {
         ui.collapsing("Registry keys this changes", |ui| {
             for k in install::KEYS {
                 ui.monospace(k);
+            }
+        });
+    }
+}
+
+impl App {
+    /// Settings › Browser uploads: set up the "Swift file picker" extension.
+    fn browser_uploads_ui(&mut self, ui: &mut Ui) {
+        use crate::picker;
+        ui.strong("Browser uploads");
+        ui.label(
+            "Upload buttons in Chrome, Edge and Firefox open Swift instead of the system \
+             file dialog. Shift+click an upload button for the usual dialog.",
+        );
+        let st = &mut self.settings_ui;
+        let installed = *st.picker_installed.get_or_insert_with(picker::is_installed);
+        ui.horizontal(|ui| {
+            let label = if installed {
+                "Set up again"
+            } else {
+                "Set up browser uploads"
+            };
+            if ui.button(label).clicked() {
+                st.picker_note = Some(
+                    match std::env::current_exe().and_then(|e| picker::install(&e)) {
+                        Ok(_) => {
+                            "Done. Now load the extension in your browser (steps below).".into()
+                        }
+                        Err(e) => format!("Setup failed: {e}"),
+                    },
+                );
+                st.picker_installed = None;
+            }
+            if installed && ui.button("Remove").clicked() {
+                picker::uninstall();
+                st.picker_note = Some(
+                    "Removed. Also remove \"Swift file picker\" from your browser's extensions."
+                        .into(),
+                );
+                st.picker_installed = None;
+            }
+        });
+        if let Some(n) = &st.picker_note {
+            ui.label(n);
+        }
+        if !installed {
+            return;
+        }
+        let Some(dir) = picker::extension_dir() else {
+            return;
+        };
+        ui.add_space(4.0);
+        ui.label("Load the extension once:");
+        ui.label(
+            "Chrome or Edge: open chrome://extensions (edge://extensions), turn on \
+             Developer mode, click Load unpacked and choose this folder:",
+        );
+        ui.add(egui::Label::new(egui::RichText::new(dir.display().to_string()).monospace()).wrap());
+        ui.horizontal(|ui| {
+            if ui.small_button("Copy").clicked() {
+                ui.ctx().copy_text(dir.display().to_string());
+            }
+            if ui.small_button("Open").clicked() {
+                self.navigate(super::pane::Location::Folder(dir.clone()));
+            }
+        });
+        ui.label(
+            "Firefox: open about:debugging › This Firefox › Load Temporary Add-on and \
+             choose manifest.json in that folder (Firefox keeps unsigned add-ons only \
+             until it restarts).",
+        );
+        #[cfg(windows)]
+        ui.collapsing("Registry keys this adds", |ui| {
+            for (k, _) in picker::REG_KEYS {
+                ui.monospace(format!("HKCU\\{k}"));
             }
         });
     }

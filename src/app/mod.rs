@@ -13,6 +13,7 @@ mod keys;
 mod ops_ui;
 mod palette;
 mod pane;
+mod pick_ui;
 mod preview;
 mod quicklook;
 mod remotes_ui;
@@ -204,6 +205,8 @@ pub struct Options {
     pub start: Option<PathBuf>,
     pub bench_startup: bool,
     pub t0: Instant,
+    /// Browser upload picker mode (see `picker.rs`).
+    pub pick: Option<crate::picker::PickRequest>,
 }
 
 pub struct App {
@@ -319,7 +322,13 @@ impl App {
             update_manual: false,
             hwnd: 0,
         };
-        for p in app.settings.pinned_tabs.clone() {
+        let picking = app.opts.pick.is_some();
+        let pinned = if picking {
+            Vec::new()
+        } else {
+            app.settings.pinned_tabs.clone()
+        };
+        for p in pinned {
             app.open_tab(Location::Folder(p), false);
             if let Some(t) = app.tabs.last_mut() {
                 t.pinned = true;
@@ -329,7 +338,7 @@ impl App {
         let mut start_tabs: Vec<Location> = Vec::new();
         if let Some(p) = app.opts.start.clone() {
             start_tabs.push(Location::Folder(p));
-        } else if !app.settings.tabs.is_empty() {
+        } else if !app.settings.tabs.is_empty() && !picking {
             start_tabs.extend(app.settings.tabs.iter().cloned().map(Location::Folder));
             app.active = pinned_n + app.settings.active_tab.min(start_tabs.len() - 1);
         } else if let Some(p) = app.settings.last_folder.clone() {
@@ -344,6 +353,10 @@ impl App {
             app.open_tab(loc, false);
         }
         app.active = app.active.min(app.tabs.len() - 1);
+        if picking {
+            // The picker is a plain window: no IPC, update check or mounts.
+            return app;
+        }
         if app.settings.dual_at_start {
             app.toggle_dual();
         }
@@ -815,6 +828,11 @@ impl App {
 
     /// Open a file in its default app (on a worker: never blocks the UI).
     fn open_file(&mut self, path: PathBuf) {
+        if self.opts.pick.is_some() {
+            // Picking for the browser: opening a file chooses it.
+            self.pick_confirm(Some(path));
+            return;
+        }
         self.settings.push_recent_file(path.clone());
         self.settings_dirty = true;
         let out = self.out.clone();
@@ -842,6 +860,9 @@ impl App {
     }
 
     fn save_settings(&mut self, force: bool) {
+        if self.opts.pick.is_some() {
+            return; // the picker never changes the saved session
+        }
         if !self.settings_dirty && !force {
             return;
         }
@@ -1082,6 +1103,14 @@ impl App {
         let n = self.tabs[a].panes.len();
         let mut full = ui.available_rect_before_wrap();
         let gap = theme::GAP as f32;
+        if self.opts.pick.is_some() {
+            let bar = Rect::from_min_max(
+                egui::pos2(full.left(), full.bottom() - pick_ui::BAR_H),
+                full.max,
+            );
+            full.max.y = bar.top() - gap;
+            self.pick_bar(ui, bar);
+        }
         // Dual pane: the F3…F8 bar along the bottom.
         if n > 1 && self.settings.fkey_bar {
             let bar = Rect::from_min_max(
@@ -1632,6 +1661,16 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.pump();
+        if self.opts.pick.is_some() && self.frames < 3 {
+            ctx.request_repaint();
+        }
+        if self.opts.pick.is_some() && self.frames == 3 {
+            // Shown above the browser at first; now a normal window.
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                egui::WindowLevel::Normal,
+            ));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         self.handle_keys(&ctx);
         self.search_tick(&ctx);
         let pal = theme::pal_ctx(&ctx);

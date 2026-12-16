@@ -16,6 +16,7 @@ mod locks;
 mod meta;
 mod model;
 mod msg;
+mod picker;
 mod platform;
 mod settings;
 mod tags;
@@ -107,6 +108,17 @@ fn main() {
         platform::windows::install::uninstall_from_cli();
         return;
     }
+    // Started by the browser as the "Swift file picker" host.
+    if picker::is_host_launch(&args) {
+        if let Some(req) = picker::read_request() {
+            picker::exit_when_browser_leaves();
+            let settings = settings::Settings::load();
+            let start = settings.last_folder.clone().filter(|p| p.is_dir());
+            run_ui(settings, start, false, t0, Some(req.clone()));
+            picker::answer(&req);
+        }
+        return;
+    }
     #[cfg(windows)]
     if args.iter().any(|a| a == "--win-e-agent") {
         platform::windows::hotkey::run_agent();
@@ -126,9 +138,26 @@ fn main() {
         }
     }
     let settings = settings::Settings::load();
+    run_ui(settings, start, bench_startup, t0, None);
+}
+
+/// The window: normally Swift itself, or with `pick` the browser upload
+/// picker (no session saved, no background services).
+fn run_ui(
+    settings: settings::Settings,
+    start: Option<PathBuf>,
+    bench_startup: bool,
+    t0: Instant,
+    pick: Option<picker::PickRequest>,
+) {
     let [w, h] = settings.window_size;
-    let viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("Swift")
+    let title = match &pick {
+        Some(p) if !p.site.is_empty() => format!("Choose files to upload to {} - Swift", p.site),
+        Some(_) => "Choose files to upload - Swift".to_string(),
+        None => "Swift".to_string(),
+    };
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title(title)
         .with_app_id("swift")
         .with_inner_size([w, h])
         .with_min_inner_size([480.0, 320.0])
@@ -138,6 +167,11 @@ fn main() {
             width: 64,
             height: 64,
         }));
+    if pick.is_some() {
+        // Started by the browser, which may keep the foreground: show above
+        // it at first (lowered again after the first frames).
+        viewport = viewport.with_always_on_top();
+    }
     let options = eframe::NativeOptions {
         viewport,
         multisampling: 0,
@@ -153,6 +187,7 @@ fn main() {
         start,
         bench_startup,
         t0,
+        pick,
     };
     let r = eframe::run_native(
         "Swift",

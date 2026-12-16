@@ -395,20 +395,74 @@ pub fn native_context_menu(
     }
 }
 
-/// Drag `paths` out to Explorer / other apps (OLE drag and drop).
-/// Runs a modal loop: call on the UI thread. Returns true if dropped.
-pub fn drag_out(owner: isize, paths: &[PathBuf]) -> bool {
+/// The data object for a drag: works for items from different folders
+/// (search results) through a shell item array, else the parent folder.
+unsafe fn drag_data(owner: isize, paths: &[PathBuf]) -> Option<IDataObject> {
     unsafe {
-        let Some((data, _pidls)) = ui_object::<IDataObject>(hwnd(owner), paths) else {
-            return false;
-        };
+        let mut pidls = Pidls(Vec::new());
+        for p in paths {
+            let w = wide(p);
+            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None).ok()?;
+            pidls.0.push(pidl);
+        }
+        let list: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|&p| p as *const _).collect();
+        if let Ok(arr) = windows::Win32::UI::Shell::SHCreateShellItemArrayFromIDLists(&list)
+            && let Ok(d) = arr
+                .BindToHandler::<_, IDataObject>(None, &windows::Win32::UI::Shell::BHID_DataObject)
+        {
+            return Some(d);
+        }
+        ui_object::<IDataObject>(hwnd(owner), paths).map(|(d, _)| d)
+    }
+}
+
+/// Drag `paths` out to Explorer / other apps (OLE drag and drop).
+/// Runs a modal loop: call on the UI thread. Cancelling (Esc, dropping
+/// nowhere) is not an error.
+pub fn drag_out(owner: isize, paths: &[PathBuf]) -> Result<(), String> {
+    unsafe {
+        let data = drag_data(owner, paths)
+            .ok_or_else(|| "Windows couldn't take these items for dragging".to_string())?;
         SHDoDragDrop(
             hwnd(owner),
             &data,
             None,
             DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
         )
-        .is_ok()
+        .map_err(|e| format!("Dragging out failed: {e}"))
+        .map(|_| ())
+    }
+}
+
+/// While dragging: is the mouse pointer outside Swift's window with a
+/// button still held? Asks Windows directly, because egui keeps the last
+/// position it saw inside the window once the pointer leaves.
+pub fn pointer_left_window(owner: isize) -> Option<bool> {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
+    let h = hwnd(owner)?;
+    unsafe {
+        let held =
+            GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0;
+        let mut pt = POINT::default();
+        GetCursorPos(&mut pt).ok()?;
+        let mut rc = RECT::default();
+        GetClientRect(h, &mut rc).ok()?;
+        let mut tl = POINT {
+            x: rc.left,
+            y: rc.top,
+        };
+        let mut br = POINT {
+            x: rc.right,
+            y: rc.bottom,
+        };
+        let _ = ClientToScreen(h, &mut tl);
+        let _ = ClientToScreen(h, &mut br);
+        let inside = pt.x >= tl.x + 2 && pt.x < br.x - 2 && pt.y >= tl.y + 2 && pt.y < br.y - 2;
+        Some(held && !inside)
     }
 }
 

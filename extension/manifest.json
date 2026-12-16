@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Swift file picker",
+  "version": "1.0.0",
+  "description": "Upload buttons open Swift instead of the system file dialog. Shift+click an upload button for the usual dialog.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqwHkBEWErbs0sYIPhbOodhxcWzaMKodES0unUxZY0gcUeQNX95x3fcYzgdQOwjqC74crtXXBv1Ka24JSyhVqoCX2qqfa9jxRL6B2haki2Bkv8uwswtki9vzeN8PxU29/yskL/3qbqDQ4JrZeyKV1IFSD3/y+5yRi6bsfprSTCNjMjg4Q6GUXA/aFgYbbcB49ewbNTsHMoJ1ZlvzPmxJJCqBT2kNgPgT/dIPVOHc08S8aCLBPLNUD8vwXJ7xU2SIEFxw8ZtXxf2Wu9kTwIAK7Z/UxFPMEvMobZAs3gUSIk4/A3Igi0tUSknEH/jtbfcOKcrEmQWl6JIH8tJ/C/SEp6QIDAQAB",
+  "permissions": ["nativeMessaging"],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": { "id": "swift-picker@swift.local", "strict_min_version": "128.0" }
+  }
+}
