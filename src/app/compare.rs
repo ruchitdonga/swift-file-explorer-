@@ -20,7 +20,7 @@ pub struct Compare {
     left: u64,
     right: u64,
     stamp: (usize, usize, bool, bool),
-    marks: HashMap<(u64, Box<str>), Diff>,
+    pub(super) marks: HashMap<(u64, Box<str>), Diff>,
 }
 
 pub fn diff_color(d: Diff) -> Color32 {

@@ -237,6 +237,20 @@ cargo test
   mounts any rclone remote (OneDrive, Dropbox, Box, SFTP, S3…) and has
   one-click Connect for OneDrive, Dropbox and Box. Like Google Drive,
   search never downloads their files.
+- **Address bar commands**: like Explorer, type `cmd`, `powershell`, `wt`,
+  `code .` or any program in the address bar to run it in the current
+  folder. Web addresses open in your browser; folder names relative to the
+  current folder work too.
+- **Commander tools** (Double Commander / Total Commander style): in dual
+  pane, a bar under the panes has F3 View, F4 Edit, F5 Copy and F6 Move to
+  the other pane, F7 New folder, F8 Delete. Settings › Commander keys makes
+  those keys (and Tab to switch panes) work from the keyboard; refresh moves
+  to Ctrl+R and dual pane to Ctrl+F3.
+- **Sync folders**: after Compare, Sync copies what's only on one side, or
+  newer on one side, to the other (both ways).
+- **Compare contents**: select two text files (or one in each pane) ›
+  right-click › Compare contents for a side-by-side diff with line numbers
+  and "Next change".
 - **Win+E and "Open in Swift"** (Windows, Settings, both off by default):
   make Win+E open Swift, and/or add "Open in Swift" to Explorer's
   right-click menu. See [Registry keys](#registry-keys).

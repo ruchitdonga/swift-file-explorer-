@@ -119,6 +119,9 @@ impl App {
         if self.custom_shortcut(ctx, key, m, typing) {
             return;
         }
+        if !typing && self.commander_key(ctx, key, m) {
+            return;
+        }
         // Shortcuts that work even while a text field has focus.
         match key {
             Key::L if ctrl => {

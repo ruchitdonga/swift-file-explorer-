@@ -214,6 +214,8 @@ pub struct Settings {
     pub shortcuts: std::collections::BTreeMap<String, String>,
     pub workspaces: Vec<Workspace>,
     pub saved_searches: Vec<SavedSearch>,
+    /// Double Commander keys: F3 view … F8 delete, Tab switches panes.
+    pub commander_keys: bool,
 }
 
 /// How tightly rows are packed.
@@ -269,6 +271,7 @@ impl Default for Settings {
             shortcuts: Default::default(),
             workspaces: Vec::new(),
             saved_searches: Vec::new(),
+            commander_keys: false,
         }
     }
 }

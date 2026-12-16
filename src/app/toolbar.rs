@@ -449,6 +449,15 @@ impl App {
             {
                 cmd = Some(Cmd::CopyDifferences);
             }
+            if self.compare.is_some()
+                && strip_button(ui, &pal, Glyph::Refresh, "Sync", true, None, false)
+                    .on_hover_text(
+                        "Both ways: copy what's only on one side or newer on one side to the other",
+                    )
+                    .clicked()
+            {
+                cmd = Some(Cmd::SyncFolders);
+            }
             vsep(ui, &pal);
         }
         let sort_btn = strip_button(ui, &pal, Glyph::Sort, "Sort", true, None, true);

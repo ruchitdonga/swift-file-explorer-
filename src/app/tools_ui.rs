@@ -14,6 +14,36 @@ pub struct ChecksumWin {
 
 type LockResult = Arc<Mutex<Option<Result<Vec<Locker>, String>>>>;
 
+/// Side-by-side text comparison of two files.
+pub struct DiffWin {
+    names: (String, String),
+    a: Vec<String>,
+    b: Vec<String>,
+    rows: Vec<crate::diff::Row>,
+    changes: usize,
+    error: Option<String>,
+    /// Row to scroll to on the next frame (one shot).
+    jump: Option<usize>,
+    /// Last change jumped to, for "Next change".
+    at: usize,
+}
+
+/// Read a text file for comparing (≤ 2 MB, no NUL bytes).
+fn read_text(p: &std::path::Path) -> Result<Vec<String>, String> {
+    let md = std::fs::metadata(p).map_err(|e| e.to_string())?;
+    if md.len() > 2 * 1024 * 1024 {
+        return Err(format!("{} is larger than 2 MB", p.display()));
+    }
+    let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
+    if bytes.contains(&0) {
+        return Err(format!("{} is not a text file", p.display()));
+    }
+    Ok(String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
 pub struct LocksWin {
     paths: Vec<PathBuf>,
     result: LockResult,
@@ -68,6 +98,150 @@ impl App {
     pub(super) fn tool_windows(&mut self, ctx: &egui::Context) {
         self.checksum_window(ctx);
         self.locks_window(ctx);
+        self.diff_window(ctx);
+    }
+
+    pub(super) fn open_diff(&mut self, a: PathBuf, b: PathBuf) {
+        let name = |p: &PathBuf| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let names = (name(&a), name(&b));
+        let mut w = DiffWin {
+            names,
+            a: Vec::new(),
+            b: Vec::new(),
+            rows: Vec::new(),
+            changes: 0,
+            error: None,
+            jump: None,
+            at: 0,
+        };
+        match (read_text(&a), read_text(&b)) {
+            (Ok(x), Ok(y)) => {
+                match crate::diff::diff(&x, &y, 4000) {
+                    Some(ops) => {
+                        w.rows = crate::diff::side_by_side(&ops);
+                        // A "change" = a run of changed rows.
+                        w.changes = w
+                            .rows
+                            .iter()
+                            .zip(std::iter::once(false).chain(w.rows.iter().map(|r| r.changed)))
+                            .filter(|(r, prev)| r.changed && !prev)
+                            .count();
+                    }
+                    None => {
+                        w.error =
+                            Some("The files are too different to compare line by line.".into())
+                    }
+                }
+                w.a = x;
+                w.b = y;
+            }
+            (Err(e), _) | (_, Err(e)) => w.error = Some(e),
+        }
+        self.diff = Some(w);
+    }
+
+    fn diff_window(&mut self, ctx: &egui::Context) {
+        let Some(w) = &mut self.diff else { return };
+        let mut open = true;
+        let screen = ctx.content_rect();
+        egui::Window::new(format!("Compare · {}  ↔  {}", w.names.0, w.names.1))
+            .id(egui::Id::unique("diff"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([screen.width() * 0.85, screen.height() * 0.8])
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(screen.center())
+            .show(ctx, |ui| {
+                let pal = super::theme::pal(ui);
+                if let Some(e) = &w.error {
+                    ui.colored_label(pal.danger, e);
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    ui.label(if w.changes == 0 {
+                        "The files are identical.".to_string()
+                    } else {
+                        format!(
+                            "{} change{}",
+                            w.changes,
+                            if w.changes == 1 { "" } else { "s" }
+                        )
+                    });
+                    if w.changes > 0 {
+                        let starts: Vec<usize> = (0..w.rows.len())
+                            .filter(|&i| w.rows[i].changed && (i == 0 || !w.rows[i - 1].changed))
+                            .collect();
+                        if ui.button("Next change").clicked() {
+                            let next = starts
+                                .iter()
+                                .copied()
+                                .find(|&s| s > w.at)
+                                .or(starts.first().copied());
+                            if let Some(n) = next {
+                                w.at = n;
+                                w.jump = Some(n);
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                let mono = egui::FontId::monospace(12.0);
+                let row_h = ui.text_style_height(&egui::TextStyle::Monospace).max(16.0);
+                let del = pal.danger.gamma_multiply(0.18);
+                let add = egui::Color32::from_rgb(0x22, 0xC5, 0x5E).gamma_multiply(0.18);
+                let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+                if let Some(j) = w.jump.take() {
+                    area = area.vertical_scroll_offset((j as f32 * row_h - 60.0).max(0.0));
+                }
+                let (a, b, rows) = (&w.a, &w.b, &w.rows);
+                area.show_rows(ui, row_h, rows.len(), |ui, range| {
+                    let width = ui.available_width();
+                    let half = (width - 12.0) / 2.0;
+                    for r in &rows[range] {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(width, row_h), egui::Sense::hover());
+                        let lr = egui::Rect::from_min_size(rect.min, egui::vec2(half, row_h));
+                        let rr = egui::Rect::from_min_size(
+                            rect.min + egui::vec2(half + 12.0, 0.0),
+                            egui::vec2(half, row_h),
+                        );
+                        let p = ui.painter();
+                        for (side, idx, lines, bg) in [(lr, r.left, a, del), (rr, r.right, b, add)]
+                        {
+                            if r.changed && idx.is_some() {
+                                p.rect_filled(side, 0.0, bg);
+                            } else if r.changed {
+                                p.rect_filled(side, 0.0, pal.hover);
+                            }
+                            if let Some(i) = idx {
+                                p.text(
+                                    side.left_center() + egui::vec2(4.0, 0.0),
+                                    egui::Align2::LEFT_CENTER,
+                                    format!("{:>5}", i + 1),
+                                    mono.clone(),
+                                    pal.text3,
+                                );
+                                let text = lines.get(i).map(String::as_str).unwrap_or("");
+                                let shown: String = text.chars().take(400).collect();
+                                p.with_clip_rect(side).text(
+                                    side.left_center() + egui::vec2(52.0, 0.0),
+                                    egui::Align2::LEFT_CENTER,
+                                    shown.replace('\t', "    "),
+                                    mono.clone(),
+                                    pal.text,
+                                );
+                            }
+                        }
+                    }
+                });
+            });
+        if !open {
+            self.diff = None;
+        }
     }
 
     fn checksum_window(&mut self, ctx: &egui::Context) {

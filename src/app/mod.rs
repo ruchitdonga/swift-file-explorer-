@@ -1,6 +1,7 @@
 //! The egui application: tabs, panes, sidebar, toolbar, status bar.
 //! The UI thread never touches the disk; it only drains worker messages.
 
+mod commander;
 mod compare;
 mod dupes_ui;
 mod fonts;
@@ -242,6 +243,7 @@ pub struct App {
     update: crate::update::State,
     checksum: Option<tools_ui::ChecksumWin>,
     locks: Option<tools_ui::LocksWin>,
+    diff: Option<tools_ui::DiffWin>,
     taskbar_last: Option<(u64, bool)>,
     ws_name: String,
     saved_search_name: String,
@@ -307,6 +309,7 @@ impl App {
             update: crate::update::State::Idle,
             checksum: None,
             locks: None,
+            diff: None,
             taskbar_last: None,
             ws_name: String::new(),
             saved_search_name: String::new(),
@@ -1031,8 +1034,17 @@ impl App {
         let pal = theme::pal(ui);
         let a = self.active;
         let n = self.tabs[a].panes.len();
-        let full = ui.available_rect_before_wrap();
+        let mut full = ui.available_rect_before_wrap();
         let gap = theme::GAP as f32;
+        // Dual pane: the F3…F8 bar along the bottom.
+        if n > 1 {
+            let bar = Rect::from_min_max(
+                egui::pos2(full.left(), full.bottom() - commander::BAR_H),
+                full.max,
+            );
+            full.max.y = bar.top() - gap;
+            self.fkey_bar(ui, bar);
+        }
         let w = (full.width() - (n as f32 - 1.0) * gap) / n as f32;
         for i in 0..n {
             let r = Rect::from_min_size(

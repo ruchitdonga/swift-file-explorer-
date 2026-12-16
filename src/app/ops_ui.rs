@@ -135,6 +135,8 @@ pub enum Cmd {
     Compare,
     /// Compare mode: copy only-here and newer files to the other side.
     CopyDifferences,
+    SyncFolders,
+    CompareFiles,
     /// Open the disk usage map for the selected / current folder.
     DiskUsage,
     /// Find duplicate files under the selected / current folder.
@@ -653,6 +655,12 @@ impl App {
             Cmd::ExtractSelected => {}
             Cmd::Compare => self.toggle_compare(),
             Cmd::CopyDifferences => self.copy_differences(),
+            Cmd::SyncFolders => self.sync_folders(),
+            Cmd::CompareFiles => {
+                if let Some((a, b)) = self.compare_pair() {
+                    self.open_diff(a, b);
+                }
+            }
             Cmd::Checksums => {
                 if let [one] = sel.as_slice()
                     && one.is_file()
@@ -1588,6 +1596,9 @@ impl App {
                         }
                         if n == 1 && !single_dir {
                             item(ui, "Checksums…", "", Cmd::Checksums, true);
+                        }
+                        if self.compare_pair().is_some() {
+                            item(ui, "Compare contents", "", Cmd::CompareFiles, true);
                         }
                         if n > 0 {
                             item(ui, "What's using this?", "", Cmd::WhoLocks, true);

@@ -424,7 +424,7 @@ impl App {
                             ui.label(crate::model::type_name(&name, one.is_dir()));
                             ui.end_row();
                         }
-                        if let Some(parent) = p.paths[0].parent() {
+                        if let Some(parent) = p.paths.first().and_then(|x| x.parent()) {
                             ui.weak("Location");
                             ui.add(egui::Label::new(crate::fs::paths::display(parent)).wrap());
                             ui.end_row();
