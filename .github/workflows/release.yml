@@ -41,7 +41,7 @@ jobs:
         run: |
           V="${GITHUB_REF_NAME#v}"
           perl -0pi -e 's/^version = "[^"]*"/version = "'"$V"'"/m' Cargo.toml
-          perl -0pi -e 's/(name = "swift"\nversion = ")[^"]*/${1}'"$V"'/' Cargo.lock
+          perl -0pi -e 's/(name = "swift"\r?\nversion = ")[^"]*/${1}'"$V"'/' Cargo.lock
           grep -m1 '^version' Cargo.toml
       - name: Test
         run: cargo test --release --locked
