@@ -24,8 +24,21 @@ impl App {
         let mut menu: Option<(usize, TabMenu)> = None;
         let n = self.tabs.len();
         let n_pinned = self.tabs.iter().filter(|t| t.pinned).count();
-        let room = ui.available_width() - 40.0 - n_pinned as f32 * 48.0;
-        let tab_w = (room / (n - n_pinned).max(1) as f32 - 4.0).clamp(110.0, 210.0);
+        // Leave room for +, the workspace button and the update pill.
+        let pill = if matches!(
+            self.update,
+            crate::update::State::Available(_)
+                | crate::update::State::Working(_)
+                | crate::update::State::Ready(_)
+        ) {
+            170.0
+        } else {
+            0.0
+        };
+        let room = ui.available_width() - 80.0 - pill - n_pinned as f32 * 48.0;
+        // Many tabs: shrink, down to icon-only (title in the tooltip).
+        let tab_w = (room / (n - n_pinned).max(1) as f32 - 4.0).clamp(40.0, 210.0);
+        let narrow = tab_w < 76.0;
         let mut sel_rect: Option<Rect> = None;
         let mut rects: Vec<Rect> = Vec::with_capacity(n);
         let mut dragging: Option<usize> = None;
@@ -69,7 +82,7 @@ impl App {
                 if sel {
                     sel_rect = Some(rect);
                 }
-                let ir = if t.pinned {
+                let ir = if t.pinned || narrow {
                     Rect::from_center_size(rect.center(), vec2(14.0, 14.0))
                 } else {
                     Rect::from_min_size(
@@ -89,7 +102,7 @@ impl App {
                     );
                 }
                 let mut closed = false;
-                if !t.pinned {
+                if !t.pinned && !narrow {
                     let show_close = n > 1 && (sel || hovered);
                     let text_right = rect.right() - if show_close { 30.0 } else { 8.0 };
                     super::view::paint_text(

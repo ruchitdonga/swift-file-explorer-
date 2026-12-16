@@ -247,6 +247,9 @@ impl Pane {
         settings: &Settings,
         cloud: bool,
     ) {
+        if self.loc != loc {
+            self.leave_search();
+        }
         if push && self.loc != loc {
             let prev = std::mem::replace(&mut self.loc, loc);
             self.back.push(prev);
@@ -279,6 +282,12 @@ impl Pane {
                 self.sort = SortSpec::default();
                 self.group = GroupBy::None;
             }
+        } else {
+            // Recycle Bin, tags, duplicates…: don't inherit the last
+            // place's view (e.g. Gallery's grid grouped by month).
+            self.view = ViewMode::Details;
+            self.sort = SortSpec::default();
+            self.group = GroupBy::None;
         }
     }
 
@@ -289,6 +298,7 @@ impl Pane {
         cloud: impl Fn(&Location) -> bool,
     ) {
         if let Some(prev) = self.back.pop() {
+            self.leave_search();
             let cur = std::mem::replace(&mut self.loc, prev);
             // Select the folder we came from, like Explorer.
             self.select_after_nav(&cur);
@@ -306,6 +316,7 @@ impl Pane {
         cloud: impl Fn(&Location) -> bool,
     ) {
         if let Some(next) = self.fwd.pop() {
+            self.leave_search();
             let cur = std::mem::replace(&mut self.loc, next);
             self.back.push(cur);
             self.cloud_volume = cloud(&self.loc);
@@ -931,6 +942,16 @@ impl Pane {
             }
             self.rows_dirty = true;
         }
+    }
+
+    /// Stop and forget the current place's search when moving elsewhere
+    /// (otherwise the next place would re-run it, e.g. Gallery's picture
+    /// scan showing up in the Recycle Bin).
+    fn leave_search(&mut self) {
+        if let Some(s) = &mut self.search {
+            s.job.stop();
+        }
+        self.clear_search_state();
     }
 
     fn clear_search_state(&mut self) {

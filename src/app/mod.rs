@@ -1107,7 +1107,9 @@ impl App {
                 if recycle {
                     let n = pane.list.len();
                     let sel = pane.sel.len();
+                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
+                        ui.add_space(8.0);
                         if ui
                             .add_enabled(sel > 0, egui::Button::new("Restore selected"))
                             .clicked()
