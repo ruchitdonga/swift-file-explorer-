@@ -533,7 +533,7 @@ impl App {
                 .min_size(vec2(0.0, 30.0))
                 .font(theme::mono(12.0))
                 .margin(egui::Margin::symmetric(8, 7))
-                .hint_text("Type a path, e.g. C:\\Users or \\\\server\\share");
+                .hint_text("Path, web address or command (cmd, powershell, code .)");
             let out = te.show(ui);
             let resp = out.response;
             if self.pathbar.request_focus {
@@ -560,9 +560,9 @@ impl App {
             }
             if resp.lost_focus() {
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    let target = crate::fs::paths::expand_user(&self.pathbar.text);
+                    let text = self.pathbar.text.trim().to_string();
                     self.pathbar.editing = false;
-                    self.go_to_typed(target);
+                    self.go_to_typed(text);
                 } else if !tab {
                     self.pathbar.editing = false;
                 }
@@ -593,6 +593,8 @@ impl App {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let ui = &mut inner;
+        // Never draw outside the field (long paths used to run into search).
+        ui.set_clip_rect(rect.shrink(1.0));
         ui.spacing_mut().item_spacing.x = 0.0;
         let (ir, _) = ui.allocate_exact_size(vec2(22.0, 14.0), egui::Sense::hover());
         let icon_rect = Rect::from_min_size(ir.min, vec2(14.0, 14.0));
@@ -603,17 +605,18 @@ impl App {
         match self.pane().loc.clone() {
             Location::Folder(p) => {
                 let crumbs = crate::fs::paths::breadcrumbs(&p);
-                let skip = crumbs.len().saturating_sub(6);
+                let labels: Vec<String> = crumbs.iter().map(|(l, _)| l.clone()).collect();
+                let (skip, shown) = fit_crumbs(ui, &labels, ui.available_width());
                 if skip > 0 {
                     ui.label(RichText::new("…").color(pal.text3).font(theme::mono(12.0)));
                     chevron(ui, &pal);
                 }
                 let last = crumbs.len().saturating_sub(1);
-                for (i, (label, path)) in crumbs.iter().enumerate().skip(skip) {
+                for (i, (_, path)) in crumbs.iter().enumerate().skip(skip) {
                     if i > skip {
                         chevron(ui, &pal);
                     }
-                    let text = RichText::new(label.as_str())
+                    let text = RichText::new(shown[i - skip].as_str())
                         .font(theme::mono(12.0))
                         .color(if i == last { pal.text } else { pal.text3 });
                     if ui
@@ -660,12 +663,18 @@ impl App {
                         },
                     ));
                 }
-                let skip = crumbs.len().saturating_sub(6);
+                let labels: Vec<String> = crumbs.iter().map(|(l, _)| l.clone()).collect();
+                let (skip, shown) = fit_crumbs(ui, &labels, ui.available_width());
+                if skip > 0 {
+                    ui.label(RichText::new("…").color(pal.text3).font(theme::mono(12.0)));
+                    chevron(ui, &pal);
+                }
                 let last = crumbs.len().saturating_sub(1);
-                for (i, (label, loc)) in crumbs.into_iter().enumerate().skip(skip) {
+                for (i, (_, loc)) in crumbs.into_iter().enumerate().skip(skip) {
                     if i > skip {
                         chevron(ui, &pal);
                     }
+                    let label = shown[i - skip].clone();
                     let is_archive =
                         matches!(&loc, Location::Archive { inner, .. } if inner.is_empty());
                     let text = RichText::new(label)
@@ -727,26 +736,170 @@ impl App {
     }
 
     /// Navigate to a typed path: folders open, files open in their app.
-    fn go_to_typed(&mut self, target: std::path::PathBuf) {
+    /// Address bar Enter, like Explorer: a path (absolute, `~`, or relative
+    /// to this folder), a web address, or else a command run in this folder
+    /// (`cmd`, `powershell`, `wt`, `code .`, `notepad notes.txt`...).
+    fn go_to_typed(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
         let out = self.out.clone();
+        let here = self.pane().path().map(std::path::Path::to_path_buf);
         let _ = std::thread::Builder::new()
             .name("goto".into())
             .spawn(move || {
+                let mut target = crate::fs::paths::expand_user(&text);
+                if !target.is_absolute()
+                    && !text.starts_with('~')
+                    && let Some(h) = &here
+                {
+                    let rel = h.join(&target);
+                    if rel.exists() {
+                        target = rel;
+                    }
+                }
                 // `\\server` has no metadata but lists its shares.
                 if cfg!(windows) && crate::fs::list::unc_server(&target).is_some() {
                     out.send(Msg::GoTo(target));
                     return;
                 }
                 match std::fs::metadata(&target) {
-                    Ok(m) if m.is_dir() => out.send(Msg::GoTo(target)),
-                    Ok(_) => out.send(Msg::OpenPath(target)),
-                    Err(e) => out.send(Msg::Toast(
-                        super::ToastKind::Error,
-                        crate::fs::paths::describe_io_error(&e, &target),
-                    )),
+                    Ok(m) if m.is_dir() => {
+                        out.send(Msg::GoTo(target));
+                    }
+                    Ok(_) => {
+                        out.send(Msg::OpenPath(target));
+                    }
+                    Err(e) if target.is_absolute() && looks_like_path(&text) => {
+                        out.send(Msg::Toast(
+                            super::ToastKind::Error,
+                            crate::fs::paths::describe_io_error(&e, &target),
+                        ));
+                    }
+                    Err(_) => {
+                        let lower = text.to_ascii_lowercase();
+                        let r = if lower.starts_with("http://") || lower.starts_with("https://") {
+                            opener::open(&text).map_err(|e| e.to_string())
+                        } else {
+                            run_command(&text, here.as_deref())
+                        };
+                        if let Err(e) = r {
+                            out.send(Msg::Toast(super::ToastKind::Error, e));
+                        }
+                    }
                 };
             });
     }
+}
+
+/// Typed text that is clearly meant as a path (so a missing one is an
+/// error, not a command).
+fn looks_like_path(t: &str) -> bool {
+    let b = t.as_bytes();
+    t.starts_with('/')
+        || t.starts_with('~')
+        || t.starts_with("\\\\")
+        || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
+}
+
+/// Run an address-bar command in `dir`, the way Explorer does.
+fn run_command(cmd: &str, dir: Option<&std::path::Path>) -> Result<(), String> {
+    let program = cmd.split_whitespace().next().unwrap_or("");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // `start` finds programs on PATH and in App Paths (wt, code...),
+        // and gives console programs (cmd, powershell) their own window.
+        let mut c = std::process::Command::new("cmd");
+        c.raw_arg(format!("/C start \"\" {cmd}"))
+            .creation_flags(0x0800_0000); // the outer cmd stays hidden
+        if let Some(d) = dir {
+            c.current_dir(d);
+        }
+        c.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Could not run {program}: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        if crate::platform::which(program, &[]).is_none() {
+            return Err(format!("Not a folder, file or command: {cmd}"));
+        }
+        let shells = ["bash", "sh", "zsh", "fish", "dash"];
+        if shells.contains(&program) && cmd.split_whitespace().count() == 1 {
+            // A shell needs a window: open a terminal here.
+            if let Some(d) = dir {
+                return crate::platform::open_terminal(d).map_err(|e| e.to_string());
+            }
+        }
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", cmd])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(d) = dir {
+            c.current_dir(d);
+        }
+        c.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Could not run {program}: {e}"))
+    }
+}
+
+/// How many leading breadcrumbs to hide (shown as "…") so the rest fit in
+/// `avail` points, plus the labels to draw. The last segment is always
+/// shown; if even it doesn't fit, it is shortened in the middle.
+fn fit_crumbs(ui: &Ui, labels: &[String], avail: f32) -> (usize, Vec<String>) {
+    const CHEVRON: f32 = 16.0;
+    const PAD: f32 = 10.0; // frameless button padding
+    let font = theme::mono(12.0);
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            + PAD
+    };
+    let n = labels.len();
+    if n == 0 {
+        return (0, Vec::new());
+    }
+    let ellipsis = width("…") + CHEVRON;
+    let mut used = 0.0;
+    let mut first = n;
+    for i in (0..n).rev() {
+        let w = width(&labels[i]) + if i + 1 < n { CHEVRON } else { 0.0 };
+        let reserve = if i > 0 { ellipsis } else { 0.0 };
+        if i + 1 < n && used + w + reserve > avail {
+            break;
+        }
+        used += w;
+        first = i;
+    }
+    let mut shown: Vec<String> = labels[first..].to_vec();
+    let room = avail - if first > 0 { ellipsis } else { 0.0 };
+    if let Some(last) = shown.last_mut()
+        && width(last) > room
+    {
+        // Middle-ellipsis the last name until it fits.
+        let chars: Vec<char> = last.chars().collect();
+        let mut keep = chars.len();
+        while keep > 4 {
+            keep -= 1;
+            let head = keep.div_ceil(2);
+            let tail = keep / 2;
+            let s: String = chars[..head]
+                .iter()
+                .chain(std::iter::once(&'…'))
+                .chain(chars[chars.len() - tail..].iter())
+                .collect();
+            if width(&s) <= room {
+                *last = s;
+                break;
+            }
+        }
+    }
+    (first, shown)
 }
 
 fn chevron(ui: &mut Ui, pal: &theme::Pal) {
