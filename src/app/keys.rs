@@ -188,6 +188,10 @@ impl App {
                 self.toggle_dual();
                 return;
             }
+            Key::U if ctrl && !m.shift => {
+                self.swap_panes();
+                return;
+            }
             Key::P if m.alt => {
                 self.toggle_preview();
                 return;

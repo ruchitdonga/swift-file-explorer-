@@ -246,6 +246,13 @@ cargo test
   the other pane, F7 New folder, F8 Delete. Settings › Commander keys makes
   those keys (and Tab to switch panes) work from the keyboard; refresh moves
   to Ctrl+R and dual pane to Ctrl+F3.
+- **Dual pane options** (right-click the divider, Settings › Dual pane, or
+  the command palette): side by side or one above the other, drag the
+  divider to resize (double-click: equal sizes), swap panes (Ctrl+U), same
+  folder in the other pane, synchronous browsing (open or leave a folder
+  in one pane and the other follows when it has a folder of that name),
+  show or hide the function-key bar, start in dual pane.
+- **Check for updates** at the top of Settings, next to the version.
 - **Sync folders**: after Compare, Sync copies what's only on one side, or
   newer on one side, to the other (both ways).
 - **Compare contents**: select two text files (or one in each pane) ›

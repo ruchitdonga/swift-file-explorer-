@@ -118,6 +118,8 @@ impl App {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
+                self.about_ui(ui);
+                ui.separator();
                 let s = &mut self.settings;
                 let mut dirty = false;
                 egui::Grid::new("settings-grid")
@@ -206,6 +208,10 @@ impl App {
                     self.settings_dirty = true;
                     super::apply_style(ui.ctx(), &self.settings);
                 }
+                ui.separator();
+                egui::CollapsingHeader::new(RichText::new("Dual pane").strong())
+                    .id_salt("dual-settings")
+                    .show(ui, |ui| self.dual_menu(ui));
                 ui.separator();
                 if self.shortcuts_ui(ui) {
                     self.settings_dirty = true;
@@ -450,6 +456,84 @@ impl App {
                     .color(pal.text3),
             );
         }
+    }
+
+    /// Top of Settings: version and a visible "Check for updates".
+    fn about_ui(&mut self, ui: &mut Ui) {
+        use crate::update::State;
+        let pal = super::theme::pal(ui);
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+            let tex = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique("app-icon")));
+            let tex = tex.unwrap_or_else(|| {
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [64, 64],
+                    &crate::icon_art::icon_rgba(64),
+                );
+                let t = ui
+                    .ctx()
+                    .load_texture("app-icon", img, egui::TextureOptions::LINEAR);
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::unique("app-icon"), t.clone()));
+                t
+            });
+            ui.painter().image(
+                tex.id(),
+                r,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(format!("Swift {}", env!("CARGO_PKG_VERSION")))
+                        .strong()
+                        .size(15.0),
+                );
+                let status = match &self.update {
+                    State::Idle => "".to_string(),
+                    State::Checking => "Checking for updates…".into(),
+                    State::UpToDate => "You have the latest version.".into(),
+                    State::Available(c) => format!(
+                        "{} is available.",
+                        c.first().cloned().unwrap_or_else(|| "An update".into())
+                    ),
+                    State::Working(s) => s.clone(),
+                    State::Ready(_) => "Update installed. Restart to use it.".into(),
+                    State::Failed(e) | State::Unavailable(e) => e.clone(),
+                };
+                if !status.is_empty() {
+                    let c = if matches!(self.update, State::Failed(_)) {
+                        pal.danger
+                    } else {
+                        pal.text2
+                    };
+                    ui.label(RichText::new(status).small().color(c));
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                match self.update.clone() {
+                    State::Available(_) => {
+                        if ui.button("Update now").clicked() {
+                            self.run_update();
+                        }
+                    }
+                    State::Ready(exe) => {
+                        if ui.button("Restart to update").clicked() {
+                            self.restart_into(&exe);
+                        }
+                    }
+                    _ => {}
+                }
+                if ui
+                    .add_enabled(!self.update.busy(), egui::Button::new("Check for updates"))
+                    .clicked()
+                {
+                    self.check_for_updates(true);
+                }
+            });
+        });
     }
 
     /// "Updates" section.

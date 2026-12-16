@@ -216,6 +216,17 @@ pub struct Settings {
     pub saved_searches: Vec<SavedSearch>,
     /// Double Commander keys: F3 view … F8 delete, Tab switches panes.
     pub commander_keys: bool,
+    /// Dual pane: one above the other instead of side by side.
+    pub dual_stacked: bool,
+    /// Dual pane: share of the first pane (0.15–0.85).
+    pub dual_ratio: f32,
+    /// Dual pane: show the F3…F8 bar.
+    pub fkey_bar: bool,
+    /// New windows open in dual pane.
+    pub dual_at_start: bool,
+    /// Dual pane: opening or leaving a folder in one pane does the same
+    /// in the other when it has a folder of that name.
+    pub sync_nav: bool,
 }
 
 /// How tightly rows are packed.
@@ -272,6 +283,11 @@ impl Default for Settings {
             workspaces: Vec::new(),
             saved_searches: Vec::new(),
             commander_keys: false,
+            dual_stacked: false,
+            dual_ratio: 0.5,
+            fkey_bar: true,
+            dual_at_start: false,
+            sync_nav: false,
         }
     }
 }

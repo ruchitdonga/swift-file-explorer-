@@ -3,6 +3,7 @@
 
 mod commander;
 mod compare;
+mod dual;
 mod dupes_ui;
 mod fonts;
 mod fx;
@@ -343,6 +344,9 @@ impl App {
             app.open_tab(loc, false);
         }
         app.active = app.active.min(app.tabs.len() - 1);
+        if app.settings.dual_at_start {
+            app.toggle_dual();
+        }
         if !app.opts.bench_startup {
             crate::ipc::serve(app.out.clone(), Msg::Ipc);
             if app.settings.check_updates {
@@ -431,9 +435,11 @@ impl App {
         self.pathbar.editing = false;
         let (out, settings) = (self.out.clone(), &self.settings);
         let a = self.active;
+        let from = self.tabs[a].pane().loc.clone();
         self.tabs[a]
             .pane_mut()
-            .navigate(loc, true, &out, settings, cloud);
+            .navigate(loc.clone(), true, &out, settings, cloud);
+        self.sync_other(&from, &loc);
     }
 
     fn go_back(&mut self) {
@@ -461,9 +467,12 @@ impl App {
         let out = self.out.clone();
         let a = self.active;
         let settings = &self.settings;
+        let from = self.tabs[a].pane().loc.clone();
         self.tabs[a]
             .pane_mut()
             .go_up(&out, settings, |l| cloud_of(&drives, l));
+        let to = self.tabs[a].pane().loc.clone();
+        self.sync_other(&from, &to);
     }
 
     fn refresh(&mut self) {
@@ -1037,7 +1046,7 @@ impl App {
         let mut full = ui.available_rect_before_wrap();
         let gap = theme::GAP as f32;
         // Dual pane: the F3…F8 bar along the bottom.
-        if n > 1 {
+        if n > 1 && self.settings.fkey_bar {
             let bar = Rect::from_min_max(
                 egui::pos2(full.left(), full.bottom() - commander::BAR_H),
                 full.max,
@@ -1045,12 +1054,8 @@ impl App {
             full.max.y = bar.top() - gap;
             self.fkey_bar(ui, bar);
         }
-        let w = (full.width() - (n as f32 - 1.0) * gap) / n as f32;
-        for i in 0..n {
-            let r = Rect::from_min_size(
-                egui::pos2(full.left() + i as f32 * (w + gap), full.top()),
-                egui::vec2(w, full.height()),
-            );
+        let rects = self.pane_rects(ui, full, n, gap);
+        for (i, r) in rects.into_iter().enumerate() {
             let focused = self.tabs[a].focus == i;
             ui.painter()
                 .rect_filled(r, CornerRadius::same(theme::CARD_RADIUS), pal.content);

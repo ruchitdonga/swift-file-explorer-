@@ -33,6 +33,10 @@ enum Do {
     Settings,
     CheckUpdates,
     Workspace(usize),
+    SwapPanes,
+    SameFolder,
+    SyncNav,
+    DualLayout,
 }
 
 #[derive(Clone)]
@@ -191,6 +195,25 @@ impl App {
             e("Batch rename…", "F2", Glyph::Rename, Do::Cmd(Cmd::Rename)),
             e("Settings", "", Glyph::Settings, Do::Settings),
             e("Check for updates", "", Glyph::Refresh, Do::CheckUpdates),
+            e("Swap panes", "Ctrl+U", Glyph::Dual, Do::SwapPanes),
+            e(
+                "Same folder in the other pane",
+                "dual pane",
+                Glyph::Dual,
+                Do::SameFolder,
+            ),
+            e(
+                "Synchronous browsing on/off",
+                "dual pane",
+                Glyph::Dual,
+                Do::SyncNav,
+            ),
+            e(
+                "Dual pane: side by side / stacked",
+                "layout",
+                Glyph::Dual,
+                Do::DualLayout,
+            ),
             e("Go to Home", "", Glyph::Up, Do::Go(Location::Home)),
             e("Go to Gallery", "", Glyph::Grid, Do::Go(Location::Gallery)),
             e(
@@ -281,6 +304,16 @@ impl App {
             Do::Settings => self.settings_ui.open = true,
             Do::CheckUpdates => self.check_for_updates(true),
             Do::Workspace(i) => self.open_workspace(i),
+            Do::SwapPanes => self.swap_panes(),
+            Do::SameFolder => self.same_folder_other(),
+            Do::SyncNav => {
+                self.settings.sync_nav = !self.settings.sync_nav;
+                self.settings_dirty = true;
+            }
+            Do::DualLayout => {
+                self.settings.dual_stacked = !self.settings.dual_stacked;
+                self.settings_dirty = true;
+            }
         }
     }
 
