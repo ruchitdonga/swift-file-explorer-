@@ -806,14 +806,16 @@ impl Pane {
     }
 
     /// Rebuild visible rows (filtering + grouping). Cheap, O(n).
-    pub fn rebuild_rows(&mut self, show_hidden: bool) {
+    /// `show_system`: also show protected operating system files (hidden
+    /// and system, like desktop.ini), which "hidden items" alone keeps out.
+    pub fn rebuild_rows(&mut self, show_hidden: bool, show_system: bool) {
         if !self.rows_dirty {
             return;
         }
         self.rows_dirty = false;
         let entries = &self.list.entries;
         let filtered: Vec<u32>;
-        let order: &[u32] = if show_hidden {
+        let order: &[u32] = if show_hidden && show_system {
             &self.list.order
         } else {
             filtered = self
@@ -821,7 +823,11 @@ impl Pane {
                 .order
                 .iter()
                 .copied()
-                .filter(|&i| !entries[i as usize].is_hidden())
+                .filter(|&i| {
+                    let e = &entries[i as usize];
+                    let system = e.flags & model::flags::SYSTEM != 0;
+                    (show_hidden || !e.is_hidden()) && (show_system || !system)
+                })
                 .collect();
             &filtered
         };

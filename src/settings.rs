@@ -23,6 +23,10 @@ pub enum ViewMode {
     Details,
     List,
     Grid,
+    /// Explorer's Tiles: icon + name, type, size.
+    Tiles,
+    /// Explorer's Content: tall rows with details and date.
+    Content,
 }
 
 /// Icon size for the icon (grid) layout, like Explorer's icon views.
@@ -278,6 +282,8 @@ pub struct Settings {
     pub check_boxes: bool,
     /// Open items with a single click (Explorer folder option).
     pub single_click: bool,
+    /// Show protected operating system files (Windows hidden + system).
+    pub show_system: bool,
 }
 
 /// How tightly rows are packed.
@@ -347,6 +353,7 @@ impl Default for Settings {
             show_sidebar: true,
             check_boxes: false,
             single_click: false,
+            show_system: false,
         }
     }
 }

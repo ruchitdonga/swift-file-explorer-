@@ -117,6 +117,7 @@ pub enum Cmd {
     NewWindow,
     CreateShortcut,
     PinCurrent,
+    Share,
     Pin,
     Terminal,
     Properties,
@@ -555,6 +556,14 @@ impl App {
             Cmd::Undo | Cmd::Redo => self.undo_redo(cmd == Cmd::Undo),
             Cmd::SelectAll => self.pane_mut().select_all(),
             Cmd::SelectNone => self.pane_mut().sel.clear(),
+            Cmd::Share => {
+                #[cfg(windows)]
+                if !sel.is_empty()
+                    && let Err(e) = crate::platform::windows::shell::share(sel.clone(), self.hwnd)
+                {
+                    self.toast(ToastKind::Error, e);
+                }
+            }
             Cmd::PinCurrent => {
                 if let Some(p) = self.pane().path().map(Path::to_path_buf)
                     && !self.settings.pinned.contains(&p)
@@ -1753,6 +1762,9 @@ impl App {
                             item(ui, "Compare contents", "", Cmd::CompareFiles, true);
                         }
                         if n > 0 {
+                            if cfg!(windows) {
+                                item(ui, "Share", "", Cmd::Share, true);
+                            }
                             item(ui, "Create shortcut", "", Cmd::CreateShortcut, true);
                             item(ui, "What's using this?", "", Cmd::WhoLocks, true);
                             item(ui, "Add to shelf", "", Cmd::AddToShelf, true);

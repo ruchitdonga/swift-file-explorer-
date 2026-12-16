@@ -33,6 +33,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
+      - name: Version from the tag
+        # The exe reports the version you tagged (v0.6.0 -> 0.6.0), so the
+        # Update button never offers the release it is already running.
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          perl -0pi -e 's/^version = "[^"]*"/version = "'"$V"'"/m' Cargo.toml
+          perl -0pi -e 's/(name = "swift"\nversion = ")[^"]*/${1}'"$V"'/' Cargo.lock
+          grep -m1 '^version' Cargo.toml
       - name: Test
         run: cargo test --release --locked
       - name: Build

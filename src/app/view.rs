@@ -187,7 +187,8 @@ pub fn show(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Ac
     match pane.view {
         ViewMode::Details => details(ui, pane, cx, actions),
         ViewMode::List => list(ui, pane, cx, actions),
-        ViewMode::Grid => grid(ui, pane, cx, actions),
+        ViewMode::Grid | ViewMode::Tiles => grid(ui, pane, cx, actions),
+        ViewMode::Content => content(ui, pane, cx, actions),
     }
 }
 
@@ -579,7 +580,7 @@ fn details(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Act
     let full = ui.available_rect_before_wrap();
     let cols = layout_columns(&cols_spec, full.left(), full.width());
     header(ui, pane, cx, actions, &cols);
-    row_body(ui, pane, cx, actions, &cols, row_h(), false);
+    row_body(ui, pane, cx, actions, &cols, row_h(), false, false);
 }
 
 fn list(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
@@ -593,10 +594,20 @@ fn list(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         &cols,
         (row_h() - 6.0).max(20.0),
         true,
+        false,
     );
 }
 
-/// Body for Details/List: one row per entry, virtualized with show_rows.
+/// Explorer's Content layout: tall rows with a big icon, name over
+/// "type · size", and the date on the right.
+fn content(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
+    let full = ui.available_rect_before_wrap();
+    let cols = vec![(Column::Name, full.left(), full.right())];
+    row_body(ui, pane, cx, actions, &cols, 54.0, true, true);
+}
+
+/// Body for Details/List/Content: one row per entry, virtualized with show_rows.
+#[allow(clippy::too_many_arguments)]
 fn row_body(
     ui: &mut Ui,
     pane: &mut Pane,
@@ -605,6 +616,7 @@ fn row_body(
     cols: &[(Column, f32, f32)],
     row_h: f32,
     compact: bool,
+    content: bool,
 ) {
     let body = ui.available_rect_before_wrap();
     pane.vs.body = body;
@@ -745,11 +757,12 @@ fn row_body(
                                         paint_check(ui, &p, check_rect, selected, solid);
                                     }
                                 }
+                                let isz = if content { 36.0 } else { 16.0 };
                                 let icon = Rect::from_min_size(
-                                    pos2(cell.left() + 18.0 + cb_x, cell.center().y - 8.0),
-                                    vec2(16.0, 16.0),
+                                    pos2(cell.left() + 18.0 + cb_x, cell.center().y - isz / 2.0),
+                                    vec2(isz, isz),
                                 );
-                                if !(cx.draw_icon)(&p, icon, pane, i, false) {
+                                if !(cx.draw_icon)(&p, icon, pane, i, content) {
                                     icons::entry(&p, icon, e.kind(), e.ext());
                                 }
                                 if e.flags & flags::CLOUD != 0 {
@@ -778,8 +791,52 @@ fn row_body(
                                         strong
                                     };
                                     let name = display_name(e, cx.show_ext);
-                                    // Content search: show the matching line after the name.
-                                    if let Some(line) = pane.list.lines.get(&i) {
+                                    if content {
+                                        // Date on the right, then name over details.
+                                        let date = crate::util::fmt_time(e.mtime);
+                                        let dw = p
+                                            .layout_no_wrap(date.clone(), font.clone(), weak)
+                                            .size()
+                                            .x;
+                                        let right = Rect::from_min_max(
+                                            pos2(text_r.right() - dw - 4.0, text_r.top()),
+                                            text_r.max,
+                                        );
+                                        paint_text(&p, right, &date, font.clone(), weak, true);
+                                        text_r.max.x = right.left() - 12.0;
+                                        let mid = text_r.center().y;
+                                        let top = Rect::from_min_max(
+                                            text_r.min,
+                                            pos2(text_r.right(), mid + 1.0),
+                                        );
+                                        let bot = Rect::from_min_max(
+                                            pos2(text_r.left(), mid - 1.0),
+                                            text_r.max,
+                                        );
+                                        paint_text(
+                                            &p,
+                                            top,
+                                            name,
+                                            super::theme::semibold(13.5),
+                                            c,
+                                            false,
+                                        );
+                                        let mut info = crate::model::type_name(&e.name, e.is_dir());
+                                        if !e.is_dir() {
+                                            info.push_str(&format!(
+                                                "  ·  {}",
+                                                crate::util::fmt_size(e.size)
+                                            ));
+                                        }
+                                        paint_text(
+                                            &p,
+                                            bot,
+                                            &info,
+                                            FontId::proportional(12.0),
+                                            weak,
+                                            false,
+                                        );
+                                    } else if let Some(line) = pane.list.lines.get(&i) {
                                         let txt = format!("{name}   — {line}");
                                         paint_text(&p, text_r, &txt, font.clone(), c, false);
                                     } else {
@@ -988,6 +1045,85 @@ pub fn thumb_px() -> u32 {
     if icon_px() > 130.0 { 256 } else { 128 }
 }
 
+/// A Tiles cell: icon on the left; name, type and size on the right.
+#[allow(clippy::too_many_arguments)]
+fn paint_tile(
+    ui: &Ui,
+    p: &egui::Painter,
+    rect: Rect,
+    e: &Entry,
+    solid: bool,
+    pane: &Pane,
+    i: u32,
+    cx: &mut ViewCtx,
+    actions: &mut Vec<Action>,
+) {
+    let pal = super::theme::pal(ui);
+    let icon = Rect::from_min_size(
+        pos2(rect.left() + 10.0, rect.center().y - 24.0),
+        vec2(48.0, 48.0),
+    );
+    if !(cx.draw_icon)(p, icon, pane, i, true) {
+        icons::entry(p, icons::icon_rect(icon, 40.0), e.kind(), e.ext());
+    }
+    let text = Rect::from_min_max(
+        pos2(icon.right() + 10.0, rect.top() + 8.0),
+        pos2(rect.right() - 8.0, rect.bottom() - 8.0),
+    );
+    if cx.renaming == Some(i) {
+        actions.push(Action::RenameEditor {
+            rect: Rect::from_min_size(text.min, vec2(text.width(), 22.0)),
+        });
+        return;
+    }
+    let (strong, weak) = if solid {
+        (
+            pal.on_accent,
+            super::theme::mix(pal.accent, pal.on_accent, 0.7),
+        )
+    } else {
+        (pal.text, pal.text3)
+    };
+    let strong = if e.is_hidden() || (cx.cut)(pane, i) {
+        strong.gamma_multiply(0.55)
+    } else {
+        strong
+    };
+    let h = text.height() / 3.0;
+    let line = |k: usize| {
+        Rect::from_min_size(
+            pos2(text.left(), text.top() + h * k as f32),
+            vec2(text.width(), h),
+        )
+    };
+    paint_text(
+        p,
+        line(0),
+        display_name(e, cx.show_ext),
+        super::theme::semibold(13.0),
+        strong,
+        false,
+    );
+    paint_text(
+        p,
+        line(1),
+        &crate::model::type_name(&e.name, e.is_dir()),
+        FontId::proportional(12.0),
+        weak,
+        false,
+    );
+    if !e.is_dir() {
+        paint_text(
+            p,
+            line(2),
+            &crate::util::fmt_size(e.size),
+            FontId::proportional(12.0),
+            weak,
+            false,
+        );
+    }
+}
+
 /// One cell of the icon layout: the icon plus up to two lines of name.
 pub fn grid_cell() -> egui::Vec2 {
     let s = icon_px();
@@ -997,6 +1133,13 @@ pub fn grid_cell() -> egui::Vec2 {
 fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
     let body = ui.available_rect_before_wrap();
     pane.vs.body = body;
+    // Tiles: wide cells with the icon on the left and three lines of text.
+    let tiles = pane.view == ViewMode::Tiles;
+    let cell = if tiles {
+        egui::Vec2::new(260.0, 66.0)
+    } else {
+        grid_cell()
+    };
     let bg = ui.interact(
         body,
         ui.scope_id().with(("bg", pane.id)),
@@ -1027,7 +1170,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         rect: body,
         idx: None,
     });
-    let cols = ((body.width() - 8.0) / grid_cell().x).floor().max(1.0) as usize;
+    let cols = ((body.width() - 8.0) / cell.x).floor().max(1.0) as usize;
     pane.grid_cols = cols;
     // Lines: group headers take a full line; items wrap within groups.
     let mut lines: Vec<(usize, usize)> = Vec::new(); // (start row, end row)
@@ -1053,7 +1196,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         y += if matches!(pane.rows[s], Row::Header(_)) {
             header_h
         } else {
-            grid_cell().y
+            cell.y
         };
     }
     tops.push(y);
@@ -1112,11 +1255,8 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 let Row::Item(i) = pane.rows[row] else {
                     continue;
                 };
-                let rect = Rect::from_min_size(
-                    pos2(origin.x + 4.0 + k as f32 * grid_cell().x, top),
-                    grid_cell(),
-                )
-                .shrink(3.0);
+                let rect = Rect::from_min_size(pos2(origin.x + 4.0 + k as f32 * cell.x, top), cell)
+                    .shrink(3.0);
                 let resp = ui.interact(
                     rect,
                     ui.scope_id().with(("cell", pane.id, i)),
@@ -1158,6 +1298,26 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 }
                 let e = &entries[i as usize];
                 let solid = selected && focused;
+                if tiles {
+                    paint_tile(ui, &p, rect, e, solid, pane, i, cx, actions);
+                    let mut check_rect = Rect::NOTHING;
+                    if check_boxes() {
+                        check_rect =
+                            Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(14.0, 14.0));
+                        if selected || resp.hovered() {
+                            paint_check(ui, &p, check_rect, selected, solid);
+                        }
+                    }
+                    row_interact(ui, pane, row, &resp, rect, check_rect, actions);
+                    if e.is_dir() {
+                        actions.push(Action::DropZone {
+                            pane: pane.id,
+                            rect,
+                            idx: Some(i),
+                        });
+                    }
+                    continue;
+                }
                 let icon = Rect::from_min_size(
                     pos2(rect.center().x - icon_px() / 2.0, rect.top() + 6.0),
                     vec2(icon_px(), icon_px()),
@@ -1250,8 +1410,8 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 continue;
             }
             for (k, row) in (s..e).enumerate() {
-                let x0 = body.left() + 4.0 + k as f32 * grid_cell().x;
-                if x0 + grid_cell().x >= cr.left() && x0 <= cr.right() && row < rows_len {
+                let x0 = body.left() + 4.0 + k as f32 * cell.x;
+                if x0 + cell.x >= cr.left() && x0 <= cr.right() && row < rows_len {
                     v.push(row);
                 }
             }

@@ -251,7 +251,12 @@ cargo test
   pane, Item check boxes, File name extensions, Hidden items. The "…" menu
   has Undo, Redo, Pin to Quick access, Open in new window (Ctrl+N), Select
   all, Select none, Invert selection, Properties and Options. Right-click ›
-  Create shortcut. Settings: single-click to open.
+  Create shortcut and (Windows) Share, which opens the Windows share panel.
+  Settings: single-click to open.
+- **Tiles and Content layouts** (View menu), like Explorer's.
+- **Protected operating system files** (View › Show, Windows): files marked
+  hidden and system (desktop.ini, pagefile.sys…) stay hidden unless you
+  turn this on, even when Hidden items is on.
 - **One view everywhere**: changing the layout, sort or grouping applies
   to every folder (turn on View › Remember view per folder for Explorer's
   per-folder behaviour).

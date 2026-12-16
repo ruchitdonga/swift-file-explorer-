@@ -52,6 +52,12 @@ impl App {
         if ui.radio(view == ViewMode::Details, "Details").clicked() {
             self.set_view(ViewMode::Details);
         }
+        if ui.radio(view == ViewMode::Tiles, "Tiles").clicked() {
+            self.set_view(ViewMode::Tiles);
+        }
+        if ui.radio(view == ViewMode::Content, "Content").clicked() {
+            self.set_view(ViewMode::Content);
+        }
         let mut compact = self.settings.density == crate::settings::Density::Compact;
         if ui.checkbox(&mut compact, "Compact view").changed() {
             self.settings.density = if compact {
@@ -87,10 +93,28 @@ impl App {
         {
             self.settings_dirty = true;
         }
+        let mut rows_changed = false;
         if ui
             .checkbox(&mut self.settings.show_hidden, "Hidden items")
             .changed()
         {
+            rows_changed = true;
+        }
+        if cfg!(windows)
+            && ui
+                .checkbox(&mut self.settings.show_system, "Protected operating system files")
+                .on_hover_text("Files Windows marks hidden and system (desktop.ini, pagefile.sys…). Changing or deleting them can make Windows misbehave.")
+                .changed()
+        {
+            rows_changed = true;
+            if self.settings.show_system {
+                self.toast(
+                    ToastKind::Info,
+                    "Showing protected operating system files. Be careful: changing or deleting them can make Windows misbehave.",
+                );
+            }
+        }
+        if rows_changed {
             self.settings_dirty = true;
             for t in &mut self.tabs {
                 for p in &mut t.panes {
@@ -237,7 +261,7 @@ impl App {
                         ui.end_row();
                         ui.label("New folders open in");
                         ui.horizontal(|ui| {
-                            for (v, l) in [(ViewMode::Details, "Details"), (ViewMode::List, "List"), (ViewMode::Grid, "Grid")] {
+                            for (v, l) in [(ViewMode::Details, "Details"), (ViewMode::List, "List"), (ViewMode::Grid, "Icons"), (ViewMode::Tiles, "Tiles"), (ViewMode::Content, "Content")] {
                                 dirty |= ui.radio_value(&mut s.default_view, v, l).changed();
                             }
                         });

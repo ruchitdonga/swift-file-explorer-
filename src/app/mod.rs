@@ -1123,13 +1123,14 @@ impl App {
 
     fn pane_ui(&mut self, ui: &mut Ui, tab: usize, idx: usize, focused: bool) {
         let show_hidden = self.settings.show_hidden;
+        let show_system = self.settings.show_system;
         let show_ext = self.settings.show_extensions;
         let renaming = ops_ui::renaming_in(&mut self.ops, &self.tabs[tab].panes[idx]);
         let cut_set = &self.ops.cut;
         let pane = &mut self.tabs[tab].panes[idx];
         let is_search = pane.search.is_some();
         // Search already filtered hidden files at the walker.
-        pane.rebuild_rows(show_hidden || is_search);
+        pane.rebuild_rows(show_hidden || is_search, show_system);
         match pane.loc.clone() {
             Location::Folder(_)
             | Location::RecycleBin

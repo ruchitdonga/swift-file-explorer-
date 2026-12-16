@@ -218,7 +218,10 @@ impl App {
         if typing {
             return;
         }
-        let grid = self.pane().view == crate::settings::ViewMode::Grid;
+        let grid = matches!(
+            self.pane().view,
+            crate::settings::ViewMode::Grid | crate::settings::ViewMode::Tiles
+        );
         let cols = self.pane().grid_cols.max(1) as isize;
         let page = ((self.pane().vs.view_h / super::view::row_h()) as isize).max(1);
         match key {

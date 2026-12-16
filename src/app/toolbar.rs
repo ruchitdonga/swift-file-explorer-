@@ -425,6 +425,9 @@ impl App {
                 if menu_row(ui, None, "Open in new window", "Ctrl+N", in_folder) {
                     cmd = Some(Cmd::NewWindow);
                 }
+                if cfg!(windows) && menu_row(ui, None, "Share", "", has_sel) {
+                    cmd = Some(Cmd::Share);
+                }
                 ui.separator();
                 if menu_row(ui, Some(Glyph::Grid), "Select all", "Ctrl+A", true) {
                     cmd = Some(Cmd::SelectAll);

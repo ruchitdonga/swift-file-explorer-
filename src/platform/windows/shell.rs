@@ -946,3 +946,45 @@ pub fn taskbar_progress(hwnd: isize, progress: Option<(u64, u64)>, paused: bool)
         }
     });
 }
+
+/// Explorer's Share: the Windows share panel for `paths`, anchored to the
+/// app's window. Invokes the shell's "Windows.ModernShare" verb (what
+/// Explorer's Share button runs), falling back to the menu item labelled
+/// Share. UI thread.
+pub fn share(paths: Vec<PathBuf>, owner: isize) -> Result<(), String> {
+    with_shell_menu(&paths, |cm, menu, win| unsafe {
+        let hwnd = if owner != 0 {
+            HWND(owner as *mut core::ffi::c_void)
+        } else {
+            win
+        };
+        let verb = b"Windows.ModernShare\0";
+        let info = CMINVOKECOMMANDINFO {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            hwnd,
+            lpVerb: PCSTR(verb.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if cm.InvokeCommand(&info).is_ok() {
+            return Ok(());
+        }
+        let items = read_menu(cm, menu, &[], false);
+        let Some(cmd) = items.iter().find(|c| {
+            c.label
+                .trim_start_matches('&')
+                .eq_ignore_ascii_case("share")
+                && c.id != 0
+        }) else {
+            return Err("Sharing isn't available for these items".to_string());
+        };
+        let info = CMINVOKECOMMANDINFO {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
+            hwnd,
+            lpVerb: PCSTR((cmd.id - 1) as usize as *const u8),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        cm.InvokeCommand(&info).map_err(|e| e.to_string())
+    })?
+}
