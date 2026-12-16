@@ -24,6 +24,8 @@
 - [x] Google Drive: own client ID when rclone's shared one is rate-limited (919f35e)
 - [x] Batch G: Ctrl+1–9, workspaces, Open in Swift / Win+E (opt-in), Office previews in Quick Look
 - [x] Batch H: search filter words + saved searches, shelf, image viewer, 7z creation, other rclone remotes
+- [x] 0.4.1: Win+E for Windows 11 start pages, app icon, per-user install/uninstall
+- [x] 0.5.0: path bar fits long paths; address bar runs commands (cmd, powershell…), web addresses, relative paths; commander tools (F-key bar, F5/F6 to other pane, commander keys, Tab); two-way folder sync; compare file contents (Myers diff); bug fixes (search leaking into the next place, views leaking between places, tab overflow)
 - [x] Releases: GitHub Actions builds swift-windows-x86_64.exe on version tags; the Update button installs them
 
 ## Numbers (M9, Linux container, software GL; details in bench/README.md)
