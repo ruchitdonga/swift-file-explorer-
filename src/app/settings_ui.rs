@@ -514,15 +514,9 @@ impl App {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 match self.update.clone() {
-                    State::Available(_) => {
-                        if ui.button("Update now").clicked() {
-                            self.run_update();
-                        }
-                    }
-                    State::Ready(exe) => {
-                        if ui.button("Restart to update").clicked() {
-                            self.restart_into(&exe);
-                        }
+                    State::Available(_) if ui.button("Update now").clicked() => self.run_update(),
+                    State::Ready(exe) if ui.button("Restart to update").clicked() => {
+                        self.restart_into(&exe)
                     }
                     _ => {}
                 }
