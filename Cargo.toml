@@ -143,3 +143,23 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.gif]
 opt-level = "s"
+
+# IO-bound: folder walking and content search wait on the disk, not the CPU.
+[profile.release.package.ignore]
+opt-level = "s"
+[profile.release.package.globset]
+opt-level = "s"
+[profile.release.package.bstr]
+opt-level = "s"
+[profile.release.package.grep-searcher]
+opt-level = "s"
+[profile.release.package.grep-regex]
+opt-level = "s"
+[profile.release.package.grep-matcher]
+opt-level = "s"
+[profile.release.package.encoding_rs]
+opt-level = "s"
+[profile.release.package.encoding_rs_io]
+opt-level = "s"
+[profile.release.package.walkdir]
+opt-level = "s"
