@@ -282,6 +282,9 @@ cargo test
 - **Compare contents**: select two text files (or one in each pane) ›
   right-click › Compare contents for a side-by-side diff with line numbers
   and "Next change".
+- **Settings** (gear button): pages on the left (General, Appearance, Files &
+  folders, Dual pane, Keyboard, Integration, Browser uploads, Cloud drives),
+  each setting on one row with a short explanation and a switch or choice.
 - **Address bar**: click it to type a path, web address or command; right-click
   it for Copy address and Edit address (right-click one folder in the path to
   copy just that folder's path).

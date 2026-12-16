@@ -346,21 +346,26 @@ impl App {
                 Some(3) => self.refresh(),
                 _ => {}
             }
-            let right_w = 214.0 + 3.0 * 32.0 + 24.0;
+            // Narrow window: drop the Details/List/Grid switch (the View
+            // menu has it) so the Settings button never falls off the edge.
+            let narrow = ui.available_width() < 640.0;
+            let right_w = if narrow { 0.0 } else { 214.0 } + 3.0 * 32.0 + 24.0;
             let search_w = 260.0_f32.min(ui.available_width() * 0.28);
-            let path_w = (ui.available_width() - search_w - right_w - 12.0).max(120.0);
+            let path_w = (ui.available_width() - search_w - right_w - 12.0).max(80.0);
             ui.allocate_ui(vec2(path_w, 30.0), |ui| self.path_bar(ui));
             ui.allocate_ui(vec2(search_w, 30.0), |ui| self.search_box(ui));
             let view = self.pane().view;
-            if let Some(v) = segmented_text(
-                ui,
-                &pal,
-                &[
-                    ("DETAILS", view == ViewMode::Details),
-                    ("LIST", view == ViewMode::List),
-                    ("GRID", view == ViewMode::Grid),
-                ],
-            ) {
+            if !narrow
+                && let Some(v) = segmented_text(
+                    ui,
+                    &pal,
+                    &[
+                        ("DETAILS", view == ViewMode::Details),
+                        ("LIST", view == ViewMode::List),
+                        ("GRID", view == ViewMode::Grid),
+                    ],
+                )
+            {
                 self.set_view([ViewMode::Details, ViewMode::List, ViewMode::Grid][v]);
             }
             let dual = self.tab().panes.len() > 1;

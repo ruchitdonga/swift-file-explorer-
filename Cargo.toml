@@ -1,6 +1,6 @@
 [package]
 name = "swift"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
 description = "Swift: a fast, low-RAM desktop file explorer"
 license = "MIT"
@@ -207,4 +207,12 @@ opt-level = "s"
 [profile.release.package.zopfli]
 opt-level = "s"
 [profile.release.package.polling]
+opt-level = "s"
+[profile.release.package.glow]
+opt-level = "s"
+[profile.release.package.egui_glow]
+opt-level = "s"
+[profile.release.package.xkeysym]
+opt-level = "s"
+[profile.release.package.cursor-icon]
 opt-level = "s"

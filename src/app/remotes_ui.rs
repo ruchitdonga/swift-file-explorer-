@@ -158,8 +158,6 @@ impl App {
         if d.rclone.is_none() {
             return;
         }
-        ui.add_space(10.0);
-        ui.strong("Other cloud drives (rclone)");
         ui.label(
             RichText::new(
                 "OneDrive, Dropbox, Box, SFTP servers, S3… anything set up in rclone can be mounted here. \

@@ -49,24 +49,33 @@ pub fn com_init() {
 /// The app's main window: the visible top-level window of the UI thread.
 /// Call on the UI thread.
 pub fn main_window() -> isize {
+    // The largest visible top-level window on this thread: the winit window
+    // (not a helper or IME window that may also be visible).
     unsafe extern "system" fn cb(hwnd: HWND, out: LPARAM) -> windows::core::BOOL {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow, GetWindowRect};
         unsafe {
-            if IsWindowVisible(hwnd).as_bool() {
-                *(out.0 as *mut isize) = hwnd.0 as isize;
-                return false.into();
+            let best = &mut *(out.0 as *mut (isize, i64));
+            let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            let mut r = RECT::default();
+            if IsWindowVisible(hwnd).as_bool() && !owned && GetWindowRect(hwnd, &mut r).is_ok() {
+                let area = i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
+                if area > best.1 {
+                    *best = (hwnd.0 as isize, area);
+                }
             }
         }
         true.into()
     }
-    let mut found: isize = 0;
+    let mut best: (isize, i64) = (0, 0);
     unsafe {
         let _ = EnumThreadWindows(
             GetCurrentThreadId(),
             Some(cb),
-            LPARAM(&mut found as *mut isize as isize),
+            LPARAM(&mut best as *mut (isize, i64) as isize),
         );
     }
-    found
+    best.0
 }
 
 fn hwnd(h: isize) -> Option<HWND> {
@@ -395,10 +404,16 @@ pub fn native_context_menu(
     }
 }
 
-/// The data object for a drag: works for items from different folders
-/// (search results) through a shell item array, else the parent folder.
-unsafe fn drag_data(owner: isize, paths: &[PathBuf]) -> Option<IDataObject> {
+/// The data object for a drag. Items in one folder: the folder's own data
+/// object (as Explorer does; Windows draws its usual drag image from it).
+/// Items from several folders (search results): a shell item array.
+/// The item IDs come back too: keep them alive until the drag is over.
+unsafe fn drag_data(owner: isize, paths: &[PathBuf]) -> Option<(IDataObject, Pidls)> {
     unsafe {
+        let one_folder = paths.windows(2).all(|w| w[0].parent() == w[1].parent());
+        if one_folder && let Some(found) = ui_object::<IDataObject>(hwnd(owner), paths) {
+            return Some(found);
+        }
         let mut pidls = Pidls(Vec::new());
         for p in paths {
             let w = wide(p);
@@ -407,13 +422,11 @@ unsafe fn drag_data(owner: isize, paths: &[PathBuf]) -> Option<IDataObject> {
             pidls.0.push(pidl);
         }
         let list: Vec<*const ITEMIDLIST> = pidls.0.iter().map(|&p| p as *const _).collect();
-        if let Ok(arr) = windows::Win32::UI::Shell::SHCreateShellItemArrayFromIDLists(&list)
-            && let Ok(d) = arr
-                .BindToHandler::<_, IDataObject>(None, &windows::Win32::UI::Shell::BHID_DataObject)
-        {
-            return Some(d);
-        }
-        ui_object::<IDataObject>(hwnd(owner), paths).map(|(d, _)| d)
+        let arr = windows::Win32::UI::Shell::SHCreateShellItemArrayFromIDLists(&list).ok()?;
+        let d = arr
+            .BindToHandler::<_, IDataObject>(None, &windows::Win32::UI::Shell::BHID_DataObject)
+            .ok()?;
+        Some((d, pidls))
     }
 }
 
@@ -422,7 +435,8 @@ unsafe fn drag_data(owner: isize, paths: &[PathBuf]) -> Option<IDataObject> {
 /// nowhere) is not an error.
 pub fn drag_out(owner: isize, paths: &[PathBuf]) -> Result<(), String> {
     unsafe {
-        let data = drag_data(owner, paths)
+        // `_pidls` lives until the drop is done.
+        let (data, _pidls) = drag_data(owner, paths)
             .ok_or_else(|| "Windows couldn't take these items for dragging".to_string())?;
         SHDoDragDrop(
             hwnd(owner),
@@ -435,34 +449,34 @@ pub fn drag_out(owner: isize, paths: &[PathBuf]) -> Result<(), String> {
     }
 }
 
-/// While dragging: is the mouse pointer outside Swift's window with a
-/// button still held? Asks Windows directly, because egui keeps the last
-/// position it saw inside the window once the pointer leaves.
-pub fn pointer_left_window(owner: isize) -> Option<bool> {
-    use windows::Win32::Foundation::{POINT, RECT};
-    use windows::Win32::Graphics::Gdi::ClientToScreen;
+/// While dragging: is the mouse pointer over another program's window (or
+/// the desktop) with a button still held? Asks Windows directly, because
+/// egui keeps the last position it saw inside the window once the pointer
+/// leaves. Decided by which process owns the window under the pointer, so
+/// it can't misfire on a wrong window handle (a wrong handle made every
+/// drag leave at once, and Swift's drag preview never showed).
+pub fn pointer_left_window(_owner: isize) -> Option<bool> {
+    use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
-    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
-    let h = hwnd(owner)?;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowThreadProcessId, WindowFromPoint,
+    };
     unsafe {
         let held =
             GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0;
         let mut pt = POINT::default();
         GetCursorPos(&mut pt).ok()?;
-        let mut rc = RECT::default();
-        GetClientRect(h, &mut rc).ok()?;
-        let mut tl = POINT {
-            x: rc.left,
-            y: rc.top,
-        };
-        let mut br = POINT {
-            x: rc.right,
-            y: rc.bottom,
-        };
-        let _ = ClientToScreen(h, &mut tl);
-        let _ = ClientToScreen(h, &mut br);
-        let inside = pt.x >= tl.x + 2 && pt.x < br.x - 2 && pt.y >= tl.y + 2 && pt.y < br.y - 2;
-        Some(held && !inside)
+        let under = WindowFromPoint(pt);
+        let owner = (!under.is_invalid()).then(|| {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(under, Some(&mut pid));
+            pid
+        });
+        Some(crate::platform::drag_leaves(
+            held,
+            owner,
+            std::process::id(),
+        ))
     }
 }
 

@@ -24,6 +24,8 @@ pub struct SettingsUi {
     pub extras_error: Option<String>,
     #[cfg(windows)]
     pub desktop_shortcut: bool,
+    /// Page shown in Settings.
+    pub page: Page,
     /// Browser uploads: installed state (None = check again) and the last
     /// result line.
     pub picker_installed: Option<bool>,
@@ -193,6 +195,11 @@ impl App {
     }
 
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
+        // Recording a shortcut blocks every other key, so it must end when
+        // its page isn't showing (closed window, another page).
+        if !self.settings_ui.open || self.settings_ui.page != Page::Keyboard {
+            self.settings_ui.recording = None;
+        }
         if !self.settings_ui.open {
             return;
         }
@@ -209,175 +216,405 @@ impl App {
                 });
         }
         let mut open = true;
-        let mut fm_click: Option<bool> = None;
+        let screen = ctx.content_rect();
+        // Fits any window size (Swift's window can be as small as 480 x 320).
+        // (Sizes are the content; the title bar adds about 60 px.)
+        let min = egui::vec2(360.0, 180.0);
+        let max = egui::vec2(
+            (screen.width() - 16.0).max(min.x),
+            (screen.height() - 76.0).max(min.y),
+        );
+        let size = egui::vec2(
+            (screen.width() - 40.0).clamp(min.x, 820.0).min(max.x),
+            (screen.height() - 100.0).clamp(min.y, 620.0).min(max.y),
+        );
         egui::Window::new("Settings")
             .id(egui::Id::unique("settings"))
             .open(&mut open)
             .collapsible(false)
-            .default_width(460.0)
-            .vscroll(true)
-            .default_height((ctx.content_rect().height() - 60.0).min(720.0))
-            .max_height(ctx.content_rect().height() - 40.0)
+            .resizable(true)
+            .default_size(size)
+            .min_size(min)
+            .max_size(max)
             .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
+            .default_pos(screen.center())
             .show(ctx, |ui| {
-                self.about_ui(ui);
-                ui.separator();
-                let s = &mut self.settings;
-                let mut dirty = false;
-                egui::Grid::new("settings-grid")
-                    .num_columns(2)
-                    .spacing(egui::vec2(16.0, 8.0))
-                    .show(ui, |ui| {
-                        ui.label("Theme");
-                        ui.horizontal(|ui| {
-                            for (t, l) in [(Theme::System, "System"), (Theme::Light, "Light"), (Theme::Dark, "Dark")] {
-                                dirty |= ui.radio_value(&mut s.theme, t, l).changed();
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("Accent colour");
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            let text = super::theme::pal(ui).text;
-                            for (i, (name, c)) in super::theme::ACCENTS.iter().enumerate() {
-                                let on = s.accent.map_or(i == 0, |a| a == *c);
-                                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
-                                let col = egui::Color32::from_rgb(c[0], c[1], c[2]);
-                                ui.painter().circle_filled(r.center(), if resp.hovered() { 9.0 } else { 8.0 }, col);
-                                if on {
-                                    ui.painter().circle_stroke(r.center(), 10.5, egui::Stroke::new(1.5, text));
-                                }
-                                if resp.on_hover_text(*name).clicked() && !on {
-                                    s.accent = if i == 0 { None } else { Some(*c) };
-                                    dirty = true;
-                                }
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("Row density");
-                        ui.horizontal(|ui| {
-                            use crate::settings::Density;
-                            for (d, l) in [(Density::Compact, "Compact"), (Density::Comfortable, "Comfortable"), (Density::Roomy, "Roomy")] {
-                                dirty |= ui.radio_value(&mut s.density, d, l).changed();
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("Text size");
-                        dirty |= ui
-                            .add(egui::Slider::new(&mut s.ui_scale, 0.8..=1.6).step_by(0.05))
-                            .drag_stopped();
-                        ui.end_row();
-                        ui.label("New folders open in");
-                        ui.horizontal(|ui| {
-                            for (v, l) in [(ViewMode::Details, "Details"), (ViewMode::List, "List"), (ViewMode::Grid, "Icons"), (ViewMode::Tiles, "Tiles"), (ViewMode::Content, "Content")] {
-                                dirty |= ui.radio_value(&mut s.default_view, v, l).changed();
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("Files");
-                        ui.vertical(|ui| {
-                            dirty |= ui.checkbox(&mut s.show_hidden, "Show hidden items").changed();
-                            dirty |= ui.checkbox(&mut s.show_extensions, "Show file name extensions").changed();
-                            dirty |= ui.checkbox(&mut s.fuzzy_search, "Fuzzy filename search").changed();
-                            dirty |= ui.checkbox(&mut s.animations, "Animations").changed();
-                            dirty |= ui
-                                .checkbox(&mut s.single_click, "Single-click to open an item")
-                                .changed();
-                            dirty |= ui
-                                .checkbox(&mut s.drag_anywhere, "Drag files from anywhere on the row")
-                                .on_hover_text("Off: drag only by the name; the rest of the row starts an area select (like Explorer). Area select always works from empty space.")
-                                .changed();
-                            dirty |= ui
-                                .checkbox(&mut s.commander_keys, "Commander keys (F3 view, F4 edit, F5 copy, F6 move, F7 folder, F8 delete, Tab)")
-                                .on_hover_text("Double Commander / Total Commander keys for dual pane. Refresh moves to Ctrl+R and dual pane to Ctrl+F3.")
-                                .changed();
-                            dirty |= ui
-                                .checkbox(&mut s.queue_transfers, "Queue copies and moves (one at a time)")
-                                .changed();
-                            dirty |= ui
-                                .checkbox(&mut s.verify_copies, "Verify copies (compare checksums)")
-                                .on_hover_text("Re-reads every copied file and compares its BLAKE3 checksum with the original. Slower, but catches bad drives and cables.")
-                                .changed();
-                            #[cfg(windows)]
-                            {
-                                let r = ui
-                                    .checkbox(&mut s.instant_search, "Instant whole-drive search")
-                                    .on_hover_text("Reads the NTFS file index like the Everything app. Needs Swift to run as administrator and about 50 MB of memory per million files. Without it, Swift scans folders instead.");
-                                if r.changed() {
-                                    dirty = true;
-                                    if !s.instant_search {
-                                        crate::platform::windows::mft::clear();
+                let h = ui.available_height().max(160.0);
+                let nav_w = if ui.available_width() < 600.0 {
+                    128.0
+                } else {
+                    168.0
+                };
+                ui.horizontal_top(|ui| {
+                    ui.set_min_height(h);
+                    // Navigation.
+                    ui.vertical(|ui| {
+                        ui.set_width(nav_w);
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings-nav")
+                            .auto_shrink([false, false])
+                            .max_height(h)
+                            .show(ui, |ui| {
+                                ui.add_space(2.0);
+                                for page in Page::ALL {
+                                    if nav_item(ui, page.label(), self.settings_ui.page == page) {
+                                        self.settings_ui.page = page;
                                     }
                                 }
-                            }
-                        });
-                        ui.end_row();
+                            });
                     });
-                if dirty {
-                    self.settings_dirty = true;
-                    super::apply_style(ui.ctx(), &self.settings);
-                }
-                ui.separator();
-                egui::CollapsingHeader::new(RichText::new("Dual pane").strong())
-                    .id_salt("dual-settings")
-                    .show(ui, |ui| self.dual_menu(ui));
-                ui.separator();
-                if self.shortcuts_ui(ui) {
-                    self.settings_dirty = true;
-                }
-                ui.separator();
-                self.updates_ui(ui);
-                ui.separator();
-                self.portable_ui(ui);
-                ui.separator();
-                ui.strong("Default file manager");
-                if cfg!(windows) {
-                    ui.label(
-                        "Open folders and drives in Swift instead of Explorer (for your user only). \
-                         Nothing changes until you click the button; turning it off restores the previous setting.",
-                    );
-                    let enabled = self.settings_ui.fm_enabled.unwrap_or(self.settings.default_file_manager);
-                    ui.add_enabled_ui(!self.settings_ui.fm_busy, |ui| {
-                        ui.horizontal(|ui| {
-                            if enabled {
-                                ui.label("Swift is the default.");
-                                if ui.button("Stop using Swift as default").clicked() {
-                                    fm_click = Some(false);
-                                }
-                            } else {
-                                ui.label("Explorer is the default.");
-                                if ui.button("Make Swift the default").clicked() {
-                                    fm_click = Some(true);
-                                }
-                            }
-                        });
+                    let pal = super::theme::pal(ui);
+                    let (line, _) =
+                        ui.allocate_exact_size(egui::vec2(1.0, h), egui::Sense::hover());
+                    ui.painter().rect_filled(line, 0.0, pal.divider);
+                    ui.add_space(4.0);
+                    // The page.
+                    ui.vertical(|ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("settings-page", self.settings_ui.page as u8))
+                            .auto_shrink([false, false])
+                            .max_height(h)
+                            .show(ui, |ui| {
+                                ui.add_space(2.0);
+                                let page = self.settings_ui.page;
+                                page_title(ui, page.label(), page.blurb());
+                                self.settings_page(ui, page);
+                                ui.add_space(12.0);
+                            });
                     });
-                    #[cfg(windows)]
-                    ui.collapsing("Registry keys this changes", |ui| {
-                        for k in crate::platform::windows::default_fm::KEYS {
-                            ui.monospace(k);
-                        }
-                    });
-                    #[cfg(windows)]
-                    if windows_extras_ui(ui, &mut self.settings_ui, &mut self.settings.dialog_jump)
-                    {
-                        self.settings_dirty = true;
-                    }
-                    #[cfg(windows)]
-                    self.install_ui(ui);
-                } else {
-                    ui.weak("On Linux, set Swift as the handler for inode/directory with: xdg-mime default swift.desktop inode/directory");
-                }
-                ui.separator();
-                self.browser_uploads_ui(ui);
-                ui.separator();
-                self.gdrive_settings(ui);
-                self.remotes_settings(ui);
+                });
             });
         if !open {
             self.settings_ui.open = false;
         }
+    }
+
+    fn settings_page(&mut self, ui: &mut Ui, page: Page) {
+        match page {
+            Page::General => {
+                card(ui, None, |ui| self.about_ui(ui));
+                card(ui, Some("Updates"), |ui| self.updates_ui(ui));
+                card(ui, Some("Settings location"), |ui| self.portable_ui(ui));
+                #[cfg(windows)]
+                card(ui, Some("Install"), |ui| self.install_ui(ui));
+            }
+            Page::Appearance => self.appearance_page(ui),
+            Page::Files => self.files_page(ui),
+            Page::Dual => self.dual_page(ui),
+            Page::Keyboard => {
+                card(ui, None, |ui| {
+                    if self.shortcuts_ui(ui) {
+                        self.settings_dirty = true;
+                    }
+                });
+            }
+            Page::Integration => self.integration_page(ui),
+            Page::Uploads => card(ui, None, |ui| self.browser_uploads_ui(ui)),
+            Page::Cloud => {
+                card(ui, Some("Google Drive"), |ui| self.gdrive_settings(ui));
+                if self
+                    .gdrive
+                    .detect
+                    .as_ref()
+                    .is_some_and(|d| d.rclone.is_some())
+                {
+                    card(ui, Some("Other cloud drives"), |ui| {
+                        self.remotes_settings(ui)
+                    });
+                }
+            }
+        }
+    }
+
+    fn appearance_page(&mut self, ui: &mut Ui) {
+        let mut dirty = false;
+        card(ui, Some("Look"), |ui| {
+            let s = &mut self.settings;
+            row(
+                ui,
+                "Theme",
+                Some("Follow Windows, or always light or dark."),
+                |ui| {
+                    dirty |= segmented(
+                        ui,
+                        &mut s.theme,
+                        &[
+                            (Theme::System, "System"),
+                            (Theme::Light, "Light"),
+                            (Theme::Dark, "Dark"),
+                        ],
+                    );
+                },
+            );
+            rule(ui);
+            row(ui, "Accent colour", None, |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let text = super::theme::pal(ui).text;
+                // Right-to-left layout: draw the swatches in reverse.
+                for (i, (name, c)) in super::theme::ACCENTS.iter().enumerate().rev() {
+                    let on = s.accent.map_or(i == 0, |a| a == *c);
+                    let (r, resp) =
+                        ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                    let col = egui::Color32::from_rgb(c[0], c[1], c[2]);
+                    ui.painter().circle_filled(
+                        r.center(),
+                        if resp.hovered() { 9.5 } else { 8.5 },
+                        col,
+                    );
+                    if on {
+                        ui.painter()
+                            .circle_stroke(r.center(), 11.0, egui::Stroke::new(1.5, text));
+                    }
+                    if resp.on_hover_text(*name).clicked() && !on {
+                        s.accent = if i == 0 { None } else { Some(*c) };
+                        dirty = true;
+                    }
+                }
+            });
+            rule(ui);
+            row(ui, "Text size", None, |ui| {
+                dirty |= ui
+                    .add(egui::Slider::new(&mut s.ui_scale, 0.8..=1.6).step_by(0.05))
+                    .drag_stopped();
+            });
+            rule(ui);
+            row(
+                ui,
+                "Row height",
+                Some("How tightly rows are packed."),
+                |ui| {
+                    use crate::settings::Density;
+                    dirty |= segmented(
+                        ui,
+                        &mut s.density,
+                        &[
+                            (Density::Compact, "Compact"),
+                            (Density::Comfortable, "Comfortable"),
+                            (Density::Roomy, "Roomy"),
+                        ],
+                    );
+                },
+            );
+            rule(ui);
+            row(ui, "Animations", Some("Fades and smooth movement."), |ui| {
+                dirty |= switch(ui, &mut s.animations).changed();
+            });
+        });
+        if dirty {
+            self.settings_dirty = true;
+            super::apply_style(ui.ctx(), &self.settings);
+        }
+    }
+
+    fn files_page(&mut self, ui: &mut Ui) {
+        let mut dirty = false;
+        card(ui, Some("Browsing"), |ui| {
+            let s = &mut self.settings;
+            row(ui, "New folders open in", None, |ui| {
+                dirty |= segmented(
+                    ui,
+                    &mut s.default_view,
+                    &[
+                        (ViewMode::Details, "Details"),
+                        (ViewMode::List, "List"),
+                        (ViewMode::Grid, "Icons"),
+                        (ViewMode::Tiles, "Tiles"),
+                        (ViewMode::Content, "Content"),
+                    ],
+                );
+            });
+            rule(ui);
+            switch_row(ui, &mut dirty, &mut s.show_hidden, "Hidden items", None);
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.show_extensions,
+                "File name extensions",
+                None,
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.single_click,
+                "Open with a single click",
+                Some("Like a web page: one click opens, hover selects."),
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.drag_anywhere,
+                "Drag from anywhere on a row",
+                Some("Off: drag by the name only; the rest of the row starts an area select."),
+            );
+        });
+        card(ui, Some("Search"), |ui| {
+            let s = &mut self.settings;
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.fuzzy_search,
+                "Fuzzy filename search",
+                Some("Also find names with letters in between (\"rprt\" finds report)."),
+            );
+            #[cfg(windows)]
+            {
+                rule(ui);
+                let was = s.instant_search;
+                switch_row(
+                    ui,
+                    &mut dirty,
+                    &mut s.instant_search,
+                    "Instant whole-drive search",
+                    Some(
+                        "Reads the NTFS index like Everything. Needs administrator; ~50 MB per million files.",
+                    ),
+                );
+                if was && !s.instant_search {
+                    crate::platform::windows::mft::clear();
+                }
+            }
+        });
+        card(ui, Some("Copying and moving"), |ui| {
+            let s = &mut self.settings;
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.queue_transfers,
+                "One transfer at a time",
+                Some("Queue copies and moves instead of running them together."),
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.verify_copies,
+                "Verify copies",
+                Some(
+                    "Re-read every copied file and compare checksums. Slower, catches bad drives.",
+                ),
+            );
+        });
+        if dirty {
+            self.settings_dirty = true;
+            super::apply_style(ui.ctx(), &self.settings);
+        }
+    }
+
+    fn dual_page(&mut self, ui: &mut Ui) {
+        let mut dirty = false;
+        card(ui, Some("Layout"), |ui| {
+            let s = &mut self.settings;
+            row(ui, "Panes", None, |ui| {
+                dirty |= segmented(
+                    ui,
+                    &mut s.dual_stacked,
+                    &[(false, "Side by side"), (true, "One above the other")],
+                );
+            });
+            rule(ui);
+            row(
+                ui,
+                "Pane sizes",
+                Some("Or drag the divider; double-click it for equal sizes."),
+                |ui| {
+                    if ui.button("Equal sizes").clicked() {
+                        s.dual_ratio = 0.5;
+                        dirty = true;
+                    }
+                },
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.dual_at_start,
+                "Start in dual pane",
+                None,
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.fkey_bar,
+                "Function-key bar",
+                Some("F3 view, F4 edit, F5 copy, F6 move, F7 new folder, F8 delete."),
+            );
+        });
+        card(ui, Some("Behaviour"), |ui| {
+            let s = &mut self.settings;
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.sync_nav,
+                "Synchronous browsing",
+                Some("Open or leave a folder in one pane and the other follows."),
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.commander_keys,
+                "Commander keys",
+                Some("Total Commander keys: F3–F8 and Tab. Refresh moves to Ctrl+R."),
+            );
+        });
+        if dirty {
+            self.settings_dirty = true;
+            super::apply_style(ui.ctx(), &self.settings);
+        }
+    }
+
+    fn integration_page(&mut self, ui: &mut Ui) {
+        if !cfg!(windows) {
+            card(ui, Some("Default file manager"), |ui| {
+                ui.label(
+                    "To open folders in Swift from other apps, run:\nxdg-mime default swift.desktop inode/directory",
+                );
+            });
+            return;
+        }
+        let mut fm_click: Option<bool> = None;
+        card(ui, Some("Default file manager"), |ui| {
+            let enabled = self
+                .settings_ui
+                .fm_enabled
+                .unwrap_or(self.settings.default_file_manager);
+            ui.add_enabled_ui(!self.settings_ui.fm_busy, |ui| {
+                row(
+                    ui,
+                    if enabled {
+                        "Swift opens folders and drives"
+                    } else {
+                        "Explorer opens folders and drives"
+                    },
+                    Some("For your user only. Turning it off restores the previous setting."),
+                    |ui| {
+                        if enabled {
+                            if ui.button("Use Explorer").clicked() {
+                                fm_click = Some(false);
+                            }
+                        } else if ui.button("Use Swift").clicked() {
+                            fm_click = Some(true);
+                        }
+                    },
+                );
+            });
+            #[cfg(windows)]
+            ui.collapsing("Registry keys this changes", |ui| {
+                for k in crate::platform::windows::default_fm::KEYS {
+                    ui.monospace(k);
+                }
+            });
+        });
+        #[cfg(windows)]
+        card(ui, Some("Shortcuts into Swift"), |ui| {
+            if windows_extras_ui(ui, &mut self.settings_ui, &mut self.settings.dialog_jump) {
+                self.settings_dirty = true;
+            }
+        });
         if let Some(on) = fm_click {
             self.set_default_fm(on);
         }
@@ -482,15 +719,8 @@ impl App {
                 ui.ctx().input_mut(|i| i.events.clear());
             }
         }
-        egui::CollapsingHeader::new(RichText::new("Keyboard shortcuts").strong())
-            .id_salt("shortcuts")
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(
-                        "Click a key to change it, then press the new combination. Esc cancels.",
-                    )
-                    .color(super::theme::pal(ui).text3),
-                );
+        {
+            {
                 if let Some(n) = &self.settings_ui.shortcut_note {
                     ui.colored_label(super::theme::pal(ui).danger, n);
                 }
@@ -538,14 +768,14 @@ impl App {
                     self.settings.shortcuts.clear();
                     changed = true;
                 }
-            });
+            }
+        }
         changed
     }
 
     /// Settings location and portable mode.
     fn portable_ui(&mut self, ui: &mut Ui) {
         let pal = super::theme::pal(ui);
-        ui.strong("Portable mode");
         let dir = crate::settings::config_dir();
         if crate::settings::portable_dir().is_some() {
             ui.label("On: settings, tags and pinned folders are kept next to swift.exe, so the whole folder can move to another PC or a USB stick. Delete portable.txt to turn it off.");
@@ -577,6 +807,8 @@ impl App {
     fn about_ui(&mut self, ui: &mut Ui) {
         use crate::update::State;
         let pal = super::theme::pal(ui);
+        // Narrow window: the buttons go on their own line under the version.
+        let narrow = ui.available_width() < 420.0;
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
             let tex = ui
@@ -627,68 +859,52 @@ impl App {
                     ui.label(RichText::new(status).small().color(c));
                 }
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                match self.update.clone() {
-                    State::Available(_) if ui.button("Update now").clicked() => self.run_update(),
-                    State::Ready(exe) if ui.button("Restart to update").clicked() => {
-                        self.restart_into(&exe)
-                    }
-                    _ => {}
-                }
-                if ui
-                    .add_enabled(!self.update.busy(), egui::Button::new("Check for updates"))
-                    .clicked()
-                {
-                    self.check_for_updates(true);
-                }
-            });
+            if !narrow {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.update_buttons(ui);
+                });
+            }
         });
+        if narrow {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| self.update_buttons(ui));
+        }
+    }
+
+    /// Check for updates / Update now / Restart (right to left in a row).
+    fn update_buttons(&mut self, ui: &mut Ui) {
+        use crate::update::State;
+        match self.update.clone() {
+            State::Available(_) if ui.button("Update now").clicked() => self.run_update(),
+            State::Ready(exe) if ui.button("Restart to update").clicked() => {
+                self.restart_into(&exe)
+            }
+            _ => {}
+        }
+        if ui
+            .add_enabled(!self.update.busy(), egui::Button::new("Check for updates"))
+            .clicked()
+        {
+            self.check_for_updates(true);
+        }
     }
 
     /// "Updates" section.
     fn updates_ui(&mut self, ui: &mut Ui) {
-        use crate::update::State;
-        ui.strong("Updates");
-        if ui
-            .checkbox(&mut self.settings.check_updates, "Check for updates when Swift starts")
-            .on_hover_text("Asks GitHub (or your git clone) whether a newer version exists. Nothing is downloaded or installed until you click Update.")
-            .changed()
-        {
+        let mut dirty = false;
+        switch_row(
+            ui,
+            &mut dirty,
+            &mut self.settings.check_updates,
+            "Check when Swift starts",
+            Some("Nothing is downloaded or installed until you click Update."),
+        );
+        if dirty {
             self.settings_dirty = true;
         }
         let pal = super::theme::pal(ui);
-        let status = match &self.update {
-            State::Idle => String::new(),
-            State::Checking => "Checking…".into(),
-            State::UpToDate => "Swift is up to date.".into(),
-            State::Available(c) => format!("{} ready to install.", crate::update::changes(c.len())),
-            State::Working(s) => s.clone(),
-            State::Ready(_) => "The new version is built. Restart Swift to use it.".into(),
-            State::Failed(e) | State::Unavailable(e) => e.clone(),
-        };
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(!self.update.busy(), egui::Button::new("Check now"))
-                .clicked()
-            {
-                self.check_for_updates(true);
-            }
-            match self.update.clone() {
-                State::Available(_) if ui.button("Update now").clicked() => self.run_update(),
-                State::Ready(exe) if ui.button("Restart Swift").clicked() => {
-                    self.restart_into(&exe)
-                }
-                _ => {}
-            }
-        });
-        if !status.is_empty() {
-            let c = if matches!(self.update, State::Failed(_)) {
-                pal.danger
-            } else {
-                pal.text2
-            };
-            ui.label(RichText::new(status).color(c));
-        }
+        rule(ui);
+        ui.add_space(6.0);
         ui.label(
             RichText::new(format!(
                 "Updates come from: {}",
@@ -737,60 +953,62 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
             Err(e) => Some(e.to_string()),
         }
     };
-    ui.add_space(6.0);
     let mut m = menu;
-    if ui
-        .checkbox(
-            &mut m,
-            "Add \"Open in Swift\" to Explorer's right-click menu",
-        )
-        .on_hover_text(fm::MENU_KEYS.join("\n"))
-        .changed()
-    {
-        st.extras_error = set(m, fm::set_menu_entry);
-        st.menu_entry = None;
-    }
-    let mut w = wine;
-    if ui
-        .checkbox(&mut w, "Win+E opens Swift")
-        .on_hover_text(format!(
-            "Turn off to give Win+E back to Explorer.\n{}",
-            fm::WIN_E_KEYS.join("\n")
-        ))
-        .changed()
-    {
-        st.extras_error = set(w, fm::set_win_e);
-        st.win_e = None;
-    }
-    if wine {
-        ui.indent("win-e", |ui| {
-            if crate::platform::windows::hotkey::win_e_active() {
-                ui.weak("Active: Swift's background helper answers Win+E.");
-            } else {
-                ui.weak(
-                    "Explorer keeps Win+E until it restarts. Sign out and back in, or \
-                     restart Explorer now (this closes open Explorer windows).",
-                );
-                if ui.button("Restart Explorer").clicked() {
-                    std::thread::spawn(fm::restart_explorer);
-                }
+    row(
+        ui,
+        "\"Open in Swift\" in Explorer's menu",
+        Some("Right-click a folder in Explorer to open it here."),
+        |ui| {
+            if switch(ui, &mut m)
+                .on_hover_text(fm::MENU_KEYS.join("\n"))
+                .changed()
+            {
+                st.extras_error = set(m, fm::set_menu_entry);
+                st.menu_entry = None;
             }
-        });
-    }
-    let jump = ui
-        .checkbox(
-            dialog_jump,
-            "Ctrl+G in Open/Save dialogs jumps to Swift's folder",
-        )
-        .on_hover_text(
-            "In a standard Windows file dialog (for example a browser's upload \
-             picker), Ctrl+G goes to the folder open in Swift and types the \
-             names of the files selected there; you press Open. Works while \
-             Swift is running. No registry changes, nothing is injected into \
-             other programs, and Ctrl+G is taken only while such a dialog is \
-             in front.",
-        )
-        .changed();
+        },
+    );
+    rule(ui);
+    let mut w = wine;
+    let win_e_desc = if !wine {
+        "Turn off any time to give Win+E back to Explorer."
+    } else if crate::platform::windows::hotkey::win_e_active() {
+        "Active: Swift's background helper answers Win+E."
+    } else {
+        "Explorer keeps Win+E until it restarts: sign out and back in, or restart Explorer (closes its windows)."
+    };
+    row(ui, "Win+E opens Swift", Some(win_e_desc), |ui| {
+        if switch(ui, &mut w)
+            .on_hover_text(fm::WIN_E_KEYS.join("\n"))
+            .changed()
+        {
+            st.extras_error = set(w, fm::set_win_e);
+            st.win_e = None;
+        }
+        if wine
+            && !crate::platform::windows::hotkey::win_e_active()
+            && ui.button("Restart Explorer").clicked()
+        {
+            std::thread::spawn(fm::restart_explorer);
+        }
+    });
+    rule(ui);
+    let mut jump = false;
+    row(
+        ui,
+        "Ctrl+G in Open and Save dialogs",
+        Some(
+            "Jumps a Windows file dialog to Swift's folder and types the selected names; you press Open.",
+        ),
+        |ui| {
+            jump = switch(ui, dialog_jump)
+                .on_hover_text(
+                    "Works while Swift is running. No registry changes, nothing is injected \
+                     into other programs, and Ctrl+G is taken only while such a dialog is in front.",
+                )
+                .changed();
+        },
+    );
     if let Some(e) = &st.extras_error {
         ui.colored_label(super::theme::pal(ui).danger, e);
     }
@@ -802,8 +1020,7 @@ impl App {
     /// "Install Swift" (per user): Start menu, Settings › Apps entry.
     fn install_ui(&mut self, ui: &mut Ui) {
         use crate::platform::windows::install;
-        ui.add_space(8.0);
-        ui.strong("Install");
+        ui.add_space(2.0);
         if install::running_installed() {
             ui.label("Swift is installed: Start menu, and Settings › Apps to uninstall.");
             if ui.button("Uninstall…").clicked() {
@@ -845,11 +1062,11 @@ impl App {
     /// Settings › Browser uploads: set up the "Swift file picker" extension.
     fn browser_uploads_ui(&mut self, ui: &mut Ui) {
         use crate::picker;
-        ui.strong("Browser uploads");
         ui.label(
-            "Upload buttons in Chrome, Edge and Firefox open Swift instead of the system \
-             file dialog. Shift+click an upload button for the usual dialog.",
+            "Works in Chrome, Edge and Firefox. Shift+click an upload button for the usual \
+             dialog.",
         );
+        ui.add_space(4.0);
         let st = &mut self.settings_ui;
         let installed = *st.picker_installed.get_or_insert_with(picker::is_installed);
         ui.horizontal(|ui| {
@@ -914,4 +1131,240 @@ impl App {
             }
         });
     }
+}
+
+/// Settings pages (left column).
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Page {
+    #[default]
+    General,
+    Appearance,
+    Files,
+    Dual,
+    Keyboard,
+    Integration,
+    Uploads,
+    Cloud,
+}
+
+impl Page {
+    pub const ALL: [Page; 8] = [
+        Page::General,
+        Page::Appearance,
+        Page::Files,
+        Page::Dual,
+        Page::Keyboard,
+        Page::Integration,
+        Page::Uploads,
+        Page::Cloud,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Appearance => "Appearance",
+            Page::Files => "Files & folders",
+            Page::Dual => "Dual pane",
+            Page::Keyboard => "Keyboard",
+            Page::Integration => "Integration",
+            Page::Uploads => "Browser uploads",
+            Page::Cloud => "Cloud drives",
+        }
+    }
+
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Page::General => "Version, updates and where Swift keeps its settings.",
+            Page::Appearance => "Theme, colours and sizes.",
+            Page::Files => "How folders show and how files are copied.",
+            Page::Dual => "Two folders side by side.",
+            Page::Keyboard => "Click a shortcut, then press the new keys. Esc cancels.",
+            Page::Integration => {
+                if cfg!(windows) {
+                    "Open Swift from Windows: Win+E, Explorer's menu and file dialogs."
+                } else {
+                    "Open folders in Swift from other apps."
+                }
+            }
+            Page::Uploads => "Upload buttons on web pages open Swift.",
+            Page::Cloud => "Google Drive and other cloud storage through rclone.",
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings widgets.
+
+/// A row in the left column. True when clicked.
+fn nav_item(ui: &mut Ui, label: &str, selected: bool) -> bool {
+    let pal = super::theme::pal(ui);
+    let (r, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+    let fill = if selected {
+        pal.field
+    } else if resp.hovered() {
+        pal.hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter()
+        .rect_filled(r.shrink2(egui::vec2(2.0, 1.0)), 6.0, fill);
+    if selected {
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(r.left() + 3.0, r.center().y - 8.0),
+            egui::vec2(3.0, 16.0),
+        );
+        ui.painter().rect_filled(bar, 2.0, pal.accent);
+    }
+    ui.painter().text(
+        egui::pos2(r.left() + 14.0, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.5),
+        if selected { pal.text } else { pal.text2 },
+    );
+    resp.clicked()
+}
+
+fn page_title(ui: &mut Ui, title: &str, blurb: &str) {
+    let pal = super::theme::pal(ui);
+    ui.label(RichText::new(title).size(20.0).strong().color(pal.text));
+    ui.label(RichText::new(blurb).color(pal.text3));
+    ui.add_space(10.0);
+}
+
+/// A rounded group of rows, with an optional small title above it.
+fn card(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
+    let pal = super::theme::pal(ui);
+    if let Some(t) = title {
+        ui.label(
+            RichText::new(t.to_uppercase())
+                .size(11.0)
+                .strong()
+                .color(pal.text3),
+        );
+        ui.add_space(4.0);
+    }
+    egui::Frame::new()
+        .fill(pal.content)
+        .stroke(egui::Stroke::new(1.0, pal.card_stroke))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+    ui.add_space(14.0);
+}
+
+/// Label (and a short description) on the left, the control on the right.
+fn row(ui: &mut Ui, label: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
+    let pal = super::theme::pal(ui);
+    let w = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, 38.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_height(38.0);
+            match desc {
+                // A single label sits directly in the row, so the row's
+                // centring lines it up with the control.
+                None => {
+                    ui.label(RichText::new(label).color(pal.text));
+                }
+                Some(d) => {
+                    ui.vertical(|ui| {
+                        ui.set_max_width((w * 0.55).max(160.0));
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(label).color(pal.text));
+                        ui.label(RichText::new(d).small().color(pal.text3));
+                        ui.add_space(4.0);
+                    });
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        },
+    );
+}
+
+fn switch_row(ui: &mut Ui, dirty: &mut bool, on: &mut bool, label: &str, desc: Option<&str>) {
+    row(ui, label, desc, |ui| {
+        *dirty |= switch(ui, on).changed();
+    });
+}
+
+/// Thin line between rows.
+fn rule(ui: &mut Ui) {
+    let pal = super::theme::pal(ui);
+    let (r, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, pal.divider);
+}
+
+/// An on/off switch.
+fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
+    let pal = super::theme::pal(ui);
+    let (r, mut resp) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), egui::Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+    let off_fill = if pal.dark {
+        egui::Color32::from_gray(70)
+    } else {
+        egui::Color32::from_gray(190)
+    };
+    let fill = off_fill.lerp_to_gamma(pal.accent, t);
+    ui.painter().rect_filled(r, 11.0, fill);
+    let x = egui::lerp((r.left() + 11.0)..=(r.right() - 11.0), t);
+    ui.painter()
+        .circle_filled(egui::pos2(x, r.center().y), 8.0, egui::Color32::WHITE);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+/// Buttons joined into one control; the chosen one is filled. True when
+/// the value changed. (Laid out right to left inside a row: drawn reversed.)
+fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opts: &[(T, &str)]) -> bool {
+    let pal = super::theme::pal(ui);
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(pal.field)
+        .stroke(egui::Stroke::new(1.0, pal.field_stroke))
+        .corner_radius(egui::CornerRadius::same(7))
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let rtl = ui.layout().prefer_right_to_left();
+            let order: Vec<&(T, &str)> = if rtl {
+                opts.iter().rev().collect()
+            } else {
+                opts.iter().collect()
+            };
+            for (v, label) in order {
+                let on = *value == *v;
+                let text = RichText::new(*label).size(12.5).color(if on {
+                    pal.on_accent
+                } else {
+                    pal.text2
+                });
+                let b = egui::Button::new(text)
+                    .fill(if on {
+                        pal.accent
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    })
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(egui::CornerRadius::same(5))
+                    .min_size(egui::vec2(0.0, 24.0));
+                if ui.add(b).clicked() && !on {
+                    *value = *v;
+                    changed = true;
+                }
+            }
+        });
+    changed
 }

@@ -359,3 +359,32 @@ pub fn tune_allocator() {
         }
     }
 }
+
+/// Dragging out (Windows): hand the drag to the system only while a mouse
+/// button is held and the pointer is over no window or another process's
+/// window. Over any of Swift's own windows the drag stays inside Swift and
+/// shows its own preview.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn drag_leaves(held: bool, owner_pid: Option<u32>, my_pid: u32) -> bool {
+    held && owner_pid.is_none_or(|p| p != 0 && p != my_pid)
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::drag_leaves;
+
+    #[test]
+    fn drag_stays_over_own_windows() {
+        let me = 42;
+        // Over Swift itself: never leaves (the preview must show).
+        assert!(!drag_leaves(true, Some(me), me));
+        // Button released: never leaves.
+        assert!(!drag_leaves(false, Some(7), me));
+        assert!(!drag_leaves(false, None, me));
+        // Over another app or the desktop: hands off.
+        assert!(drag_leaves(true, Some(7), me));
+        assert!(drag_leaves(true, None, me));
+        // Unknown owner (0): stay, to be safe.
+        assert!(!drag_leaves(true, Some(0), me));
+    }
+}

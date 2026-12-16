@@ -1157,12 +1157,10 @@ impl App {
                     .desired_width((rect.width() + 6.0).max(180.0))
                     .margin(vec2(3.0, 2.0));
                 let out = te.show(ui);
-                if r.init {
-                    r.init = false;
-                    out.response.request_focus();
+                // Select the name without its extension (as Explorer does).
+                let select_stem = |r: &Rename, ui: &egui::Ui| {
                     let mut st = out.state.clone();
-                    let is_dir = r.is_dir;
-                    let stem = if is_dir || r.text.starts_with('.') {
+                    let stem = if r.is_dir || r.text.starts_with('.') {
                         r.text.chars().count()
                     } else {
                         crate::model::stem_of(&r.text).chars().count()
@@ -1172,9 +1170,33 @@ impl App {
                         egui::text::CCursor::new(stem),
                     )));
                     st.store(ui.ctx(), id);
-                } else if out.response.lost_focus() {
-                    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    commit = Some(!esc);
+                };
+                if r.init {
+                    r.init = false;
+                    out.response.request_focus();
+                    select_stem(r, ui);
+                } else if !out.response.has_focus() {
+                    // Finish only on something the user did. Focus also goes
+                    // when the list refreshes for a frame (the folder watcher
+                    // sees the new folder just made): then take it back,
+                    // or "New folder" would close its name box by itself.
+                    let (esc, done, clicked) = ui.input(|i| {
+                        (
+                            i.key_pressed(egui::Key::Escape),
+                            i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Tab),
+                            i.pointer.any_pressed(),
+                        )
+                    });
+                    if esc {
+                        commit = Some(false);
+                    } else if done || (clicked && !out.response.hovered()) {
+                        commit = Some(true);
+                    } else {
+                        out.response.request_focus();
+                        if r.text == *r.name {
+                            select_stem(r, ui);
+                        }
+                    }
                 }
             });
         match commit {

@@ -225,7 +225,6 @@ impl App {
 
     /// The Google Drive section of the Settings window.
     pub(super) fn gdrive_settings(&mut self, ui: &mut Ui) {
-        ui.heading("Google Drive");
         if self.gdrive.detect.is_none() && !self.gdrive.detecting {
             self.gdrive_detect(false);
         }
