@@ -279,6 +279,10 @@ cargo test
 - **Win+E and "Open in Swift"** (Windows, Settings, both off by default):
   make Win+E open Swift, and/or add "Open in Swift" to Explorer's
   right-click menu. See [Registry keys](#registry-keys).
+- **Ctrl+G in file dialogs** (Windows, Settings, off by default): in a
+  standard Open or Save dialog, such as a browser's upload picker, Ctrl+G
+  goes to the folder open in Swift and types the names of the files
+  selected there; you press Open. See [File dialogs](#file-dialogs).
 
 **Look and feel**
 - Workbench theme with rounded panels, dark and light.
@@ -413,17 +417,57 @@ folder and drive entries stay only while Swift is the default file manager).
 | `HKCU\Software\Swift` value `OpenInSwiftMenu` | remembers that you asked for the entry |
 
 **"Win+E opens Swift"** (Settings, off by default). Unticking deletes the
-key and Win+E opens Explorer again. If another app already uses this key,
-Swift refuses rather than overwriting it.
+keys and Win+E opens Explorer again. If another app already uses the
+`opennewwindow` keys, Swift refuses rather than overwriting them.
+
+Newer Windows 11 builds handle Win+E inside Explorer and ignore the
+`opennewwindow` keys. So Swift also takes the hotkey itself. Ticking the
+box starts a small windowless helper (`swift.exe --win-e-agent`, a few MB
+of RAM; it wakes every 5 seconds to check that the setting is still on).
+It runs at sign-in and registers
+Win+E with `RegisterHotKey`, without hooks. On Win+E it opens a Home tab
+in the running Swift, or starts Swift. Explorer gives up Win+E only after
+it restarts: sign out and back in once, or click **Restart Explorer** in
+Settings (this closes open Explorer windows). Settings shows "Active" once
+the helper holds Win+E.
 
 | Key | What Swift does |
 |---|---|
 | `HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command` | Quick access (Windows 10): default value `"…\swift.exe"`, `DelegateExecute` = empty |
 | `HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}\shell\opennewwindow\command` | Home (Windows 11), same values |
 | `HKCU\Software\Classes\CLSID\{20d04fe0-3aea-1069-a2d8-08002b30309d}\shell\opennewwindow\command` | This PC, same values |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` value `DisabledHotkeys` | adds the letter `E`, so Explorer leaves Win+E to Swift (only if no `E` is there yet; an unreadable value is left alone) |
+| `HKCU\Software\Swift` value `WinEHotkeyAdded` | remembers that Swift added that `E` |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `SwiftWinE` | `"…\swift.exe" --win-e-agent`: starts the helper at sign-in |
 
 Turning it off deletes these `opennewwindow` keys and any parent key Swift
-created that is left empty.
+created that is left empty. It also deletes the `SwiftWinE` sign-in entry
+(the helper quits within 5 seconds) and removes the `E` from
+`DisabledHotkeys`, but only if Swift added it. Explorer takes Win+E back
+at its next restart.
+
+### File dialogs
+
+Swift can't replace the file dialog that other programs open (a browser's
+upload picker, for example). That dialog runs inside the other program, so
+swapping it would mean injecting code into that program or hooking it.
+Swift does neither. What it offers instead:
+
+- **Drag and drop**: drag files from Swift onto the page or the dialog.
+- **Copy as path** (Ctrl+Shift+C), then paste into the dialog's File name
+  box and press Enter.
+- **Ctrl+G** (Settings › "Ctrl+G in Open/Save dialogs", off by default).
+  While Swift runs, Ctrl+G in a standard Open or Save dialog sends the
+  dialog to the folder open in Swift. If files are selected in Swift, it
+  also types their names. You press Open yourself, so a Save dialog never
+  overwrites anything on its own. It works by setting the text of the
+  dialog's File name box and pressing its Open button (window messages
+  only). Swift registers Ctrl+G only while such a dialog is in front, so
+  Ctrl+G works as usual in every other program (to know that, it checks
+  the front window 4 times a second while the option is on). No registry
+  changes.
+  Programs that draw their own picker, not the Windows one, aren't
+  covered.
 
 **"Install Swift"** (Settings, Windows). Copies `swift.exe` to
 `%LOCALAPPDATA%\Programs\Swift`, adds `Swift.lnk` to the Start menu (and the

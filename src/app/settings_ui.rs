@@ -44,19 +44,24 @@ impl App {
                 self.thumbs.clear_queue();
                 self.set_view(ViewMode::Grid);
                 self.remember_view();
+                ui.close();
             }
         }
         if ui.radio(view == ViewMode::List, "List").clicked() {
             self.set_view(ViewMode::List);
+            ui.close();
         }
         if ui.radio(view == ViewMode::Details, "Details").clicked() {
             self.set_view(ViewMode::Details);
+            ui.close();
         }
         if ui.radio(view == ViewMode::Tiles, "Tiles").clicked() {
             self.set_view(ViewMode::Tiles);
+            ui.close();
         }
         if ui.radio(view == ViewMode::Content, "Content").clicked() {
             self.set_view(ViewMode::Content);
+            ui.close();
         }
         let mut compact = self.settings.density == crate::settings::Density::Compact;
         if ui.checkbox(&mut compact, "Compact view").changed() {
@@ -351,7 +356,10 @@ impl App {
                         }
                     });
                     #[cfg(windows)]
-                    windows_extras_ui(ui, &mut self.settings_ui);
+                    if windows_extras_ui(ui, &mut self.settings_ui, &mut self.settings.dialog_jump)
+                    {
+                        self.settings_dirty = true;
+                    }
                     #[cfg(windows)]
                     self.install_ui(ui);
                 } else {
@@ -709,10 +717,11 @@ fn turn_on_portable() -> std::io::Result<()> {
     )
 }
 
-/// "Open in Swift" menu entry and Win+E toggles (Windows, HKCU only;
-/// written only when the box is clicked).
+/// "Open in Swift" menu entry, Win+E and file-dialog jump (Windows; the
+/// registry is written only when a box is clicked). True when
+/// `dialog_jump` changed.
 #[cfg(windows)]
-fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi) {
+fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -> bool {
     use crate::platform::windows::default_fm as fm;
     let menu = *st.menu_entry.get_or_insert_with(fm::menu_entry_enabled);
     let wine = *st.win_e.get_or_insert_with(fm::win_e_enabled);
@@ -747,9 +756,39 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi) {
         st.extras_error = set(w, fm::set_win_e);
         st.win_e = None;
     }
+    if wine {
+        ui.indent("win-e", |ui| {
+            if crate::platform::windows::hotkey::win_e_active() {
+                ui.weak("Active: Swift's background helper answers Win+E.");
+            } else {
+                ui.weak(
+                    "Explorer keeps Win+E until it restarts. Sign out and back in, or \
+                     restart Explorer now (this closes open Explorer windows).",
+                );
+                if ui.button("Restart Explorer").clicked() {
+                    std::thread::spawn(fm::restart_explorer);
+                }
+            }
+        });
+    }
+    let jump = ui
+        .checkbox(
+            dialog_jump,
+            "Ctrl+G in Open/Save dialogs jumps to Swift's folder",
+        )
+        .on_hover_text(
+            "In a standard Windows file dialog (for example a browser's upload \
+             picker), Ctrl+G goes to the folder open in Swift and types the \
+             names of the files selected there; you press Open. Works while \
+             Swift is running. No registry changes, nothing is injected into \
+             other programs, and Ctrl+G is taken only while such a dialog is \
+             in front.",
+        )
+        .changed();
     if let Some(e) = &st.extras_error {
         ui.colored_label(super::theme::pal(ui).danger, e);
     }
+    jump
 }
 
 #[cfg(windows)]

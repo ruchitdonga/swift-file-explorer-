@@ -1006,6 +1006,15 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
+            Request::Home => {
+                self.open_tab(Location::Home, true);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            Request::Paths(tx) => {
+                let p = self.pane();
+                let _ = tx.send((p.path().map(Path::to_path_buf), p.selected_paths()));
+            }
         }
     }
 
@@ -1631,6 +1640,19 @@ impl eframe::App for App {
             use std::sync::atomic::Ordering::Relaxed;
             crate::fs::ops::QUEUE_ON.store(self.settings.queue_transfers, Relaxed);
             crate::fs::ops::VERIFY.store(self.settings.verify_copies, Relaxed);
+        }
+        #[cfg(windows)]
+        {
+            let out = self.out.clone();
+            platform::windows::hotkey::dialog_jump(self.settings.dialog_jump, move || {
+                move || {
+                    let (tx, rx) = crossbeam_channel::bounded(1);
+                    if !out.send(Msg::Ipc(crate::ipc::Request::Paths(tx))) {
+                        return None;
+                    }
+                    rx.recv_timeout(Duration::from_secs(1)).ok()
+                }
+            });
         }
         let g = theme::GAP;
         let card = egui::Frame::new()

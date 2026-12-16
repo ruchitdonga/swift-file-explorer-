@@ -107,6 +107,11 @@ fn main() {
         platform::windows::install::uninstall_from_cli();
         return;
     }
+    #[cfg(windows)]
+    if args.iter().any(|a| a == "--win-e-agent") {
+        platform::windows::hotkey::run_agent();
+        return;
+    }
     update::cleanup();
     let mut start: Option<PathBuf> = None;
     let mut bench_startup = false;

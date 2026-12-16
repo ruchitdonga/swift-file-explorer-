@@ -246,6 +246,9 @@ pub struct Settings {
     pub verify_copies: bool,
     /// Look for new versions (git fetch) when Swift starts.
     pub check_updates: bool,
+    /// Windows: Ctrl+G in a standard Open/Save dialog jumps to Swift's
+    /// folder (and types the selected file names).
+    pub dialog_jump: bool,
     /// Custom accent colour; `None` = Workbench orange.
     pub accent: Option<[u8; 3]>,
     /// Row height in Details and List views.
@@ -334,6 +337,7 @@ impl Default for Settings {
             queue_transfers: true,
             verify_copies: false,
             check_updates: true,
+            dialog_jump: false,
             accent: None,
             density: Density::Comfortable,
             shortcuts: Default::default(),

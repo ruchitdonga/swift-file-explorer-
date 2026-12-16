@@ -212,7 +212,7 @@ pub fn eject(root: &Path) -> Result<(), String> {
 }
 
 /// Explorer's "Create shortcut": a shortcut to `target` next to it
-/// ("name - Shortcut.lnk" on Windows, a "name (link)" symlink on Linux).
+/// ("name - Shortcut.lnk" on Windows, a "name (link).ext" symlink on Linux).
 pub fn create_shortcut(target: &Path) -> std::io::Result<PathBuf> {
     let dir = target
         .parent()
@@ -229,7 +229,13 @@ pub fn create_shortcut(target: &Path) -> std::io::Result<PathBuf> {
     }
     #[cfg(unix)]
     {
-        let link = crate::fs::paths::unique_path(dir, &format!("{name} (link)"));
+        // Keep the extension last ("a (link).txt") so the link keeps its
+        // type and icon; folders and extensionless files get " (link)".
+        let link_name = match (target.is_dir(), name.rfind('.')) {
+            (false, Some(i)) if i > 0 => format!("{} (link){}", &name[..i], &name[i..]),
+            _ => format!("{name} (link)"),
+        };
+        let link = crate::fs::paths::unique_path(dir, &link_name);
         std::os::unix::fs::symlink(target, &link)?;
         Ok(link)
     }

@@ -11,7 +11,8 @@
 //!   paths), `hwnd` (Windows window handle, 0 elsewhere), `pid`.
 //! - `open <path>` → show a folder in the active tab; for a file, open its
 //!   folder and select it. Brings Swift to the front.
-//! - `newtab <path>` → same in a new tab.
+//! - `newtab <path>` → same in a new tab; `newtab` alone opens Home in a
+//!   new tab (Win+E uses this).
 //!
 //! Nothing here touches files: requests only read Swift's state or navigate.
 
@@ -31,6 +32,11 @@ pub enum Request {
         path: PathBuf,
         new_tab: bool,
     },
+    /// A new tab at Home, brought to the front.
+    Home,
+    /// The active folder and selected paths (file-dialog jump).
+    #[allow(dead_code)]
+    Paths(crossbeam_channel::Sender<(Option<PathBuf>, Vec<PathBuf>)>),
 }
 
 /// Snapshot of the active pane for `state`.
@@ -103,6 +109,13 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
         }
         "open" | "newtab" => {
             let arg = arg.trim().trim_matches('"');
+            if arg.is_empty() && cmd == "newtab" {
+                return if send(Request::Home) {
+                    "{\"ok\":true}".into()
+                } else {
+                    error("Swift is closing")
+                };
+            }
             if arg.is_empty() {
                 return error("missing path");
             }
@@ -140,6 +153,33 @@ pub fn serve<M: Send + 'static>(out: Outbox<M>, wrap: fn(Request) -> M) {
                 std::thread::sleep(std::time::Duration::from_secs(3));
             }
         });
+}
+
+/// Send one request line to the running Swift and return its answer.
+/// `NotFound` means no Swift is running.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn request(line: &str) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    #[cfg(windows)]
+    let mut c = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(PIPE_NAME)?;
+    #[cfg(unix)]
+    let mut c = std::os::unix::net::UnixStream::connect(socket_path())?;
+    c.write_all(format!("{line}\n").as_bytes())?;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !buf.contains(&b'\n') && buf.len() < 64 * 1024 {
+        match c.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            // The server closes the pipe right after answering.
+            Err(_) if !buf.is_empty() => break,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(String::from_utf8_lossy(&buf).trim_end().to_string())
 }
 
 #[cfg(unix)]
@@ -336,6 +376,8 @@ mod tests {
                         .unwrap()
                         .push(format!("{}:{new_tab}", path.display()));
                 }
+                Request::Home => got.lock().unwrap().push("home".into()),
+                Request::Paths(_) => {}
             }
             true
         };
@@ -349,10 +391,11 @@ mod tests {
         );
         assert!(handle("open relative/path", &send).contains("absolute"));
         assert!(handle("open", &send).contains("missing"));
+        assert_eq!(handle("newtab", &send), "{\"ok\":true}");
         assert!(handle("rm -rf /", &send).contains("unknown"));
         assert_eq!(
             *got.lock().unwrap(),
-            vec![format!("{abs}:false"), format!("{abs}:true")]
+            vec![format!("{abs}:false"), format!("{abs}:true"), "home".into()]
         );
     }
 

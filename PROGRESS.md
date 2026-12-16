@@ -26,6 +26,8 @@
 - [x] Batch H: search filter words + saved searches, shelf, image viewer, 7z creation, other rclone remotes
 - [x] 0.4.1: Win+E for Windows 11 start pages, app icon, per-user install/uninstall
 - [x] 0.5.0: path bar fits long paths; address bar runs commands (cmd, powershell…), web addresses, relative paths; commander tools (F-key bar, F5/F6 to other pane, commander keys, Tab); two-way folder sync; compare file contents (Myers diff); bug fixes (search leaking into the next place, views leaking between places, tab overflow)
+- [x] 0.5.1–0.5.2: Explorer parity (… menu, universal view, icon sizes, check boxes, Tiles/Content, Share, protected OS files), drag from anywhere with a preview, dual pane options, About card
+- [x] 0.5.3: Win+E through a small sign-in helper (RegisterHotKey plus Explorer's DisabledHotkeys) for Windows 11 builds that ignore the opennewwindow keys; Ctrl+G in Open/Save dialogs jumps to Swift's folder (no hooks); fixes: Linux links keep their extension ("a (link).txt"), the View menu closes after picking a layout. **Windows parts compile and pass clippy but are not run-tested.**
 - [x] Releases: GitHub Actions builds swift-windows-x86_64.exe on version tags; the Update button installs them
 
 ## Numbers (M9, Linux container, software GL; details in bench/README.md)

@@ -151,11 +151,91 @@ const WIN_E_CLSIDS: [&str; 3] = [
     "{20d04fe0-3aea-1069-a2d8-08002b30309d}", // This PC
 ];
 
-pub const WIN_E_KEYS: [&str; 3] = [
+pub const WIN_E_KEYS: [&str; 6] = [
     r"HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command",
     r"HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}\shell\opennewwindow\command",
     r"HKCU\Software\Classes\CLSID\{20d04fe0-3aea-1069-a2d8-08002b30309d}\shell\opennewwindow\command",
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced  (value DisabledHotkeys: adds E)",
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run  (value SwiftWinE: swift.exe --win-e-agent)",
+    r"HKCU\Software\Swift  (value WinEHotkeyAdded: remembers that Swift added the E)",
 ];
+
+const ADVANCED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "SwiftWinE";
+const ADDED_E: &str = "WinEHotkeyAdded";
+
+/// The Win+E agent keeps running while its sign-in entry exists.
+pub fn win_e_agent_wanted() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(RUN)
+        .and_then(|k| k.get_value::<String, _>(RUN_VALUE))
+        .is_ok_and(|v| v.contains("--win-e-agent"))
+}
+
+/// Ask Explorer to leave Win+E alone (takes effect when Explorer restarts),
+/// so Swift's agent can register it. Leaves a value it can't read alone.
+fn disable_explorer_win_e(hkcu: &RegKey) -> std::io::Result<()> {
+    let (k, _) = hkcu.create_subkey(ADVANCED)?;
+    let cur = match k.get_value::<String, _>("DisabledHotkeys") {
+        Ok(v) => v,
+        Err(_) if k.get_raw_value("DisabledHotkeys").is_err() => String::new(),
+        Err(_) => return Ok(()), // some other type: not ours to change
+    };
+    if !cur.contains(['E', 'e']) {
+        k.set_value("DisabledHotkeys", &format!("{cur}E"))?;
+        let (s, _) = hkcu.create_subkey(MENU_FLAG)?;
+        s.set_value(ADDED_E, &1u32)?;
+    }
+    Ok(())
+}
+
+/// Undo `disable_explorer_win_e`, only if Swift added the E.
+fn restore_explorer_win_e(hkcu: &RegKey) {
+    let Ok(flag) = hkcu.open_subkey_with_flags(MENU_FLAG, winreg::enums::KEY_ALL_ACCESS) else {
+        return;
+    };
+    if flag.get_value::<u32, _>(ADDED_E).is_err() {
+        return;
+    }
+    if let Ok(k) = hkcu.open_subkey_with_flags(ADVANCED, winreg::enums::KEY_ALL_ACCESS)
+        && let Ok(cur) = k.get_value::<String, _>("DisabledHotkeys")
+    {
+        let rest = cur.replacen('E', "", 1);
+        let _ = if rest.is_empty() {
+            k.delete_value("DisabledHotkeys")
+        } else {
+            k.set_value("DisabledHotkeys", &rest)
+        };
+    }
+    let _ = flag.delete_value(ADDED_E);
+}
+
+/// Restart Explorer so it lets go of Win+E (closes open Explorer windows).
+/// Runs on a worker thread; only after the user clicks the button.
+pub fn restart_explorer() {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let _ = Command::new("taskkill")
+        .args(["/f", "/im", "explorer.exe"])
+        .creation_flags(NO_WINDOW)
+        .status();
+    // Windows usually brings the shell back by itself; start it if not.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let running = Command::new("tasklist")
+        .args(["/fi", "imagename eq explorer.exe", "/nh"])
+        .creation_flags(NO_WINDOW)
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .to_ascii_lowercase()
+                .contains("explorer.exe")
+        });
+    if !running {
+        let _ = Command::new("explorer.exe").spawn();
+    }
+}
 
 fn verb_key(clsid: &str) -> String {
     format!(r"Software\Classes\CLSID\{clsid}\shell\opennewwindow")
@@ -169,7 +249,7 @@ fn ours(clsid: &str) -> bool {
 }
 
 pub fn win_e_enabled() -> bool {
-    WIN_E_CLSIDS.iter().any(|c| ours(c))
+    WIN_E_CLSIDS.iter().any(|c| ours(c)) || win_e_agent_wanted()
 }
 
 /// Delete `path` if it has no subkeys and no values (cleans up keys Swift
@@ -204,7 +284,21 @@ pub fn set_win_e(exe: &std::path::Path, on: bool) -> std::io::Result<()> {
             k.set_value("", &format!("\"{}\"", exe.display()))?;
             k.set_value("DelegateExecute", &"")?;
         }
+        // Newer Windows 11 builds handle Win+E inside Explorer and skip the
+        // verbs above, so Swift also takes the hotkey itself: a small
+        // windowless agent started at sign-in.
+        disable_explorer_win_e(&hkcu)?;
+        let (run, _) = hkcu.create_subkey(RUN)?;
+        run.set_value(RUN_VALUE, &format!("\"{}\" --win-e-agent", exe.display()))?;
+        let _ = std::process::Command::new(exe).arg("--win-e-agent").spawn();
     } else {
+        if win_e_agent_wanted()
+            && let Ok(run) = hkcu.open_subkey_with_flags(RUN, winreg::enums::KEY_ALL_ACCESS)
+        {
+            // The agent sees this within 5 seconds and quits.
+            let _ = run.delete_value(RUN_VALUE);
+        }
+        restore_explorer_win_e(&hkcu);
         for c in WIN_E_CLSIDS {
             if ours(c) {
                 let _ = hkcu.delete_subkey_all(verb_key(c));

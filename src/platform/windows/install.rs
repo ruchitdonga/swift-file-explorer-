@@ -137,10 +137,10 @@ pub fn uninstall() -> std::io::Result<()> {
         && dir.is_dir()
     {
         // The running exe can't delete itself: a hidden cmd waits a moment,
-        // then removes the folder.
+        // then removes the folder (after the Win+E agent has quit, ≤5 s).
         use std::os::windows::process::CommandExt;
         let cmd = format!(
-            "ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"{}\"",
+            "ping 127.0.0.1 -n 8 >nul & rmdir /s /q \"{}\"",
             dir.display()
         );
         let _ = std::process::Command::new("cmd")
