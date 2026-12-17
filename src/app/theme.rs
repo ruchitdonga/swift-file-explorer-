@@ -22,6 +22,133 @@ pub static MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 pub fn mica() -> bool {
     MICA.load(std::sync::atomic::Ordering::Relaxed)
 }
+
+/// Glass look on: translucent cards over the soft backdrop.
+pub static GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn glass() -> bool {
+    GLASS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One soft glow of the backdrop: x, y, radius, colour, strength.
+type Glow = (f32, f32, f32, Color32, f32);
+
+/// The window backdrop for the glass look: warm orange and graphite glows
+/// melting into each other (a vertex-coloured mesh, so it is smooth at any
+/// size and costs next to nothing). Translucent cards over it read as
+/// frosted glass, because the backdrop itself is already soft.
+pub fn paint_backdrop(ctx: &egui::Context, rect: egui::Rect, dark: bool) {
+    // (x, y, radius, colour, strength), in units of the window's longer side.
+    let (base, blobs): (Color32, [Glow; 4]) = if dark {
+        (
+            rgb(0x151517),
+            [
+                (0.95, -0.1, 0.55, rgb(0xFF8A1F), 0.30),
+                (0.1, 1.0, 0.6, rgb(0x4A4B50), 0.55),
+                (0.45, 0.55, 0.35, rgb(0x5A3A1E), 0.35),
+                (-0.1, 0.05, 0.4, rgb(0x2E2F33), 0.6),
+            ],
+        )
+    } else {
+        (
+            rgb(0xE7E1D8),
+            [
+                (0.0, 0.0, 0.55, rgb(0xF5A04A), 0.55),
+                (1.0, 1.0, 0.6, rgb(0x8E8F94), 0.45),
+                (0.5, 0.85, 0.35, rgb(0xF2C04C), 0.35),
+                (0.95, 0.05, 0.35, rgb(0xF3EEE7), 0.6),
+            ],
+        )
+    };
+    let (cols, rows) = (32usize, 20usize);
+    let side = rect.width().max(rect.height()).max(1.0);
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=rows {
+        for i in 0..=cols {
+            let u = i as f32 / cols as f32;
+            let v = j as f32 / rows as f32;
+            let pos = rect.min + egui::vec2(u * rect.width(), v * rect.height());
+            let (px, py) = (u * rect.width() / side, v * rect.height() / side);
+            let mut c = [base.r() as f32, base.g() as f32, base.b() as f32];
+            for (bx, by, r, col, k) in blobs {
+                let (dx, dy) = (
+                    px - bx * rect.width() / side,
+                    py - by * rect.height() / side,
+                );
+                let t = (-(dx * dx + dy * dy) / (r * r)).exp() * k;
+                c[0] += (col.r() as f32 - c[0]) * t;
+                c[1] += (col.g() as f32 - c[1]) * t;
+                c[2] += (col.b() as f32 - c[2]) * t;
+            }
+            mesh.colored_vertex(pos, Color32::from_rgb(c[0] as u8, c[1] as u8, c[2] as u8));
+        }
+    }
+    let w = (cols + 1) as u32;
+    for j in 0..rows as u32 {
+        for i in 0..cols as u32 {
+            let a = j * w + i;
+            mesh.add_triangle(a, a + 1, a + w);
+            mesh.add_triangle(a + 1, a + w + 1, a + w);
+        }
+    }
+    ctx.layer_painter(egui::LayerId::background()).add(mesh);
+}
+
+/// A card's fill: translucent in the glass look.
+pub fn card_fill(p: &Pal) -> Color32 {
+    if glass() {
+        p.content.gamma_multiply(if p.dark { 0.72 } else { 0.7 })
+    } else {
+        p.content
+    }
+}
+
+/// A floating card: soft shadow, (glass) fill, a faint edge and a bright
+/// top edge like light catching glass.
+pub fn paint_card(painter: &egui::Painter, r: egui::Rect, p: &Pal) {
+    let cr = CornerRadius::same(CARD_RADIUS);
+    painter.add(
+        Shadow {
+            offset: [0, 6],
+            blur: 22,
+            spread: 0,
+            color: black(if p.dark { 90 } else { 26 }),
+        }
+        .as_shape(r, cr),
+    );
+    painter.rect(
+        r,
+        cr,
+        card_fill(p),
+        Stroke::new(1.0, card_edge(p)),
+        egui::StrokeKind::Inside,
+    );
+    card_highlight(painter, r, p);
+}
+
+/// The bright line along a card's top edge.
+pub fn card_highlight(painter: &egui::Painter, r: egui::Rect, p: &Pal) {
+    let inset = CARD_RADIUS as f32;
+    painter.hline(
+        (r.left() + inset)..=(r.right() - inset),
+        r.top() + 0.5,
+        Stroke::new(1.0, white(if p.dark { 34 } else { 235 })),
+    );
+}
+
+/// Frame for a card-shaped panel (pair with `card_highlight`).
+pub fn card_frame(p: &Pal) -> egui::Frame {
+    egui::Frame::new()
+        .fill(card_fill(p))
+        .stroke(Stroke::new(1.0, card_edge(p)))
+        .corner_radius(CornerRadius::same(CARD_RADIUS))
+        .shadow(Shadow {
+            offset: [0, 6],
+            blur: 22,
+            spread: 0,
+            color: black(if p.dark { 90 } else { 26 }),
+        })
+}
 /// Space between panels.
 pub const GAP: i8 = 6;
 
@@ -413,10 +540,10 @@ pub fn mono(size: f32) -> FontId {
 
 /// The faint edge of a content card on the backdrop.
 pub fn card_edge(p: &Pal) -> Color32 {
-    if p.dark {
-        Color32::from_white_alpha(14)
-    } else {
-        Color32::from_black_alpha(16)
+    match (p.dark, glass()) {
+        (true, _) => Color32::from_white_alpha(18),
+        (false, true) => Color32::from_white_alpha(150),
+        (false, false) => Color32::from_black_alpha(16),
     }
 }
 

@@ -1199,23 +1199,7 @@ impl App {
         let focus_rect = rects.get(self.tabs[a].focus).copied();
         for (i, r) in rects.into_iter().enumerate() {
             let focused = self.tabs[a].focus == i;
-            let corner = CornerRadius::same(theme::CARD_RADIUS);
-            ui.painter().add(
-                egui::epaint::Shadow {
-                    offset: [0, 2],
-                    blur: 10,
-                    spread: 0,
-                    color: Color32::from_black_alpha(if pal.dark { 50 } else { 14 }),
-                }
-                .as_shape(r, corner),
-            );
-            ui.painter().rect(
-                r,
-                corner,
-                pal.content,
-                egui::Stroke::new(1.0, theme::card_edge(&pal)),
-                egui::StrokeKind::Inside,
-            );
+            theme::paint_card(ui.painter(), r, &pal);
             // Dual pane: the focused pane's outline fades in.
             let f = fx::fade(ui.ctx(), fx::id(("pane-focus", i)), n > 1 && focused, 0.18);
             if f > 0.0 {
@@ -1807,6 +1791,14 @@ impl eframe::App for App {
                 }
             });
         }
+        // Glass look: the glowing backdrop (Mica replaces it on Windows 11).
+        theme::GLASS.store(
+            self.settings.glass || theme::mica(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        if self.settings.glass && !theme::mica() {
+            theme::paint_backdrop(&ctx, ctx.content_rect(), pal.dark);
+        }
         let g = theme::GAP;
         let card = egui::Frame::new()
             .fill(pal.chrome)
@@ -1824,14 +1816,15 @@ impl eframe::App for App {
         // One content layer: address row, then the command row (title on
         // the left, actions on the right), joined to the active tab above.
         egui::Panel::top("toolbar")
-            .frame(egui::Frame::new().inner_margin(egui::Margin {
-                left: 12,
-                right: 12,
-                top: 8,
-                bottom: 4,
-            }))
+            .frame(
+                theme::card_frame(&pal)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .outer_margin(m(10, 10, 4, 0)),
+            )
             .show_separator_line(false)
             .show(ui, |ui| {
+                let r = ui.max_rect().expand2(egui::vec2(12.0, 8.0));
+                theme::card_highlight(ui.painter(), r, &pal);
                 self.toolbar(ui);
                 ui.add_space(10.0);
                 self.command_row(ui);
@@ -1853,7 +1846,11 @@ impl eframe::App for App {
         let mut side = self.settings.show_sidebar;
         // The sidebar sits on the window backdrop (Mica on Windows 11).
         egui::Panel::left("sidebar")
-            .frame(egui::Frame::new().inner_margin(m(0, 0, 6, 0)))
+            .frame(
+                theme::card_frame(&pal)
+                    .inner_margin(m(2, 2, 8, 8))
+                    .outer_margin(m(10, 0, 8, 0)),
+            )
             .show_separator_line(false)
             .resizable(true)
             .default_size(self.settings.sidebar_width)
@@ -1866,18 +1863,13 @@ impl eframe::App for App {
         let mut open = self.settings.preview_open;
         {
             egui::Panel::right("preview")
-                .frame(
-                    egui::Frame::new()
-                        .fill(pal.content)
-                        .corner_radius(CornerRadius::same(theme::CARD_RADIUS))
-                        .stroke(egui::Stroke::new(1.0, theme::card_edge(&pal)))
-                        .outer_margin(m(8, 10, 6, 0)),
-                )
+                .frame(theme::card_frame(&pal).outer_margin(m(8, 10, 8, 0)))
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .size_range(220.0..=700.0)
                 .show_collapsible(ui, &mut open, |ui| {
+                    theme::card_highlight(ui.painter(), ui.max_rect(), &pal);
                     theme::panel_header(ui, Some(icons::Glyph::Preview), "Inspector", |_| {});
                     egui::Frame::new()
                         .inner_margin(egui::Margin::same(12))
@@ -1920,7 +1912,7 @@ impl eframe::App for App {
         // The files float as a rounded card below the top bar.
         let right = if self.settings.preview_open { 0 } else { 10 };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(m(2, right, 6, 0)))
+            .frame(egui::Frame::new().inner_margin(m(8, right, 8, 0)))
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);

@@ -355,10 +355,10 @@ cargo test
   selected there; you press Open. See [File dialogs](#file-dialogs).
 
 **Look and feel**
-- Mica look, dark and light: on Windows 11 the desktop's colours glow
-  softly through the sidebar, tabs and status bar (Windows' own Mica
-  backdrop; Settings › Appearance › Mica window background, applies at the
-  next start). The files, toolbar and Inspector sit on one content layer.
+- Glass look, dark and light: the toolbar, sidebar, files and Inspector
+  are separate frosted cards over a soft orange and graphite glow
+  (Settings › Appearance › Glass). On Windows 11 you can use Windows' own
+  Mica behind them instead (applies at the next start).
   Line icons throughout; the selection is a soft accent tint with an accent
   bar (and a gentle orange glow in dark mode).
 - **Selection bar**: select files and a floating bar slides up with Copy,
