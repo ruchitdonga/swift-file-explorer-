@@ -16,113 +16,6 @@ pub const SEMIBOLD: &str = "semibold";
 pub const RADIUS: u8 = 6;
 pub const CARD_RADIUS: u8 = 8;
 
-/// Windows draws Mica behind the window: leave the backdrop unpainted.
-pub static MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn mica() -> bool {
-    MICA.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Glass look on: translucent cards over the soft backdrop.
-pub static GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-pub fn glass() -> bool {
-    GLASS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// The window backdrop: the palette's backdrop colour, very slightly
-/// lighter towards the top-left.
-pub fn paint_backdrop(ctx: &egui::Context, rect: egui::Rect, dark: bool) {
-    // Quiet and neutral: the backdrop colour, a touch lighter at the top.
-    let base = palette(dark).gap;
-    let (warm, grey) = if dark {
-        (mix(base, rgb(0xFFFFFF), 0.03), base)
-    } else {
-        (mix(base, rgb(0xFFFFFF), 0.35), base)
-    };
-    // A small grid; each vertex coloured by how far along the diagonal it
-    // is, eased so each half keeps its tone and the middle is 50/50.
-    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
-    let (cols, rows) = (16u32, 10u32);
-    let diag = (rect.width() + rect.height()).max(1.0);
-    let mut mesh = egui::Mesh::default();
-    for j in 0..=rows {
-        for i in 0..=cols {
-            let off = egui::vec2(
-                rect.width() * i as f32 / cols as f32,
-                rect.height() * j as f32 / rows as f32,
-            );
-            let t = ease((off.x + off.y) / diag);
-            mesh.colored_vertex(rect.min + off, mix(warm, grey, t));
-        }
-    }
-    let w = cols + 1;
-    for j in 0..rows {
-        for i in 0..cols {
-            let a = j * w + i;
-            mesh.add_triangle(a, a + 1, a + w);
-            mesh.add_triangle(a + 1, a + w + 1, a + w);
-        }
-    }
-    ctx.layer_painter(egui::LayerId::background()).add(mesh);
-}
-
-/// A card's fill: translucent in the glass look.
-pub fn card_fill(p: &Pal) -> Color32 {
-    if glass() {
-        p.content.gamma_multiply(if p.dark { 0.62 } else { 0.56 })
-    } else {
-        p.content
-    }
-}
-
-/// A floating card: soft shadow, (glass) fill, a faint edge and a bright
-/// top edge like light catching glass.
-/// A floating card with chosen corners (a card may join another one):
-/// (glass) fill, a faint edge and a bright top edge.
-pub fn paint_card_corners(painter: &egui::Painter, r: egui::Rect, p: &Pal, cr: CornerRadius) {
-    painter.rect(
-        r,
-        cr,
-        card_fill(p),
-        Stroke::new(1.0, card_edge(p)),
-        egui::StrokeKind::Inside,
-    );
-    card_highlight(painter, r, p);
-}
-
-/// Light on glass: a sheen fading down from a card's top, and a bright
-/// line along its top edge.
-pub fn card_highlight(painter: &egui::Painter, r: egui::Rect, p: &Pal) {
-    let inset = CARD_RADIUS as f32;
-    if glass() {
-        let top = white(if p.dark { 16 } else { 90 });
-        let mid = white(if p.dark { 10 } else { 55 });
-        let h = (r.height() * 0.5).min(90.0);
-        let mut m = egui::Mesh::default();
-        let rows = [
-            (r.top() + 1.0, inset, top),
-            (r.top() + inset, 0.0, mid),
-            (r.top() + h, 0.0, Color32::TRANSPARENT),
-        ];
-        for (y, dx, c) in rows {
-            m.colored_vertex(egui::pos2(r.left() + 1.0 + dx, y), c);
-            m.colored_vertex(egui::pos2(r.right() - 1.0 - dx, y), c);
-        }
-        for k in 0..2u32 {
-            let a = k * 2;
-            m.add_triangle(a, a + 1, a + 2);
-            m.add_triangle(a + 1, a + 3, a + 2);
-        }
-        painter.add(m);
-    }
-    painter.hline(
-        (r.left() + inset)..=(r.right() - inset),
-        r.top() + 0.5,
-        Stroke::new(1.0, white(if p.dark { 34 } else { 235 })),
-    );
-}
-
 /// Space between panels.
 pub const GAP: i8 = 6;
 
@@ -212,60 +105,60 @@ pub fn palette(dark: bool) -> Pal {
             rgb(0xFFFFFF)
         };
         // A soft tint of the accent (text stays normal on it).
-        p.selected = mix(p.content, c, if dark { 0.26 } else { 0.2 });
-        p.selected_hover = mix(p.content, c, if dark { 0.33 } else { 0.27 });
+        p.selected = mix(p.content, c, if dark { 0.12 } else { 0.16 });
+        p.selected_hover = mix(p.content, c, if dark { 0.17 } else { 0.22 });
     }
     p
 }
 
 fn base_palette(dark: bool) -> Pal {
-    // "Mica": a warm, quiet backdrop (Windows 11's Mica shows through it
-    // where available), one content layer for files, and the orange accent
-    // used for focus and selection only.
+    // Dark: "Graphite", a crisp pro-tool look (top bars darkest, sidebar and
+    // Inspector a step up, files lightest), 1 px lines, orange for focus.
+    // Light: "Clean", Windows 11 whites with warm greys.
     if dark {
         Pal {
             dark,
-            chrome: rgb(0x2A2A2D),
-            content: rgb(0x2C2D30),
-            gap: rgb(0x1F1F21),
-            card_stroke: rgb(0x3A3B3F),
-            field: rgb(0x323336),
-            field_hover: rgb(0x38393C),
-            field_stroke: rgb(0x3A3B3F),
-            button: rgb(0x36373A),
-            text: rgb(0xE8E8E5),
-            text2: rgb(0xA9AAAD),
+            chrome: rgb(0x1B1C1E),
+            content: rgb(0x1F2023),
+            gap: rgb(0x18191B),
+            card_stroke: rgb(0x2E2F33),
+            field: rgb(0x1F2023),
+            field_hover: rgb(0x25262A),
+            field_stroke: rgb(0x2E2F33),
+            button: rgb(0x26272A),
+            text: rgb(0xE6E6E3),
+            text2: rgb(0xB4B5B8),
             text3: rgb(0x8F9093),
             accent: rgb(0xFF8A1F),
             on_accent: rgb(0x18191B),
-            hover: white(12),
-            pressed: white(6),
-            selected: rgb(0x47331F),
-            selected_hover: rgb(0x523B23),
-            divider: rgb(0x38393C),
+            hover: white(10),
+            pressed: white(5),
+            selected: rgb(0x2B241D),
+            selected_hover: rgb(0x332A21),
+            divider: rgb(0x2A2B2F),
             danger: rgb(0xFF6B6B),
         }
     } else {
         Pal {
             dark,
-            chrome: rgb(0xF6F3EF),
-            content: rgb(0xFBFAF8),
-            gap: rgb(0xEDE7E0),
-            card_stroke: rgb(0xDCD7D1),
+            chrome: rgb(0xF8F7F5),
+            content: rgb(0xFFFFFF),
+            gap: rgb(0xF3F1EE),
+            card_stroke: rgb(0xE3E0DB),
             field: rgb(0xFFFFFF),
             field_hover: rgb(0xFFFFFF),
-            field_stroke: rgb(0xD6D1CB),
+            field_stroke: rgb(0xE0DDD8),
             button: rgb(0xFFFFFF),
             text: rgb(0x1E1F21),
             text2: rgb(0x4A4B4F),
-            text3: rgb(0x606165),
+            text3: rgb(0x6B6C70),
             accent: rgb(0xF07A0C),
             on_accent: rgb(0x18191B),
-            hover: black(10),
-            pressed: black(18),
-            selected: rgb(0xF9DEC5),
-            selected_hover: rgb(0xF7D3B1),
-            divider: rgb(0xE7E2DC),
+            hover: black(9),
+            pressed: black(16),
+            selected: rgb(0xFDE9D6),
+            selected_hover: rgb(0xFBDFC4),
+            divider: rgb(0xECEAE6),
             danger: rgb(0xC42B1C),
         }
     }
@@ -508,13 +401,9 @@ pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
-/// The faint edge of a content card on the backdrop.
+/// The faint edge of a field or card.
 pub fn card_edge(p: &Pal) -> Color32 {
-    match (p.dark, glass()) {
-        (true, _) => Color32::from_white_alpha(18),
-        (false, true) => Color32::from_white_alpha(150),
-        (false, false) => Color32::from_black_alpha(16),
-    }
+    p.field_stroke
 }
 
 /// A text field's box, Windows 11 style: a light outline, a slightly

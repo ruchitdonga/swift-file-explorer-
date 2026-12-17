@@ -4,6 +4,7 @@ use super::icons::Glyph;
 use super::pane::Location;
 use super::theme;
 use super::{Action, App, Msg};
+use crate::settings::ViewMode;
 use eframe::egui::{self, Color32, CornerRadius, Key, Modifiers, Rect, RichText, Ui, vec2};
 
 pub const PATH_ID: &str = "pathbar";
@@ -183,21 +184,31 @@ impl App {
             if let Some(t) = sel_rect {
                 let x = super::fx::glide(ui.ctx(), super::fx::id("tab-x"), t.left(), 0.22);
                 let w = super::fx::glide(ui.ctx(), super::fx::id("tab-w"), t.width(), 0.22);
-                // A raised pill that slides to the active tab.
+                // A pill with an accent line along its bottom; both slide
+                // to the active tab.
                 let r =
                     Rect::from_min_size(egui::pos2(x, t.top() + 2.0), vec2(w, t.height() - 4.0));
+                let line = Rect::from_min_max(
+                    egui::pos2(r.left() + 8.0, r.bottom() - 2.0),
+                    egui::pos2(r.right() - 8.0, r.bottom()),
+                );
+                let border = if pal.dark {
+                    egui::Stroke::NONE
+                } else {
+                    egui::Stroke::new(1.0, pal.field_stroke)
+                };
                 ui.painter().set(
                     active_bg,
                     egui::Shape::Vec(vec![
-                        egui::epaint::Shadow {
-                            offset: [0, 1],
-                            blur: 6,
-                            spread: 0,
-                            color: Color32::from_black_alpha(if pal.dark { 70 } else { 22 }),
-                        }
-                        .as_shape(r, CornerRadius::same(8))
+                        egui::epaint::RectShape::new(
+                            r,
+                            CornerRadius::same(7),
+                            pal.button,
+                            border,
+                            egui::StrokeKind::Inside,
+                        )
                         .into(),
-                        egui::epaint::RectShape::filled(r, CornerRadius::same(8), pal.content)
+                        egui::epaint::RectShape::filled(line, CornerRadius::same(1), pal.accent)
                             .into(),
                     ]),
                 );
@@ -361,6 +372,7 @@ impl App {
     /// command row).
     fn pane_toggles(&mut self, ui: &mut Ui) {
         let pal = theme::pal(ui);
+        // Right to left: Settings, dual pane, Inspector, then the views.
         if boxed_toggle(ui, &pal, Glyph::Settings, self.settings_ui.open, "Settings").clicked() {
             self.settings_ui.open = !self.settings_ui.open;
         }
@@ -378,6 +390,19 @@ impl App {
         .clicked()
         {
             self.toggle_preview();
+        }
+        ui.add_space(8.0);
+        let view = self.pane().view;
+        if let Some(v) = view_switch(
+            ui,
+            &pal,
+            [
+                (Glyph::Grid, view == ViewMode::Grid, "Grid"),
+                (Glyph::List, view == ViewMode::List, "List"),
+                (Glyph::Details, view == ViewMode::Details, "Details"),
+            ],
+        ) {
+            self.set_view([ViewMode::Grid, ViewMode::List, ViewMode::Details][v]);
         }
     }
 
@@ -630,8 +655,20 @@ impl App {
         let mut edit = false;
         let (rect, bg) =
             ui.allocate_exact_size(vec2(ui.available_width(), 34.0), egui::Sense::click());
-        // Solid, with the accent underline (the Windows 11 address bar).
-        theme::paint_field(ui, rect, bg.hovered(), true, egui::Id::unique("pathbar"));
+        // Clickable path pieces on the bar itself; a soft box on hover.
+        let hov = super::fx::fade(
+            ui.ctx(),
+            egui::Id::unique("pathbar-hov"),
+            bg.hovered(),
+            0.12,
+        );
+        if hov > 0.0 {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(theme::RADIUS + 1),
+                pal.hover.gamma_multiply(hov),
+            );
+        }
         let mut inner = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(vec2(8.0, 2.0)))
@@ -666,13 +703,22 @@ impl App {
                         chevron(ui, &pal);
                     }
                     let text = RichText::new(shown[i - skip].as_str())
-                        .font(egui::FontId::proportional(13.0))
+                        .font(if i == last {
+                            theme::semibold(13.0)
+                        } else {
+                            egui::FontId::proportional(13.0)
+                        })
                         .color(if i == last { pal.text } else { pal.text3 });
-                    let b = ui.add(
+                    // The current folder is a small pill.
+                    let btn = if i == last {
                         egui::Button::new(text)
-                            .frame(false)
-                            .min_size(vec2(0.0, 24.0)),
-                    );
+                            .fill(pal.button)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(theme::RADIUS)
+                    } else {
+                        egui::Button::new(text).frame(false)
+                    };
+                    let b = ui.add(btn.min_size(vec2(0.0, 26.0)));
                     b.context_menu(|ui| {
                         if address_menu(ui, &crate::fs::paths::display(path)) {
                             edit = true;
@@ -1064,6 +1110,67 @@ fn boxed_toggle(ui: &mut Ui, pal: &theme::Pal, g: Glyph, on: bool, tip: &str) ->
     flat_icon(ui, pal, g, true, on, tip, ("toggle", tip))
 }
 
+/// Three view icons in a bordered group; a raised thumb slides to the
+/// active one. Laid out right to left (items in that order).
+fn view_switch(ui: &mut Ui, pal: &theme::Pal, items: [(Glyph, bool, &str); 3]) -> Option<usize> {
+    let cell = vec2(30.0, 26.0);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(cell.x * 3.0 + 6.0, cell.y + 6.0), egui::Sense::hover());
+    let p = ui.painter().clone();
+    p.rect(
+        rect,
+        CornerRadius::same(theme::RADIUS + 1),
+        pal.field,
+        egui::Stroke::new(1.0, pal.field_stroke),
+        egui::StrokeKind::Inside,
+    );
+    // Visual order left to right: Details, List, Grid.
+    let cells: Vec<Rect> = (0..3)
+        .map(|k| Rect::from_min_size(rect.min + vec2(3.0 + cell.x * k as f32, 3.0), cell))
+        .collect();
+    let order = [2usize, 1, 0];
+    let mut clicked = None;
+    if let Some(k) = order.iter().position(|&i| items[i].1) {
+        let x = super::fx::glide(
+            ui.ctx(),
+            ui.scope_id().with("viewthumb"),
+            cells[k].left(),
+            0.18,
+        );
+        p.rect_filled(
+            Rect::from_min_size(egui::pos2(x, cells[k].top()), cell),
+            CornerRadius::same(theme::RADIUS - 1),
+            if pal.dark { pal.button } else { pal.selected },
+        );
+    }
+    for (k, &i) in order.iter().enumerate() {
+        let (g, on, tip) = items[i];
+        let resp = ui
+            .interact(
+                cells[k],
+                ui.scope_id().with(("view", k)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(tip);
+        super::icons::glyph(
+            &p,
+            Rect::from_center_size(cells[k].center(), vec2(14.0, 14.0)),
+            g,
+            if on {
+                pal.accent
+            } else if resp.hovered() {
+                pal.text
+            } else {
+                pal.text3
+            },
+        );
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
 /// The command bar's main button: "+ New", filled with the accent.
 fn new_button(ui: &mut Ui, pal: &theme::Pal, enabled: bool) -> egui::Response {
     let font = theme::semibold(13.0);
@@ -1158,8 +1265,8 @@ fn strip_button(
             .size()
             .x
     };
-    // Text only (like Explorer); the icon shows when narrow or unlabeled.
-    let icon = compact || text.is_empty();
+    // Icon and label (icon only when narrow).
+    let icon = true;
     let w = 10.0 + if icon { 13.0 + 6.0 } else { 0.0 } + tw + if menu { 14.0 } else { 0.0 } + 10.0;
     let sense = if enabled {
         egui::Sense::click()

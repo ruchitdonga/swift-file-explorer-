@@ -238,10 +238,6 @@ pub struct Settings {
     pub default_file_manager: bool,
     /// UI motion (fades, slides). Off = everything snaps.
     pub animations: bool,
-    /// Windows 11: Mica window backdrop (applies at the next start).
-    pub mica: bool,
-    /// Glass look: soft glowing backdrop, translucent cards.
-    pub glass: bool,
     /// Floating bar with actions for the selection.
     pub selection_bar: bool,
     /// Whole-drive search through the NTFS index (Windows, administrator).
@@ -349,8 +345,6 @@ impl Default for Settings {
             gdrive: GDriveSettings::default(),
             default_file_manager: false,
             animations: true,
-            mica: false,
-            glass: true,
             selection_bar: true,
             instant_search: false,
             queue_transfers: true,

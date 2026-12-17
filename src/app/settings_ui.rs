@@ -413,31 +413,6 @@ impl App {
                     dirty |= switch(ui, &mut s.selection_bar).changed();
                 },
             );
-            rule(ui);
-            row(
-                ui,
-                "Glass",
-                Some(
-                    "Frosted, see-through panels over a soft orange glow. Off = plain solid panels.",
-                ),
-                |ui| {
-                    dirty |= switch(ui, &mut s.glass).changed();
-                },
-            );
-            if cfg!(windows) {
-                rule(ui);
-                row(
-                    ui,
-                    "Use Windows' Mica instead",
-                    Some(
-                        "Windows 11: your desktop's colours show behind the glass panels in \
-                         place of Swift's glow. Takes effect the next time Swift starts.",
-                    ),
-                    |ui| {
-                        dirty |= switch(ui, &mut s.mica).changed();
-                    },
-                );
-            }
         });
         if dirty {
             self.settings_dirty = true;

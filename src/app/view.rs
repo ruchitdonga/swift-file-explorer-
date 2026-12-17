@@ -203,7 +203,6 @@ fn header(
     let p = ui.painter_at(rect);
     let vis = ui.visuals();
     let pal = super::theme::pal(ui);
-    let text_col = pal.text2;
     let line = Stroke::new(1.0, pal.divider);
     p.line_segment(
         [
@@ -220,7 +219,8 @@ fn header(
         ],
         Stroke::new(1.0, pal.divider),
     );
-    let font = FontId::proportional(12.5);
+    let font = super::theme::semibold(11.0);
+    let text_col = pal.text3;
     for (i, &(col, x0, x1)) in cols.iter().enumerate() {
         let r = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
         let id = ui.scope_id().with(("col", pane.id, i));
@@ -233,7 +233,7 @@ fn header(
         paint_text(
             &p,
             r.shrink2(vec2(8.0, 0.0)),
-            col_title(col, cx.recycle),
+            &col_title(col, cx.recycle).to_uppercase(),
             font.clone(),
             text_col,
             right,
@@ -1280,7 +1280,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 let rect = rect.translate(vec2(0.0, dy));
                 let selected = pane.sel.contains(i);
                 let pal = super::theme::pal(ui);
-                let r8 = CornerRadius::same(8);
+                let r8 = CornerRadius::same(12);
                 let hov = super::fx::fade(
                     ui.ctx(),
                     ui.scope_id().with(("cellhov", pane.id, i)),
@@ -1315,6 +1315,13 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 );
                 if sel_t > 0.0 {
                     paint_selection(&p, ui, rect, r8, sel_t, resp.hovered(), focused);
+                    // Grid: an accent ring around the selected tile.
+                    p.rect_stroke(
+                        rect,
+                        r8,
+                        Stroke::new(2.0, pal.accent.gamma_multiply(sel_t)),
+                        StrokeKind::Inside,
+                    );
                 }
                 if !selected && hov > 0.0 {
                     p.rect_filled(rect, r8, pal.hover.gamma_multiply(hov * 0.6));
@@ -1353,6 +1360,21 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 let icon = Rect::from_min_size(
                     pos2(rect.center().x - icon_px() / 2.0, rect.top() + 6.0),
                     vec2(icon_px(), icon_px()),
+                );
+                // A soft tile tinted with the file type's colour behind the
+                // icon (thumbnails cover it).
+                let tile = Rect::from_min_max(
+                    pos2(rect.left() + 8.0, rect.top() + 6.0),
+                    pos2(rect.right() - 8.0, icon.bottom()),
+                );
+                p.rect_filled(
+                    tile,
+                    CornerRadius::same(10),
+                    super::theme::mix(
+                        pal.content,
+                        type_color(e),
+                        if pal.dark { 0.1 } else { 0.08 },
+                    ),
                 );
                 if !(cx.draw_icon)(&p, icon, pane, i, true) {
                     icons::entry(

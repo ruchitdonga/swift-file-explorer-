@@ -202,12 +202,6 @@ fn run_ui(
             width: 64,
             height: 64,
         }));
-    // Windows 11: a see-through window so Windows' Mica backdrop shows.
-    #[cfg(windows)]
-    if settings.mica && pick.is_none() && platform::windows::mica::supported() {
-        viewport = viewport.with_transparent(true);
-        app::theme_set_mica(true);
-    }
     if pick.is_some() {
         // Started by the browser, which may keep the foreground: show above
         // it at first (lowered again after the first frames).

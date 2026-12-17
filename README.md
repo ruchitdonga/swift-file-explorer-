@@ -355,12 +355,13 @@ cargo test
   selected there; you press Open. See [File dialogs](#file-dialogs).
 
 **Look and feel**
-- Glass look, dark and light: the files and the Inspector share one
-  frosted card on a quiet backdrop, with the toolbar and sidebar on the
-  backdrop itself (Settings › Appearance › Glass). On Windows 11 you can use Windows' own
-  Mica behind them instead (applies at the next start).
-  Line icons throughout; the selection is a soft accent tint with an accent
-  bar (and a gentle orange glow in dark mode).
+- Look: "Graphite" in dark mode (a crisp pro-tool style: flat, full-height
+  panels split by 1 px lines, the folder path as clickable pieces with the
+  current folder as a pill, small uppercase labels, an orange bar on the
+  selected row) and "Clean" in light mode (Windows 11 whites). Sidebar
+  places sit on coloured icon tiles; Grid view shows soft tinted tiles that
+  lift on hover, with an orange ring for the selection. Line icons
+  throughout.
 - **Selection bar**: select files and a floating bar slides up with Copy,
   Cut, Rename, Convert and Delete (to the Recycle Bin). Off in Settings ›
   Appearance.
