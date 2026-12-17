@@ -264,6 +264,47 @@ fn libreoffice_save(src: &Path, out: &Path, fmt: &str, ctx: &Ctx) -> Result<()> 
     Ok(())
 }
 
+/// PDF -> DOCX: Word opens PDFs as editable documents; LibreOffice needs
+/// its Writer PDF import.
+pub fn pdf_to_docx(src: &Path, ctx: &Ctx) -> Result<Vec<PathBuf>> {
+    let out = Output::next_to(src, "docx");
+    ctx.report(0.1, &format!("{} → DOCX", src.display()));
+    if has_app("Word.Application") {
+        office_save("word", src, &out.tmp, 16, ctx)?;
+    } else {
+        let exe = soffice().ok_or_else(|| {
+            Error::Msg("PDF to DOCX needs Microsoft Word or LibreOffice installed".into())
+        })?;
+        let dir = std::env::temp_dir().join(format!("swift-lo-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut cmd = Command::new(exe);
+        cmd.args([
+            "--headless",
+            "--infilter=writer_pdf_import",
+            "--convert-to",
+            "docx:MS Word 2007 XML",
+            "--outdir",
+        ])
+        .arg(&dir)
+        .arg(std::path::absolute(src)?);
+        let r = run(cmd, ctx);
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let made = dir.join(format!("{stem}.docx"));
+        let moved = if r.is_ok() && made.exists() {
+            std::fs::rename(&made, &out.tmp).or_else(|_| std::fs::copy(&made, &out.tmp).map(|_| ()))
+        } else {
+            Ok(())
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        r?;
+        moved?;
+    }
+    Ok(vec![out.commit()?])
+}
+
 fn utf16_to_utf8(path: &Path) -> Result<()> {
     let text = super::media::read_text(&std::fs::read(path)?);
     std::fs::write(path, text)?;
@@ -468,6 +509,20 @@ mod tests {
                 .unwrap()
                 .starts_with(b"%PDF")
         );
+        // A real-world PDF (embedded subset fonts) through Swift's PDF engine.
+        let t = super::super::pdf::convert(&[d.join("note.pdf")], "txt", &ctx).unwrap();
+        let text = std::fs::read_to_string(&t[0]).unwrap();
+        assert!(text.contains("Swift dial test"), "{text:?}");
+        let png = super::super::pdf::convert(&[d.join("note.pdf")], "png", &ctx).unwrap();
+        assert!(
+            image::open(&png[0])
+                .unwrap()
+                .to_luma8()
+                .pixels()
+                .any(|p| p[0] < 100)
+        );
+        let docx = super::super::pdf::convert(&[d.join("note.pdf")], "docx", &ctx).unwrap();
+        assert!(std::fs::metadata(&docx[0]).unwrap().len() > 1000);
         let out = convert(&[d.join("sheet.xlsx")], "json", &ctx).unwrap();
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&out[0]).unwrap()).unwrap();

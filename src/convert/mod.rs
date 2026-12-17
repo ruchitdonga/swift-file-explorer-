@@ -15,6 +15,7 @@ pub mod files;
 pub mod image;
 pub mod media;
 pub mod office;
+pub mod pdf;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -191,6 +192,13 @@ pub fn available(kind: &str, item: &str) -> bool {
                 | "audio:normalize"
                 | "audio:mono"
                 | "audio:stereo"
+                | "pdf:merge"
+                | "pdf:split"
+                | "pdf:rotate"
+                | "pdf:delete"
+                | "pdf:compress"
+                | "pdf:lock"
+                | "pdf:unlock"
                 | "archive:extract"
                 | "folder:zip"
                 | "folder:7z"
@@ -204,7 +212,11 @@ pub fn available(kind: &str, item: &str) -> bool {
         return true; // Swift's own archives
     }
     match kind {
-        "image" => matches!(item, "png" | "jpg" | "webp" | "gif" | "bmp" | "ico"),
+        "image" => {
+            matches!(item, "png" | "jpg" | "webp" | "gif" | "bmp" | "ico" | "pdf")
+                || (matches!(item, "avif" | "tiff") && ffmpeg::exe().is_some())
+        }
+        "pdf" => matches!(item, "png" | "jpg" | "svg" | "txt" | "cbz" | "docx"),
         "video" | "audio" | "subtitle" => true, // ffmpeg makes every listed format
         "data" => item != "tar.gz",
         // The office suite on the PC (Microsoft Office or LibreOffice).
@@ -426,6 +438,7 @@ pub fn run(paths: &[PathBuf], item: &str, params: &Params, ctx: &Ctx) -> Result<
         return match kind {
             "image" => image::tool(paths, item, params, ctx),
             "video" | "audio" => media::tool(paths, item, params, ctx),
+            "pdf" => pdf::tool(paths, item, params, ctx),
             "file" | "any" => files::tool(paths, item, params, ctx),
             _ => Err(Error::Msg(format!(
                 "{} runs in Swift's own file operations",
@@ -440,7 +453,9 @@ pub fn run(paths: &[PathBuf], item: &str, params: &Params, ctx: &Ctx) -> Result<
         )));
     }
     match kind_of_all(paths) {
+        "image" if item == "pdf" => pdf::images_to_pdf(paths, ctx),
         "image" => image::convert(paths, item, ctx),
+        "pdf" => pdf::convert(paths, item, ctx),
         "video" | "audio" => media::convert(paths, item, ctx),
         "subtitle" => media::convert_subs(paths, item, ctx),
         "data" => data::convert(paths, item, ctx),
@@ -694,7 +709,11 @@ mod tests {
         usage.insert("webp".to_string(), 3);
         let items = dial_items(&[p("a.png")], false, &usage);
         assert_eq!(items[0], "webp");
-        assert!(!items.contains(&"avif"), "not available yet");
+        assert_eq!(
+            items.contains(&"avif"),
+            ffmpeg::exe().is_some(),
+            "avif needs ffmpeg"
+        );
     }
 
     #[test]

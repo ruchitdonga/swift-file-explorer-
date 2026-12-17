@@ -185,7 +185,8 @@ impl App {
             self.file_op(paths, item);
             return None;
         }
-        if convert::tool(item).is_some_and(|t| t.window) {
+        // Unlock asks for the password first (Shiftdial asks on its card).
+        if convert::tool(item).is_some_and(|t| t.window) || item == "pdf:unlock" {
             let duration = if item.starts_with("video:") || item.starts_with("audio:") {
                 paths
                     .first()
@@ -633,6 +634,12 @@ fn default_params(item: &str, duration: Option<f64>) -> Params {
         "video:speed" => set("factor", "2".into()),
         "video:scale" => set("height", "720".into()),
         "video:frame" => set("time", format!("{:.1}", duration.map_or(0.0, |d| d / 2.0))),
+        "pdf:rotate" => {
+            set("angle", "90".into());
+            set("pages", String::new());
+        }
+        "pdf:delete" => set("pages", String::new()),
+        "pdf:lock" | "pdf:unlock" => set("password", String::new()),
         "video:compress" => {
             set("mode", "crf".into());
             set("crf", "28".into());
@@ -740,6 +747,34 @@ fn tool_fields(ui: &mut Ui, w: &mut ToolWin) {
             ],
         ),
         "video:frame" => field(ui, p, "time", "At (s)"),
+        "pdf:rotate" => {
+            choice(
+                ui,
+                p,
+                "angle",
+                &[("90", "Right"), ("270", "Left"), ("180", "180°")],
+            );
+            field(ui, p, "pages", "Pages (empty = all)");
+            ui.weak("e.g. 1-3, 5, 8-");
+        }
+        "pdf:delete" => {
+            field(ui, p, "pages", "Pages to delete");
+            ui.weak("e.g. 1-3, 5, 8-");
+        }
+        "pdf:lock" | "pdf:unlock" => {
+            ui.horizontal(|ui| {
+                ui.label("Password");
+                let v = p.entry("password".into()).or_default();
+                ui.add(
+                    egui::TextEdit::singleline(v)
+                        .password(true)
+                        .desired_width(160.0),
+                );
+            });
+            if w.item == "pdf:lock" {
+                ui.weak("AES-256. The same password opens and edits it.");
+            }
+        }
         "video:compress" => {
             choice(
                 ui,

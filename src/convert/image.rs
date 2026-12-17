@@ -1,6 +1,9 @@
 //! Images (ported from Shiftdial's image.py; Pillow -> the image crate).
-//! Reads PNG, JPG, WEBP, GIF, BMP, ICO; writes PNG, JPG, WEBP (lossless),
-//! GIF, BMP, ICO. EXIF rotation is applied on load.
+//! The image crate reads PNG, JPG, WEBP, GIF, BMP, ICO and writes PNG, JPG,
+//! GIF, BMP, ICO. ffmpeg (already needed for video) reads HEIC, AVIF, TIFF,
+//! TGA, PSD, QOI, DDS, JPEG 2000 and writes AVIF, TIFF and lossy WEBP.
+//! Camera RAW: the full-size JPEG most cameras embed. EXIF rotation is
+//! applied on load.
 
 use super::{Ctx, Error, Output, Params, Result, num};
 use image::codecs::jpeg::JpegEncoder;
@@ -9,7 +12,9 @@ use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, RgbaImage};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
-const WRITABLE: [&str; 6] = ["png", "jpg", "webp", "gif", "bmp", "ico"];
+const WRITABLE: [&str; 8] = ["png", "jpg", "webp", "gif", "bmp", "ico", "avif", "tiff"];
+/// Written by ffmpeg.
+const VIA_FFMPEG: [&str; 2] = ["avif", "tiff"];
 const JPEG_QUALITY: u8 = 92;
 
 fn name_of(p: &Path) -> String {
@@ -20,6 +25,19 @@ fn name_of(p: &Path) -> String {
 
 /// Open, apply EXIF rotation. First frame only.
 pub fn load(src: &Path) -> Result<DynamicImage> {
+    let ext = super::ext_of(src);
+    if super::CAMERA_RAW.split(' ').any(|r| r == ext) {
+        return raw_preview(&std::fs::read(src)?)
+            .ok_or_else(|| Error::Msg(format!("{} has no preview Swift can read", name_of(src))));
+    }
+    match load_native(src) {
+        Ok(im) => Ok(im),
+        // Formats the image crate doesn't read here: ffmpeg does.
+        Err(e) => ffmpeg_decode(src).map_err(|_| e),
+    }
+}
+
+fn load_native(src: &Path) -> Result<DynamicImage> {
     let bad = |e: image::ImageError| Error::Msg(format!("Can't read {}: {e}", name_of(src)));
     let mut dec = ImageReader::open(src)?
         .with_guessed_format()?
@@ -29,6 +47,134 @@ pub fn load(src: &Path) -> Result<DynamicImage> {
     let mut im = DynamicImage::from_decoder(dec).map_err(bad)?;
     im.apply_orientation(orientation);
     Ok(im)
+}
+
+/// The first frame as decoded by ffmpeg (PNG through a pipe).
+fn ffmpeg_decode(src: &Path) -> Result<DynamicImage> {
+    let exe = super::ffmpeg::exe().ok_or("ffmpeg isn't installed")?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i"])
+        .arg(src)
+        .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output()?;
+    if out.stdout.is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(Error::Msg(format!(
+            "Can't read {}: {}",
+            name_of(src),
+            err.lines().last().unwrap_or("unknown format")
+        )));
+    }
+    image::load_from_memory_with_format(&out.stdout, image::ImageFormat::Png)
+        .map_err(|e| Error::Msg(format!("Can't read {}: {e}", name_of(src))))
+}
+
+/// Camera RAW: the largest JPEG embedded in the file (most cameras store a
+/// full-size preview next to the sensor data).
+pub fn raw_preview(data: &[u8]) -> Option<DynamicImage> {
+    let mut best: Option<DynamicImage> = None;
+    let mut tries = 0;
+    let mut i = 0;
+    while i + 3 < data.len() && tries < 64 {
+        if data[i] == 0xFF && data[i + 1] == 0xD8 && data[i + 2] == 0xFF {
+            tries += 1;
+            if let Ok(im) =
+                image::load_from_memory_with_format(&data[i..], image::ImageFormat::Jpeg)
+                && best
+                    .as_ref()
+                    .is_none_or(|b| im.width() * im.height() > b.width() * b.height())
+            {
+                best = Some(im);
+            }
+        }
+        i += 1;
+    }
+    best
+}
+
+/// AVIF, TIFF and lossy WEBP through ffmpeg (via a temporary PNG).
+fn ffmpeg_encode(im: &DynamicImage, path: &Path, ext: &str, quality: Option<u8>) -> Result<()> {
+    let exe = super::ffmpeg::exe().ok_or("ffmpeg isn't installed")?;
+    let tmp = path.with_extension("swift-in.png");
+    im.to_rgba8()
+        .save_with_format(&tmp, image::ImageFormat::Png)
+        .map_err(|e| Error::Msg(e.to_string()))?;
+    let alpha = im.color().has_alpha();
+    let q = quality.unwrap_or(match ext {
+        "avif" => 80,
+        _ => 90,
+    }) as u32;
+    let args: Vec<String> = match ext {
+        "avif" => {
+            let crf = ((100 - q.min(100)) as f32 * 0.63).round() as u32;
+            [
+                "-c:v",
+                "libaom-av1",
+                "-still-picture",
+                "1",
+                "-crf",
+                &crf.to_string(),
+                "-cpu-used",
+                "6",
+                "-pix_fmt",
+                if alpha { "yuva420p" } else { "yuv420p" },
+                "-f",
+                "avif",
+            ]
+            .map(String::from)
+            .to_vec()
+        }
+        "webp" => [
+            "-c:v",
+            "libwebp",
+            "-quality",
+            &q.to_string(),
+            "-compression_level",
+            "4",
+            "-f",
+            "webp",
+        ]
+        .map(String::from)
+        .to_vec(),
+        _ => [
+            "-c:v",
+            "tiff",
+            "-compression_algo",
+            "deflate",
+            "-f",
+            "image2",
+        ]
+        .map(String::from)
+        .to_vec(),
+    };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
+        .arg(&tmp)
+        .args(["-frames:v", "1"])
+        .args(&args)
+        .arg(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output();
+    let _ = std::fs::remove_file(&tmp);
+    let out = out?;
+    if !out.status.success() || !path.exists() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(Error::Msg(format!(
+            "Can't save {}: {}",
+            ext.to_ascii_uppercase(),
+            err.lines().last().unwrap_or("ffmpeg failed")
+        )));
+    }
+    Ok(())
 }
 
 /// Transparency onto white, for formats without alpha.
@@ -50,10 +196,10 @@ fn flatten(im: &DynamicImage) -> DynamicImage {
 /// Tools keep the format when Swift can write it; others become JPG.
 fn same_ext(src: &Path) -> String {
     let e = super::ext_of(src);
-    let e = if e == "jpeg" || e == "jfif" {
-        "jpg".to_string()
-    } else {
-        e
+    let e = match e.as_str() {
+        "jpeg" | "jfif" => "jpg".to_string(),
+        "tif" => "tiff".to_string(),
+        _ => e,
     };
     if WRITABLE.contains(&e.as_str()) {
         e
@@ -63,6 +209,17 @@ fn same_ext(src: &Path) -> String {
 }
 
 fn save(im: &DynamicImage, path: &Path, ext: &str, quality: Option<u8>) -> Result<()> {
+    if VIA_FFMPEG.contains(&ext) {
+        return ffmpeg_encode(im, path, ext, quality);
+    }
+    // WEBP: lossy at Shiftdial's quality through ffmpeg when it can; the
+    // image crate's lossless encoder otherwise.
+    if ext == "webp"
+        && super::ffmpeg::exe().is_some()
+        && ffmpeg_encode(im, path, "webp", quality).is_ok()
+    {
+        return Ok(());
+    }
     let enc_err = |e: image::ImageError| Error::Msg(format!("Can't save {ext}: {e}"));
     let mut w = BufWriter::new(std::fs::File::create(path)?);
     match ext {
@@ -250,20 +407,19 @@ pub fn tool(paths: &[PathBuf], id: &str, p: &Params, ctx: &Ctx) -> Result<Vec<Pa
             )
         }
         "image:compress" => {
-            // JPG at `quality`; PNG re-packed at the best compression;
-            // everything else (WEBP included, for now) becomes JPG.
+            // JPG, WEBP and AVIF at `quality`; PNG re-packed at the best
+            // compression; other formats become JPG.
             let q = num(p, "quality", 75.0).clamp(1.0, 100.0) as u8;
+            let ffmpeg = super::ffmpeg::exe().is_some();
             each(
                 paths,
                 ctx,
                 "Compress",
                 Ok,
-                |src| {
-                    if same_ext(src) == "png" {
-                        "png".into()
-                    } else {
-                        "jpg".into()
-                    }
+                move |src| match same_ext(src).as_str() {
+                    "png" => "png".into(),
+                    e @ ("webp" | "avif") if ffmpeg => e.to_string(),
+                    _ => "jpg".into(),
                 },
                 Some(q),
             )
@@ -403,17 +559,69 @@ mod tests {
         let d = tmp("conv");
         let src = sample(&d);
         let ctx = Ctx::default();
+        let has_ffmpeg = super::super::ffmpeg::exe().is_some();
         for f in WRITABLE {
+            if VIA_FFMPEG.contains(&f) && !has_ffmpeg {
+                continue;
+            }
             let out =
                 super::super::run(std::slice::from_ref(&src), f, &Params::new(), &ctx).unwrap();
             assert_eq!(out.len(), 1);
-            let back = image::open(&out[0]).unwrap_or_else(|e| panic!("{f}: {e}"));
+            let back = load(&out[0]).unwrap_or_else(|e| panic!("{f}: {e}"));
             if f != "ico" {
                 assert_eq!((back.width(), back.height()), (40, 20), "{f}");
             }
         }
         // png -> png didn't overwrite the source.
         assert!(d.join("pic (1).png").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn reads_formats_through_ffmpeg() {
+        let Some(exe) = super::super::ffmpeg::exe() else {
+            return;
+        };
+        let d = tmp("ffread");
+        let src = sample(&d);
+        for ext in ["tga", "tiff", "qoi"] {
+            let out = d.join(format!("pic.{ext}"));
+            let ok = std::process::Command::new(&exe)
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                .arg(&src)
+                .arg(&out)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok {
+                continue; // this ffmpeg build lacks the encoder
+            }
+            let im = load(&out).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            assert_eq!((im.width(), im.height()), (40, 20), "{ext}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn camera_raw_uses_the_embedded_jpeg() {
+        let d = tmp("raw");
+        let jpeg = |w, h| {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            DynamicImage::new_rgb8(w, h)
+                .write_to(&mut buf, image::ImageFormat::Jpeg)
+                .unwrap();
+            buf.into_inner()
+        };
+        let mut data = b"II*\0 sensor data".to_vec();
+        data.extend(jpeg(16, 12));
+        data.extend([0u8; 100]);
+        data.extend(jpeg(64, 48));
+        data.extend([0xFF, 0xD8, 0xFF, 0x00, 0x01]); // a broken marker
+        let raw = d.join("shot.cr2");
+        std::fs::write(&raw, &data).unwrap();
+        let im = load(&raw).unwrap();
+        assert_eq!((im.width(), im.height()), (64, 48));
+        std::fs::write(&raw, b"no preview here").unwrap();
+        assert!(load(&raw).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

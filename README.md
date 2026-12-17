@@ -287,8 +287,12 @@ cargo test
   (or F9) opens tools. Drop on a wedge and the dial shows the progress; the
   result lands next to the original (never overwriting: `photo (1).png`).
   The same is in the right-click menu: **Convert to ›** and **Tools ›**.
-  - Images: PNG, JPG, WEBP (lossless), GIF, BMP, ICO; resize, compress,
-    rotate, crop, grayscale, strip EXIF (JPEGs losslessly).
+  - Images: PNG, JPG, WEBP, GIF, BMP, ICO, PDF (all pictures in one file),
+    plus AVIF and TIFF when ffmpeg is there; resize, compress, rotate, crop,
+    grayscale, strip EXIF (JPEGs losslessly). HEIC, AVIF, TIFF, TGA, PSD,
+    QOI, DDS and JPEG 2000 are read through ffmpeg (HEIC from iPhones needs
+    ffmpeg 7.1 or newer); camera RAW files use the full-size JPEG preview
+    the camera stores inside them.
   - Video and audio (needs ffmpeg next to swift.exe or on PATH): MP4, HEVC,
     AV1, WEBM, MKV, MOV, AVI, GIF, APNG, MP3, M4A, AAC, OPUS, OGG, FLAC, WAV,
     AIFF, ALAC, WMA; trim, speed, resize, mute, frame, crop, subtitles,
@@ -301,8 +305,13 @@ cargo test
     TSV and JSON from sheets, one picture per slide. Uses the Microsoft
     Office you have (hidden, read-only) or LibreOffice; CSV/TSV to JSON,
     XLSX and TSV need neither.
-  - Formats that need libraries Swift doesn't include yet (PDF, HEIC, AVIF,
-    e-books, fonts, 3D, CAD) don't appear on the dial.
+  - PDF: pages to PNG, JPG or SVG, the text to TXT, a CBZ comic, or DOCX
+    (through LibreOffice); merge, split, rotate, delete pages, compress
+    (rewrites the file compactly; pictures are not downscaled), lock with a
+    password (AES-256) and unlock. Rendering and editing are pure Rust
+    (hayro and lopdf, MIT/Apache).
+  - Formats that need libraries Swift doesn't include (e-books, fonts, 3D,
+    CAD, OCR, background removal) don't appear on the dial.
 - **Settings** (gear button): pages on the left (General, Appearance, Files &
   folders, Dual pane, Keyboard, Integration, Browser uploads, Cloud drives),
   each setting on one row with a short explanation and a switch or choice.

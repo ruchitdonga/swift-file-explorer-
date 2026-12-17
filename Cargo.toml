@@ -23,6 +23,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"
 quick-xml = "0.41"
+# Convert dial: PDF (approved; pure Rust, permissive licences, no DLL).
+lopdf = { version = "0.48", default-features = false }
+hayro = "0.10"
+hayro-svg = "0.10"
+# A random AES-256 key for Lock (already compiled in through lopdf).
+getrandom = "0.4"
 toml = "1"
 directories = "6"
 notify = { version = "9", default-features = false }
@@ -223,4 +229,59 @@ opt-level = "s"
 [profile.release.package.color_quant]
 opt-level = "s"
 [profile.release.package.weezl]
+opt-level = "s"
+# PDF, data files and image codecs: not on the browsing hot path.
+[profile.release.package.hayro]
+opt-level = "s"
+[profile.release.package.hayro-ccitt]
+opt-level = "s"
+[profile.release.package.hayro-cmap]
+opt-level = "s"
+[profile.release.package.hayro-font]
+opt-level = "s"
+[profile.release.package.hayro-interpret]
+opt-level = "s"
+[profile.release.package.hayro-jbig2]
+opt-level = "s"
+[profile.release.package.hayro-jpeg2000]
+opt-level = "s"
+[profile.release.package.hayro-postscript]
+opt-level = "s"
+[profile.release.package.hayro-svg]
+opt-level = "s"
+[profile.release.package.hayro-syntax]
+opt-level = "s"
+[profile.release.package.lopdf]
+opt-level = "s"
+[profile.release.package.brotli]
+opt-level = "s"
+[profile.release.package.brotli-decompressor]
+opt-level = "s"
+[profile.release.package.pic-scale]
+opt-level = "s"
+[profile.release.package.unicode-normalization]
+opt-level = "s"
+[profile.release.package.unicode-bidi]
+opt-level = "s"
+[profile.release.package.stringprep]
+opt-level = "s"
+[profile.release.package.aes]
+opt-level = "s"
+[profile.release.package.md-5]
+opt-level = "s"
+[profile.release.package.phf]
+opt-level = "s"
+[profile.release.package.rangemap]
+opt-level = "s"
+[profile.release.package.xmlwriter]
+opt-level = "s"
+[profile.release.package.quick-xml]
+opt-level = "s"
+[profile.release.package.serde_yaml_ng]
+opt-level = "s"
+[profile.release.package.serde_json]
+opt-level = "s"
+[profile.release.package.moxcms]
+opt-level = "s"
+[profile.release.package.zune-jpeg]
 opt-level = "s"
