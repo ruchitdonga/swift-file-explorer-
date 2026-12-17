@@ -1199,15 +1199,23 @@ impl App {
         let focus_rect = rects.get(self.tabs[a].focus).copied();
         for (i, r) in rects.into_iter().enumerate() {
             let focused = self.tabs[a].focus == i;
-            let corner = if i == 0 && self.settings.show_sidebar {
-                CornerRadius {
-                    nw: theme::CARD_RADIUS,
-                    ..CornerRadius::ZERO
+            let corner = CornerRadius::same(theme::CARD_RADIUS);
+            ui.painter().add(
+                egui::epaint::Shadow {
+                    offset: [0, 2],
+                    blur: 10,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if pal.dark { 50 } else { 14 }),
                 }
-            } else {
-                CornerRadius::ZERO
-            };
-            ui.painter().rect_filled(r, corner, pal.content);
+                .as_shape(r, corner),
+            );
+            ui.painter().rect(
+                r,
+                corner,
+                pal.content,
+                egui::Stroke::new(1.0, theme::card_edge(&pal)),
+                egui::StrokeKind::Inside,
+            );
             // Dual pane: the focused pane's outline fades in.
             let f = fx::fade(ui.ctx(), fx::id(("pane-focus", i)), n > 1 && focused, 0.18);
             if f > 0.0 {
@@ -1816,16 +1824,12 @@ impl eframe::App for App {
         // One content layer: address row, then the command row (title on
         // the left, actions on the right), joined to the active tab above.
         egui::Panel::top("toolbar")
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.content)
-                    .inner_margin(egui::Margin {
-                        left: 14,
-                        right: 14,
-                        top: 10,
-                        bottom: 8,
-                    }),
-            )
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 12,
+                right: 12,
+                top: 8,
+                bottom: 4,
+            }))
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.toolbar(ui);
@@ -1862,19 +1866,18 @@ impl eframe::App for App {
         let mut open = self.settings.preview_open;
         {
             egui::Panel::right("preview")
-                .frame(egui::Frame::new().fill(pal.content))
+                .frame(
+                    egui::Frame::new()
+                        .fill(pal.content)
+                        .corner_radius(CornerRadius::same(theme::CARD_RADIUS))
+                        .stroke(egui::Stroke::new(1.0, theme::card_edge(&pal)))
+                        .outer_margin(m(8, 10, 6, 0)),
+                )
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .size_range(220.0..=700.0)
                 .show_collapsible(ui, &mut open, |ui| {
-                    // A hairline on the left instead of a box.
-                    let r = ui.max_rect();
-                    ui.painter().vline(
-                        r.left(),
-                        (r.top() + 8.0)..=(r.bottom() - 8.0),
-                        egui::Stroke::new(1.0, pal.divider),
-                    );
                     theme::panel_header(ui, Some(icons::Glyph::Preview), "Inspector", |_| {});
                     egui::Frame::new()
                         .inner_margin(egui::Margin::same(12))
@@ -1914,8 +1917,10 @@ impl eframe::App for App {
                 theme::MICA.store(false, std::sync::atomic::Ordering::Relaxed);
             }
         }
+        // The files float as a rounded card below the top bar.
+        let right = if self.settings.preview_open { 0 } else { 10 };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new())
+            .frame(egui::Frame::new().inner_margin(m(2, right, 6, 0)))
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);

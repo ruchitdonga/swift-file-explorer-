@@ -411,22 +411,38 @@ pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
+/// The faint edge of a content card on the backdrop.
+pub fn card_edge(p: &Pal) -> Color32 {
+    if p.dark {
+        Color32::from_white_alpha(14)
+    } else {
+        Color32::from_black_alpha(16)
+    }
+}
+
 /// A text field's box, Windows 11 style: a light outline, a slightly
 /// darker bottom edge, and an accent underline while focused (it fades).
 pub fn paint_field(ui: &Ui, rect: egui::Rect, hovered: bool, focused: bool, id: egui::Id) {
     let p = pal(ui);
     let r = CornerRadius::same(8);
-    // A soft filled pill, no outline; a touch lighter on hover, the field
-    // colour while typing.
-    let base = mix(p.content, p.text, if p.dark { 0.07 } else { 0.05 });
+    // A soft translucent pill on the backdrop (works over Mica too), a
+    // little brighter on hover, solid while typing.
     let fill = if focused {
         p.field
-    } else if hovered {
-        mix(p.content, p.text, if p.dark { 0.1 } else { 0.075 })
+    } else if p.dark {
+        Color32::from_white_alpha(if hovered { 22 } else { 13 })
     } else {
-        base
+        Color32::from_white_alpha(if hovered { 235 } else { 175 })
     };
     ui.painter().rect_filled(rect, r, fill);
+    if !focused {
+        ui.painter().rect_stroke(
+            rect,
+            r,
+            Stroke::new(1.0, card_edge(&p)),
+            egui::StrokeKind::Inside,
+        );
+    }
     let t = super::fx::fade(ui.ctx(), id.with("focusline"), focused, 0.15);
     if t > 0.0 {
         let w = rect.width() * (0.4 + 0.6 * t);

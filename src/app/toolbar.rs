@@ -184,18 +184,23 @@ impl App {
             if let Some(t) = sel_rect {
                 let x = super::fx::glide(ui.ctx(), super::fx::id("tab-x"), t.left(), 0.22);
                 let w = super::fx::glide(ui.ctx(), super::fx::id("tab-w"), t.width(), 0.22);
+                // A raised pill that slides to the active tab.
+                let r =
+                    Rect::from_min_size(egui::pos2(x, t.top() + 2.0), vec2(w, t.height() - 4.0));
                 ui.painter().set(
                     active_bg,
-                    egui::epaint::RectShape::filled(
-                        Rect::from_min_size(egui::pos2(x, t.top()), vec2(w, t.height() + 2.0)),
-                        CornerRadius {
-                            nw: 8,
-                            ne: 8,
-                            sw: 0,
-                            se: 0,
-                        },
-                        pal.content,
-                    ),
+                    egui::Shape::Vec(vec![
+                        egui::epaint::Shadow {
+                            offset: [0, 1],
+                            blur: 6,
+                            spread: 0,
+                            color: Color32::from_black_alpha(if pal.dark { 70 } else { 22 }),
+                        }
+                        .as_shape(r, CornerRadius::same(8))
+                        .into(),
+                        egui::epaint::RectShape::filled(r, CornerRadius::same(8), pal.content)
+                            .into(),
+                    ]),
                 );
             }
             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
