@@ -355,9 +355,9 @@ cargo test
   selected there; you press Open. See [File dialogs](#file-dialogs).
 
 **Look and feel**
-- Glass look, dark and light: the toolbar, sidebar, files and Inspector
-  are separate frosted cards over a calm orange-to-graphite blend
-  (Settings › Appearance › Glass). On Windows 11 you can use Windows' own
+- Glass look, dark and light: the files and the Inspector share one
+  frosted card on a quiet backdrop, with the toolbar and sidebar on the
+  backdrop itself (Settings › Appearance › Glass). On Windows 11 you can use Windows' own
   Mica behind them instead (applies at the next start).
   Line icons throughout; the selection is a soft accent tint with an accent
   bar (and a gentle orange glow in dark mode).

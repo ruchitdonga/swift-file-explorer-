@@ -30,14 +30,15 @@ pub fn glass() -> bool {
     GLASS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The window backdrop for the glass look: one calm diagonal blend, warm
-/// orange in the top-left half and graphite grey in the bottom-right half,
-/// in equal parts. Translucent cards over it read as frosted glass.
+/// The window backdrop: the palette's backdrop colour, very slightly
+/// lighter towards the top-left.
 pub fn paint_backdrop(ctx: &egui::Context, rect: egui::Rect, dark: bool) {
+    // Quiet and neutral: the backdrop colour, a touch lighter at the top.
+    let base = palette(dark).gap;
     let (warm, grey) = if dark {
-        (rgb(0x3A2816), rgb(0x232427))
+        (mix(base, rgb(0xFFFFFF), 0.03), base)
     } else {
-        (rgb(0xF0D2B0), rgb(0xCFCDCA))
+        (mix(base, rgb(0xFFFFFF), 0.35), base)
     };
     // A small grid; each vertex coloured by how far along the diagonal it
     // is, eased so each half keeps its tone and the middle is 50/50.
@@ -77,17 +78,9 @@ pub fn card_fill(p: &Pal) -> Color32 {
 
 /// A floating card: soft shadow, (glass) fill, a faint edge and a bright
 /// top edge like light catching glass.
-pub fn paint_card(painter: &egui::Painter, r: egui::Rect, p: &Pal) {
-    let cr = CornerRadius::same(CARD_RADIUS);
-    painter.add(
-        Shadow {
-            offset: [0, 6],
-            blur: 22,
-            spread: 0,
-            color: black(if p.dark { 90 } else { 26 }),
-        }
-        .as_shape(r, cr),
-    );
+/// A floating card with chosen corners (a card may join another one):
+/// (glass) fill, a faint edge and a bright top edge.
+pub fn paint_card_corners(painter: &egui::Painter, r: egui::Rect, p: &Pal, cr: CornerRadius) {
     painter.rect(
         r,
         cr,
@@ -130,19 +123,6 @@ pub fn card_highlight(painter: &egui::Painter, r: egui::Rect, p: &Pal) {
     );
 }
 
-/// Frame for a card-shaped panel (pair with `card_highlight`).
-pub fn card_frame(p: &Pal) -> egui::Frame {
-    egui::Frame::new()
-        .fill(card_fill(p))
-        .stroke(Stroke::new(1.0, card_edge(p)))
-        .corner_radius(CornerRadius::same(CARD_RADIUS))
-        .shadow(Shadow {
-            offset: [0, 6],
-            blur: 22,
-            spread: 0,
-            color: black(if p.dark { 90 } else { 26 }),
-        })
-}
 /// Space between panels.
 pub const GAP: i8 = 6;
 
