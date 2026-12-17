@@ -323,7 +323,7 @@ impl Density {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: Theme::System,
+            theme: Theme::Dark,
             show_hidden: false,
             show_extensions: true,
             default_view: ViewMode::Details,

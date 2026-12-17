@@ -1361,21 +1361,6 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     pos2(rect.center().x - icon_px() / 2.0, rect.top() + 6.0),
                     vec2(icon_px(), icon_px()),
                 );
-                // A soft tile tinted with the file type's colour behind the
-                // icon (thumbnails cover it).
-                let tile = Rect::from_min_max(
-                    pos2(rect.left() + 8.0, rect.top() + 6.0),
-                    pos2(rect.right() - 8.0, icon.bottom()),
-                );
-                p.rect_filled(
-                    tile,
-                    CornerRadius::same(10),
-                    super::theme::mix(
-                        pal.content,
-                        type_color(e),
-                        if pal.dark { 0.1 } else { 0.08 },
-                    ),
-                );
                 if !(cx.draw_icon)(&p, icon, pane, i, true) {
                     icons::entry(
                         &p,

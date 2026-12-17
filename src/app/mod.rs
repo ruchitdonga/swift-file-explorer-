@@ -1173,7 +1173,7 @@ impl App {
         let a = self.active;
         let n = self.tabs[a].panes.len();
         let mut full = ui.available_rect_before_wrap();
-        let gap = theme::GAP as f32;
+        let gap = PANE_GAP as f32;
         if self.opts.pick.is_some() {
             let bar = Rect::from_min_max(
                 egui::pos2(full.left(), full.bottom() - pick_ui::BAR_H),
@@ -1195,15 +1195,13 @@ impl App {
         let focus_rect = rects.get(self.tabs[a].focus).copied();
         for (i, r) in rects.into_iter().enumerate() {
             let focused = self.tabs[a].focus == i;
-            ui.painter().rect_filled(r, CornerRadius::ZERO, pal.content);
-            if i > 0 {
-                // Dual pane: a 1 px line between the panes.
-                ui.painter().vline(
-                    r.left() - gap / 2.0,
-                    r.top()..=r.bottom(),
-                    egui::Stroke::new(1.0, pal.divider),
-                );
-            }
+            ui.painter().rect(
+                r,
+                CornerRadius::same(PANE_RADIUS),
+                pal.content,
+                egui::Stroke::new(1.0, pal.divider),
+                egui::StrokeKind::Inside,
+            );
             // Dual pane: the focused pane's outline fades in.
             let f = fx::fade(ui.ctx(), fx::id(("pane-focus", i)), n > 1 && focused, 0.18);
             if f > 0.0 {
@@ -1584,6 +1582,11 @@ impl App {
     }
 }
 
+/// The even space between (and around) the sidebar, files and Inspector.
+const PANE_GAP: i8 = 8;
+/// Their corner radius.
+const PANE_RADIUS: u8 = 10;
+
 /// Thumbnail for image files in Grid view (never for cloud files).
 fn draw_thumb(
     thumbs: &mut crate::thumbs::Thumbs,
@@ -1799,43 +1802,37 @@ impl eframe::App for App {
             top: t,
             bottom: b,
         };
-        // Flat, full-height panels split by 1 px lines (no cards, no gaps).
-        let line = egui::Stroke::new(1.0, pal.divider);
-        let hline = |ui: &egui::Ui, y: f32| {
-            let r = ui.max_rect();
-            ui.painter().hline(r.left()..=r.right(), y, line);
-        };
+        // The top bars and status bar sit on the window background; the
+        // sidebar, files and Inspector are rounded panels with an even gap.
+        let pg = PANE_GAP;
         egui::Panel::top("tabs")
-            .frame(egui::Frame::new().fill(pal.gap).inner_margin(m(8, 8, 6, 4)))
+            .frame(
+                egui::Frame::new()
+                    .fill(pal.gap)
+                    .inner_margin(m(pg, pg, 6, 2)),
+            )
             .show_separator_line(false)
-            .show(ui, |ui| {
-                self.tab_bar(ui);
-                hline(ui, ui.max_rect().bottom() + 3.5);
-            });
+            .show(ui, |ui| self.tab_bar(ui));
         egui::Panel::top("toolbar")
             .frame(
                 egui::Frame::new()
                     .fill(pal.gap)
-                    .inner_margin(m(10, 10, 6, 6)),
+                    .inner_margin(m(pg + 2, pg + 2, 6, pg)),
             )
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.toolbar(ui);
                 ui.add_space(6.0);
                 self.command_row(ui);
-                hline(ui, ui.max_rect().bottom() + 5.5);
             });
         egui::Panel::bottom("status")
             .frame(
                 egui::Frame::new()
                     .fill(pal.gap)
-                    .inner_margin(m(14, 14, 4, 4)),
+                    .inner_margin(m(14, 14, 0, 4)),
             )
             .show_separator_line(false)
-            .show(ui, |ui| {
-                hline(ui, ui.max_rect().top() - 3.5);
-                self.status_bar(ui)
-            });
+            .show(ui, |ui| self.status_bar(ui));
         if self.transfers_visible() {
             egui::Panel::bottom("transfers")
                 .frame(
@@ -1847,13 +1844,19 @@ impl eframe::App for App {
         }
         // Both side panels slide in and out.
         let mut side = self.settings.show_sidebar;
+        let pane_frame = |fill: Color32| {
+            egui::Frame::new()
+                .fill(fill)
+                .corner_radius(CornerRadius::same(PANE_RADIUS))
+                .stroke(egui::Stroke::new(1.0, pal.divider))
+        };
         egui::Panel::left("sidebar")
             .frame(
-                egui::Frame::new()
-                    .fill(pal.chrome)
-                    .inner_margin(m(2, 2, 8, 6)),
+                pane_frame(pal.chrome)
+                    .inner_margin(m(2, 2, 8, 6))
+                    .outer_margin(m(pg, 0, 0, pg)),
             )
-            .show_separator_line(true)
+            .show_separator_line(false)
             .resizable(true)
             .default_size(self.settings.sidebar_width)
             .size_range(170.0..=480.0)
@@ -1865,8 +1868,8 @@ impl eframe::App for App {
         let mut open = self.settings.preview_open;
         {
             egui::Panel::right("preview")
-                .frame(egui::Frame::new().fill(pal.chrome))
-                .show_separator_line(true)
+                .frame(pane_frame(pal.chrome).outer_margin(m(0, pg, 0, pg)))
+                .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .size_range(220.0..=700.0)
@@ -1902,7 +1905,12 @@ impl eframe::App for App {
             self.hwnd = platform::windows::shell::main_window();
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(pal.content))
+            .frame(egui::Frame::new().fill(pal.gap).inner_margin(egui::Margin {
+                left: PANE_GAP,
+                right: PANE_GAP,
+                top: 0,
+                bottom: PANE_GAP,
+            }))
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);

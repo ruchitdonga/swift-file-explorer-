@@ -355,12 +355,12 @@ cargo test
   selected there; you press Open. See [File dialogs](#file-dialogs).
 
 **Look and feel**
-- Look: "Graphite" in dark mode (a crisp pro-tool style: flat, full-height
-  panels split by 1 px lines, the folder path as clickable pieces with the
+- Look: "Graphite" in dark mode, the default (a crisp pro-tool style:
+  rounded panels with an even 8 px gap on a darker background, the folder path as clickable pieces with the
   current folder as a pill, small uppercase labels, an orange bar on the
   selected row) and "Clean" in light mode (Windows 11 whites). Sidebar
-  places sit on coloured icon tiles; Grid view shows soft tinted tiles that
-  lift on hover, with an orange ring for the selection. Line icons
+  places sit on coloured icon tiles; Grid view items lift on hover, with an
+  orange ring for the selection. Line icons
   throughout.
 - **Selection bar**: select files and a floating bar slides up with Copy,
   Cut, Rename, Convert and Delete (to the Recycle Bin). Off in Settings ›
