@@ -37,6 +37,41 @@ pub struct PickRequest {
     pub site: String,
     /// Set by the window: `Some(files)` on Upload.
     pub result: Arc<Mutex<Option<Vec<PathBuf>>>>,
+    /// For another app's Open dialog (`site` is then the app's name):
+    /// "Open" wording, no size limit, files from one folder.
+    pub for_app: bool,
+}
+
+impl PickRequest {
+    /// `swift --pick-dialog --title <app> --accept <.png,.jpg>`: the picker
+    /// for another app's Open dialog. Prints the chosen paths, one per line.
+    pub fn for_dialog(args: &[String]) -> Self {
+        let val = |k: &str| {
+            args.iter()
+                .position(|a| a == k)
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+                .unwrap_or_default()
+        };
+        PickRequest {
+            multiple: true,
+            accept: val("--accept"),
+            site: val("--title"),
+            result: Arc::new(Mutex::new(None)),
+            for_app: true,
+        }
+    }
+
+    /// Dialog mode, after the window closed: print the picked paths.
+    pub fn print_result(&self) {
+        use std::io::Write;
+        let picked = self.result.lock().ok().and_then(|mut r| r.take());
+        let mut out = std::io::stdout().lock();
+        for p in picked.unwrap_or_default() {
+            let _ = writeln!(out, "{}", p.display());
+        }
+        let _ = out.flush();
+    }
 }
 
 /// True when the browser started us as its native-messaging host.
@@ -254,6 +289,7 @@ pub fn read_request() -> Option<PickRequest> {
         accept: json_str(&msg, "accept").unwrap_or_default(),
         site: json_str(&msg, "site").unwrap_or_default(),
         result: Arc::new(Mutex::new(None)),
+        for_app: false,
     })
 }
 

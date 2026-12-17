@@ -1,0 +1,317 @@
+//! "Use Swift for Open dialogs" (Windows, off by default).
+//!
+//! A windowless helper (`swift --dialog-agent`, started at sign-in from the
+//! per-user Run key while the setting is on) looks at the front window a few
+//! times a second. When it is a standard Windows **Open** dialog, the helper
+//! hides that dialog and shows Swift's picker (`swift --pick-dialog`). The
+//! files you choose are typed into the dialog's File name box and Open is
+//! pressed for you; Cancel cancels the dialog. Hold **Shift** while the
+//! dialog appears to keep the Windows one.
+//!
+//! No hooks, nothing loaded into other programs, and the other app is not
+//! changed: it still gets its answer from its own dialog. Save dialogs and
+//! folder pickers are left alone. If anything goes wrong the Windows dialog
+//! comes back.
+
+use super::hotkey::{class_of, current_program, name_box, names_text, press_ok, set_text};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GW_OWNER, GetDlgItem, GetForegroundWindow, GetWindow, GetWindowTextW, IsWindow,
+    IsWindowVisible, PostMessageW, SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, WM_COMMAND,
+};
+use windows::core::PCWSTR;
+use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS};
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "SwiftOpenDialogs";
+const AGENT_MUTEX: &str = r"Local\SwiftDialogAgent";
+const VK_SHIFT: i32 = 0x10;
+/// Control id of the file-type box (cmb1 in dlgs.h).
+const TYPE_BOX: i32 = 0x470;
+
+/// The registry value this feature adds (for the README and Settings).
+pub const KEY: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run  (value SwiftOpenDialogs)";
+
+/// Is the helper set to run (the setting is on)?
+pub fn is_enabled() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(RUN)
+        .and_then(|k| k.get_value::<String, _>(RUN_VALUE))
+        .is_ok_and(|v| v.contains("--dialog-agent"))
+}
+
+/// Turn the feature on (adds the sign-in entry and starts the helper) or
+/// off (removes the entry; the helper quits within a few seconds).
+pub fn set_enabled(exe: &Path, on: bool) -> std::io::Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if on {
+        let (run, _) = hkcu.create_subkey(RUN)?;
+        run.set_value(RUN_VALUE, &format!("\"{}\" --dialog-agent", exe.display()))?;
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--dialog-agent");
+        let _ = crate::platform::spawn_detached(&mut cmd);
+    } else if is_enabled()
+        && let Ok(run) = hkcu.open_subkey_with_flags(RUN, KEY_ALL_ACCESS)
+    {
+        run.delete_value(RUN_VALUE)?;
+    }
+    Ok(())
+}
+
+fn text_of(h: HWND) -> String {
+    let mut buf = [0u16; 512];
+    // SAFETY: buf is a valid output buffer; WM_GETTEXT is marshalled for
+    // standard controls in other processes.
+    let n = unsafe { GetWindowTextW(h, &mut buf) }.max(0) as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// The label of the dialog's OK button, without the `&` accelerator.
+fn ok_label(dlg: HWND) -> String {
+    // SAFETY: plain window query.
+    let btn = unsafe { GetDlgItem(Some(dlg), 1) }.unwrap_or_default();
+    if btn.is_invalid() {
+        return String::new();
+    }
+    text_of(btn).replace('&', "").trim().to_lowercase()
+}
+
+/// "Open" in the languages Windows ships most (the button is the only
+/// reliable sign that this is an Open dialog, not a Save one).
+pub fn is_open_label(label: &str) -> bool {
+    const OPEN: [&str; 13] = [
+        "open",
+        "öffnen",
+        "ouvrir",
+        "abrir",
+        "apri",
+        "openen",
+        "otwórz",
+        "открыть",
+        "打开",
+        "開く",
+        "열기",
+        "aç",
+        "खोलें",
+    ];
+    let l = label.trim().to_lowercase();
+    !l.contains("folder") && OPEN.iter().any(|o| l.starts_with(o))
+}
+
+/// An Open dialog in front that we should take over?
+fn open_dialog(h: HWND) -> bool {
+    // SAFETY: plain window queries.
+    let visible = unsafe { IsWindowVisible(h) }.as_bool();
+    visible && class_of(h) == "#32770" && name_box(h).is_some() && is_open_label(&ok_label(h))
+}
+
+/// `Images (*.png;*.jpg)` → `.png,.jpg`; "All files" → "" (anything).
+pub fn accept_from_filter(text: &str) -> String {
+    let inner = match (text.rfind('('), text.rfind(')')) {
+        (Some(a), Some(b)) if b > a => &text[a + 1..b],
+        _ => text,
+    };
+    let mut out = Vec::new();
+    for pat in inner.split([';', ',', ' ']) {
+        let pat = pat.trim();
+        if pat == "*.*" || pat == "*" {
+            return String::new();
+        }
+        if let Some(ext) = pat.strip_prefix("*.")
+            && !ext.is_empty()
+            && !ext.contains(['*', '?'])
+        {
+            out.push(format!(".{}", ext.to_lowercase()));
+        }
+    }
+    out.join(",")
+}
+
+fn hide(h: HWND, on: bool) {
+    // SAFETY: ShowWindow works on other processes' top-level windows.
+    unsafe {
+        let _ = ShowWindow(h, if on { SW_HIDE } else { SW_SHOW });
+    }
+}
+
+fn alive(h: HWND) -> bool {
+    // SAFETY: plain window query.
+    unsafe { IsWindow(Some(h)) }.as_bool()
+}
+
+/// Show the dialog again and bring it to the front.
+fn restore(dlg: HWND) {
+    if alive(dlg) {
+        hide(dlg, false);
+        // SAFETY: plain window call.
+        unsafe {
+            let _ = SetForegroundWindow(dlg);
+        }
+    }
+}
+
+fn cancel(dlg: HWND) {
+    // SAFETY: IDCANCEL, as if the user pressed Cancel.
+    unsafe {
+        let btn = GetDlgItem(Some(dlg), 2).unwrap_or_default();
+        let _ = PostMessageW(Some(dlg), WM_COMMAND, WPARAM(2), LPARAM(btn.0 as isize));
+    }
+}
+
+/// Wait up to `ms` for the dialog to close.
+fn closes_within(dlg: HWND, ms: u64) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(ms) {
+        if !alive(dlg) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    !alive(dlg)
+}
+
+/// Type the picked files into the dialog and press Open.
+fn answer(dlg: HWND, files: &[PathBuf]) {
+    let Some(edit) = name_box(dlg) else {
+        return restore(dlg);
+    };
+    match files {
+        [one] => set_text(edit, &one.to_string_lossy()),
+        many => {
+            // Several files: go to their folder, then type the names.
+            let Some(dir) = many.first().and_then(|f| f.parent()) else {
+                return restore(dlg);
+            };
+            set_text(edit, &dir.to_string_lossy());
+            press_ok(dlg);
+            std::thread::sleep(Duration::from_millis(400));
+            let Some(edit) = name_box(dlg) else {
+                return restore(dlg);
+            };
+            set_text(edit, &names_text(many));
+        }
+    }
+    press_ok(dlg);
+    // If the dialog refused (one file only, a missing file…), show it so
+    // the user sees why.
+    if !closes_within(dlg, 1500) {
+        restore(dlg);
+    }
+}
+
+/// Handle one Open dialog: hide it, run Swift's picker, answer.
+fn take_over(dlg: HWND, exe: &Path) {
+    // SAFETY: plain window query.
+    let owner = unsafe { GetWindow(dlg, GW_OWNER) }.unwrap_or_default();
+    let mut title = if owner.is_invalid() {
+        String::new()
+    } else {
+        text_of(owner)
+    };
+    // "Document - App" → "App".
+    if let Some((_, app)) = title.rsplit_once(" - ") {
+        title = app.trim().to_string();
+    }
+    // SAFETY: plain window query.
+    let types = unsafe { GetDlgItem(Some(dlg), TYPE_BOX) }.unwrap_or_default();
+    let accept = if types.is_invalid() {
+        String::new()
+    } else {
+        accept_from_filter(&text_of(types))
+    };
+    hide(dlg, true);
+    let out = std::process::Command::new(exe)
+        .args(["--pick-dialog", "--title", &title, "--accept", &accept])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let files: Vec<PathBuf> = match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(PathBuf::from)
+            .collect(),
+        Err(_) => return restore(dlg), // Swift didn't start: keep Windows'
+    };
+    if !alive(dlg) {
+        return;
+    }
+    if files.is_empty() {
+        cancel(dlg);
+        if !closes_within(dlg, 1000) {
+            restore(dlg);
+        }
+    } else {
+        answer(dlg, &files);
+    }
+}
+
+/// `swift --dialog-agent`. Returns when the setting is turned off.
+pub fn run_agent() {
+    let w = super::wide(AGENT_MUTEX);
+    // SAFETY: w is NUL-terminated; the mutex lives as long as this process.
+    let Ok(_one) = (unsafe { CreateMutexW(None, false, PCWSTR(w.as_ptr())) }) else {
+        return;
+    };
+    // SAFETY: reads this thread's last error, set by CreateMutexW.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return;
+    }
+    let Ok(me) = std::env::current_exe() else {
+        return;
+    };
+    let mut seen: HashSet<isize> = HashSet::new();
+    let mut last_check = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(150));
+        if last_check.elapsed() > Duration::from_secs(3) {
+            last_check = Instant::now();
+            if !is_enabled() {
+                break;
+            }
+            seen.retain(|&h| alive(HWND(h as *mut _)));
+        }
+        // SAFETY: plain window query.
+        let fg = unsafe { GetForegroundWindow() };
+        if fg.is_invalid() || seen.contains(&(fg.0 as isize)) || !open_dialog(fg) {
+            continue;
+        }
+        seen.insert(fg.0 as isize);
+        // Shift held: the user wants the Windows dialog this time.
+        // SAFETY: reads the key state, no pointers.
+        if unsafe { GetAsyncKeyState(VK_SHIFT) } as u16 & 0x8000 != 0 {
+            continue;
+        }
+        take_over(fg, &current_program(&me));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_become_accept_lists() {
+        assert_eq!(accept_from_filter("Images (*.PNG;*.jpg)"), ".png,.jpg");
+        assert_eq!(accept_from_filter("All files (*.*)"), "");
+        assert_eq!(accept_from_filter("Text (*.txt, *.md)"), ".txt,.md");
+        assert_eq!(accept_from_filter("Documents"), "");
+    }
+
+    #[test]
+    fn open_labels() {
+        assert!(is_open_label("open"));
+        assert!(is_open_label("Öffnen"));
+        assert!(!is_open_label("save"));
+        assert!(!is_open_label("select folder"));
+        assert!(!is_open_label("open folder"));
+    }
+}

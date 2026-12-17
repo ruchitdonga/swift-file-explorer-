@@ -1,6 +1,7 @@
 //! Vector icons painted with egui shapes (no image assets, no disk access).
 //! On Windows real shell icons replace these where available.
 
+use super::vector::El;
 use crate::model::Kind;
 use crate::platform::DriveKind;
 use eframe::egui::{
@@ -342,210 +343,104 @@ pub enum Glyph {
     More,
 }
 
-fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, s: Stroke) {
-    let n = 18;
-    let pts: Vec<Pos2> = (0..=n)
-        .map(|i| {
-            let a = a0 + (a1 - a0) * i as f32 / n as f32;
-            pos2(c.x + r * a.cos(), c.y + r * a.sin())
-        })
-        .collect();
-    p.add(egui::Shape::line(pts, s));
+/// The line icons, on a 24×24 grid (see `vector`).
+fn glyph_els(g: Glyph) -> &'static [El] {
+    use El::*;
+    match g {
+        Glyph::Back => &[Path("M19 12H5 M12 19l-7-7 7-7")],
+        Glyph::Forward => &[Path("M5 12h14 M12 5l7 7-7 7")],
+        Glyph::Up => &[Path("M12 19V5 M5 12l7-7 7 7")],
+        Glyph::Refresh => &[Path("M21 12a9 9 0 1 1-2.64-6.36 M21 3v6h-6")],
+        Glyph::Details => &[Path("M3 6h18 M3 12h18 M3 18h18")],
+        Glyph::List => &[
+            Path("M9 6h12 M9 12h12 M9 18h12"),
+            Dot(4.5, 6.0, 1.4),
+            Dot(4.5, 12.0, 1.4),
+            Dot(4.5, 18.0, 1.4),
+        ],
+        Glyph::Grid => &[
+            Rect(3.0, 3.0, 7.5, 7.5, 1.8),
+            Rect(13.5, 3.0, 7.5, 7.5, 1.8),
+            Rect(3.0, 13.5, 7.5, 7.5, 1.8),
+            Rect(13.5, 13.5, 7.5, 7.5, 1.8),
+        ],
+        Glyph::Search => &[Circle(10.5, 10.5, 6.5), Path("M20 20l-4.8-4.8")],
+        Glyph::Close => &[Path("M18 6 6 18 M6 6l12 12")],
+        Glyph::Plus => &[Path("M5 12h14 M12 5v14")],
+        Glyph::Cut => &[
+            Circle(6.0, 6.0, 3.0),
+            Circle(6.0, 18.0, 3.0),
+            Path("M20 4 8.12 15.88 M14.47 14.48 20 20 M8.12 8.12 12 12"),
+        ],
+        Glyph::Copy => &[
+            Rect(8.0, 8.0, 13.0, 13.0, 2.5),
+            Path("M4 16c-1.1 0-2-.9-2-2V5c0-1.7 1.3-3 3-3h9c1.1 0 2 .9 2 2"),
+        ],
+        Glyph::Paste => &[
+            Rect(8.0, 2.0, 8.0, 4.0, 1.2),
+            Path("M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"),
+        ],
+        Glyph::Rename => &[Path(
+            "M12 20h9 M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z",
+        )],
+        Glyph::Delete => &[Path(
+            "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 \
+             M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6",
+        )],
+        Glyph::ChevronDown => &[Path("M6 9l6 6 6-6")],
+        Glyph::ChevronRight => &[Path("M9 18l6-6-6-6")],
+        Glyph::Sort => &[Path("M3 8l4-4 4 4 M7 4v16 M21 16l-4 4-4-4 M17 20V4")],
+        Glyph::More => &[
+            Dot(5.0, 12.0, 1.7),
+            Dot(12.0, 12.0, 1.7),
+            Dot(19.0, 12.0, 1.7),
+        ],
+        Glyph::Group => &[Path("M3 5h6 M3 14h6 M8 9.5h13 M8 18.5h13")],
+        Glyph::Preview => &[Rect(3.0, 3.0, 18.0, 18.0, 2.5), Path("M15 3v18")],
+        Glyph::Dual => &[Rect(3.0, 3.0, 18.0, 18.0, 2.5), Path("M12 3v18")],
+        Glyph::Settings => &[
+            Path(
+                "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08\
+                 a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51\
+                 a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08\
+                 a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18\
+                 a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39\
+                 a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09\
+                 a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25\
+                 a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z",
+            ),
+            Circle(12.0, 12.0, 3.0),
+        ],
+        Glyph::NewFolder => &[],
+    }
 }
 
 pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
-    let s = Stroke::new(1.6, color);
-    let c = r.center();
-    let h = r.width().min(r.height()) * 0.5;
-    let u = h * 0.62;
-    use std::f32::consts::PI;
-    match g {
-        Glyph::Back | Glyph::Forward | Glyph::Up => {
-            let (dir, perp) = match g {
-                Glyph::Back => (vec2(-1.0, 0.0), vec2(0.0, 1.0)),
-                Glyph::Forward => (vec2(1.0, 0.0), vec2(0.0, 1.0)),
-                _ => (vec2(0.0, -1.0), vec2(1.0, 0.0)),
-            };
-            let tip = c + dir * u;
-            p.line_segment([c - dir * u, tip], s);
-            p.line_segment([tip, tip - dir * u * 0.6 + perp * u * 0.6], s);
-            p.line_segment([tip, tip - dir * u * 0.6 - perp * u * 0.6], s);
-        }
-        Glyph::Refresh => {
-            let (a0, a1) = (-PI * 0.35, PI * 1.45);
-            arc(p, c, u * 0.85, a0, a1, s);
-            let end = pos2(c.x + u * 0.85 * a1.cos(), c.y + u * 0.85 * a1.sin());
-            let tangent = vec2(-a1.sin(), a1.cos());
-            let normal = vec2(a1.cos(), a1.sin());
-            let back = -tangent * u * 0.45;
-            p.line_segment([end, end + back + normal * u * 0.35], s);
-            p.line_segment([end, end + back - normal * u * 0.35], s);
-        }
-        Glyph::Details | Glyph::List => {
-            for i in -1..=1 {
-                let y = c.y + i as f32 * u * 0.6;
-                if g == Glyph::Details {
-                    p.line_segment([pos2(c.x - u, y), pos2(c.x + u, y)], s);
-                } else {
-                    p.circle_filled(pos2(c.x - u, y), 1.2, color);
-                    p.line_segment([pos2(c.x - u * 0.6, y), pos2(c.x + u, y)], s);
-                }
-            }
-        }
-        Glyph::Grid => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let q = Rect::from_center_size(
-                    c + vec2(dx * u * 0.5, dy * u * 0.5),
-                    vec2(u * 0.7, u * 0.7),
-                );
-                p.rect_stroke(q, CornerRadius::same(1), s, StrokeKind::Middle);
-            }
-        }
-        Glyph::Search => {
-            p.circle_stroke(c - vec2(u * 0.2, u * 0.2), u * 0.55, s);
-            p.line_segment([c + vec2(u * 0.2, u * 0.2), c + vec2(u * 0.8, u * 0.8)], s);
-        }
-        Glyph::Close => {
-            p.line_segment([c - vec2(u, u) * 0.6, c + vec2(u, u) * 0.6], s);
-            p.line_segment([c + vec2(-u, u) * 0.6, c + vec2(u, -u) * 0.6], s);
-        }
-        Glyph::Plus => {
-            p.line_segment([c - vec2(u, 0.0), c + vec2(u, 0.0)], s);
-            p.line_segment([c - vec2(0.0, u), c + vec2(0.0, u)], s);
-        }
-        Glyph::Cut => {
-            p.circle_stroke(c + vec2(-u * 0.45, u * 0.55), u * 0.3, s);
-            p.circle_stroke(c + vec2(u * 0.45, u * 0.55), u * 0.3, s);
-            p.line_segment([c + vec2(-u * 0.25, u * 0.3), c + vec2(u * 0.4, -u)], s);
-            p.line_segment([c + vec2(u * 0.25, u * 0.3), c + vec2(-u * 0.4, -u)], s);
-        }
-        Glyph::Copy => {
-            p.rect_stroke(
-                Rect::from_min_size(c + vec2(-u * 0.8, -u * 0.8), vec2(u * 1.1, u * 1.2)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-            p.rect_stroke(
-                Rect::from_min_size(c + vec2(-u * 0.3, -u * 0.35), vec2(u * 1.1, u * 1.2)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-        }
-        Glyph::Paste => {
-            p.rect_stroke(
-                Rect::from_center_size(c + vec2(0.0, u * 0.1), vec2(u * 1.5, u * 1.7)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-            p.rect_filled(
-                Rect::from_center_size(c + vec2(0.0, -u * 0.75), vec2(u * 0.7, u * 0.35)),
-                CornerRadius::same(1),
-                color,
-            );
-        }
-        Glyph::Rename => {
-            p.rect_stroke(
-                Rect::from_center_size(c, vec2(u * 1.9, u * 1.0)),
-                CornerRadius::same(2),
-                s,
-                StrokeKind::Middle,
-            );
-            p.line_segment([c + vec2(u * 0.3, -u * 0.8), c + vec2(u * 0.3, u * 0.8)], s);
-        }
-        Glyph::Delete => {
-            p.line_segment([c + vec2(-u, -u * 0.6), c + vec2(u, -u * 0.6)], s);
-            p.line_segment(
-                [c + vec2(-u * 0.3, -u * 0.9), c + vec2(u * 0.3, -u * 0.9)],
-                s,
-            );
-            let body = vec![
-                c + vec2(-u * 0.75, -u * 0.6),
-                c + vec2(-u * 0.55, u),
-                c + vec2(u * 0.55, u),
-                c + vec2(u * 0.75, -u * 0.6),
-            ];
-            p.add(egui::Shape::line(body, s));
-        }
-        Glyph::NewFolder => {
-            folder(
-                p,
-                Rect::from_center_size(c - vec2(u * 0.2, 0.0), vec2(u * 1.8, u * 1.8)),
-                false,
-            );
-            let pc = c + vec2(u * 0.65, u * 0.55);
-            p.circle_filled(pc, u * 0.45, Color32::from_rgb(0x16, 0xA3, 0x4A));
-            let w = Stroke::new(1.4, Color32::WHITE);
-            p.line_segment([pc - vec2(u * 0.25, 0.0), pc + vec2(u * 0.25, 0.0)], w);
-            p.line_segment([pc - vec2(0.0, u * 0.25), pc + vec2(0.0, u * 0.25)], w);
-        }
-        Glyph::ChevronDown => {
-            let w = u * 0.55;
-            p.line_segment([c + vec2(-w, -w * 0.5), c + vec2(0.0, w * 0.5)], s);
-            p.line_segment([c + vec2(0.0, w * 0.5), c + vec2(w, -w * 0.5)], s);
-        }
-        Glyph::ChevronRight => {
-            let w = u * 0.5;
-            p.line_segment([c + vec2(-w * 0.5, -w), c + vec2(w * 0.5, 0.0)], s);
-            p.line_segment([c + vec2(w * 0.5, 0.0), c + vec2(-w * 0.5, w)], s);
-        }
-        Glyph::Sort => {
-            let x0 = c.x - u * 0.45;
-            let x1 = c.x + u * 0.45;
-            p.line_segment([pos2(x0, c.y - u), pos2(x0, c.y + u)], s);
-            p.line_segment([pos2(x0, c.y - u), pos2(x0 - u * 0.35, c.y - u * 0.6)], s);
-            p.line_segment([pos2(x0, c.y - u), pos2(x0 + u * 0.35, c.y - u * 0.6)], s);
-            p.line_segment([pos2(x1, c.y - u), pos2(x1, c.y + u)], s);
-            p.line_segment([pos2(x1, c.y + u), pos2(x1 - u * 0.35, c.y + u * 0.6)], s);
-            p.line_segment([pos2(x1, c.y + u), pos2(x1 + u * 0.35, c.y + u * 0.6)], s);
-        }
-        Glyph::More => {
-            for dx in [-0.6, 0.0, 0.6] {
-                p.circle_filled(pos2(c.x + dx * h, c.y), h * 0.16, color);
-            }
-        }
-        Glyph::Group => {
-            for i in 0..2 {
-                let y = c.y - u * 0.6 + i as f32 * u * 1.1;
-                p.rect_filled(
-                    Rect::from_min_size(pos2(c.x - u, y - 1.0), vec2(u * 0.5, 2.5)),
-                    CornerRadius::ZERO,
-                    color,
-                );
-                p.line_segment(
-                    [
-                        pos2(c.x - u * 0.3, y + u * 0.35),
-                        pos2(c.x + u, y + u * 0.35),
-                    ],
-                    s,
-                );
-            }
-        }
-        Glyph::Preview | Glyph::Dual => {
-            let q = Rect::from_center_size(c, vec2(u * 2.0, u * 1.6));
-            p.rect_stroke(q, CornerRadius::same(2), s, StrokeKind::Middle);
-            let x = if g == Glyph::Preview {
-                q.right() - u * 0.7
-            } else {
-                q.center().x
-            };
-            p.line_segment([pos2(x, q.top()), pos2(x, q.bottom())], s);
-        }
-        Glyph::Settings => {
-            p.circle_stroke(c, u * 0.4, s);
-            for i in 0..8 {
-                let a = i as f32 * PI / 4.0;
-                let d = vec2(a.cos(), a.sin());
-                p.line_segment(
-                    [c + d * u * 0.62, c + d * u * 0.95],
-                    Stroke::new(2.2, color),
-                );
-            }
-            p.circle_stroke(c, u * 0.68, s);
-        }
+    if g == Glyph::NewFolder {
+        // Coloured: a folder with a green plus.
+        let c = r.center();
+        let u = r.width().min(r.height()) * 0.5 * 0.62;
+        folder(
+            p,
+            Rect::from_center_size(c - vec2(u * 0.2, 0.0), vec2(u * 1.8, u * 1.8)),
+            false,
+        );
+        let pc = c + vec2(u * 0.65, u * 0.55);
+        p.circle_filled(pc, u * 0.45, Color32::from_rgb(0x16, 0xA3, 0x4A));
+        let w = Stroke::new(1.4, Color32::WHITE);
+        p.line_segment([pc - vec2(u * 0.25, 0.0), pc + vec2(u * 0.25, 0.0)], w);
+        p.line_segment([pc - vec2(0.0, u * 0.25), pc + vec2(0.0, u * 0.25)], w);
+        return;
     }
+    // The 24-grid icons fill ~75 % of their box; the old glyphs used ~62 %
+    // of `r`, so draw them in a box a bit smaller than `r`.
+    let side = r.width().min(r.height()) * 0.84;
+    super::vector::draw(
+        p,
+        Rect::from_center_size(r.center(), vec2(side, side)),
+        glyph_els(g),
+        color,
+    );
 }
 
 /// Icon button that stays highlighted while `on` (pane toggles).
@@ -562,20 +457,24 @@ fn icon_button(ui: &mut egui::Ui, g: Glyph, enabled: bool, on: bool, tip: &str) 
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 32.0), sense);
     let r = CornerRadius::same(super::theme::RADIUS);
-    if on {
-        ui.painter().rect_filled(rect, r, pal.selected);
+    let ctx = ui.ctx().clone();
+    // Fill fades between off, hovered and on; pressing darkens it.
+    let on_t = super::fx::fade(&ctx, resp.id.with("on"), on, 0.15);
+    let hov_t = super::fx::fade(&ctx, resp.id.with("hov"), enabled && resp.hovered(), 0.12);
+    if on_t > 0.0 {
+        ui.painter()
+            .rect_filled(rect, r, pal.selected.gamma_multiply(on_t));
     }
     if enabled && resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(rect, r, pal.pressed);
-    } else if enabled && resp.hovered() {
-        ui.painter().rect_filled(rect, r, pal.hover);
+    } else if hov_t > 0.0 {
+        ui.painter()
+            .rect_filled(rect, r, pal.hover.gamma_multiply(hov_t));
     }
     let color = if !enabled {
         pal.text3.gamma_multiply(0.6)
-    } else if on {
-        pal.accent
     } else {
-        pal.text
+        super::theme::mix(pal.text, pal.accent, on_t)
     };
     glyph(
         ui.painter(),

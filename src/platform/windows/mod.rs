@@ -3,6 +3,7 @@
 
 pub mod clipboard;
 pub mod default_fm;
+pub mod dialogs;
 pub mod hotkey;
 pub mod install;
 pub mod mft;

@@ -9,7 +9,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-const CACHE_BYTES: usize = 4 * 1024 * 1024;
+const CACHE_BYTES: usize = 10 * 1024 * 1024;
 
 type Px = (Vec<u8>, [usize; 2]);
 
@@ -81,7 +81,7 @@ impl SysIcons {
                     let tex = ctx.load_texture(
                         format!("icon:{key}"),
                         egui::ColorImage::from_rgba_unmultiplied(size, &rgba),
-                        egui::TextureOptions::LINEAR,
+                        crate::thumbs::SMOOTH,
                     );
                     self.cache.insert(key, tex, rgba.len());
                 }

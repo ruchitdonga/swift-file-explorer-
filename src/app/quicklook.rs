@@ -233,11 +233,10 @@ impl App {
         self.quicklook.content = match data {
             QlData::Image(rgba, size) => {
                 let img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                Content::Image(self.ctx.load_texture(
-                    "quicklook",
-                    img,
-                    egui::TextureOptions::LINEAR,
-                ))
+                Content::Image(
+                    self.ctx
+                        .load_texture("quicklook", img, crate::thumbs::SMOOTH),
+                )
             }
             QlData::Text(t, more) => Content::Text(t, more),
             QlData::Folder(n, c) => Content::Folder(n, c),
@@ -414,8 +413,10 @@ impl App {
                         );
                     }
                     Content::Image(t) => {
-                        let s = t.resolution_vec2();
-                        let fit = (body.width() / s.x).min(body.height() / s.y).min(2.0);
+                        // In points, so "actual size" is one picture pixel per
+                        // screen pixel at any display scaling.
+                        let s = t.resolution_vec2() / ui.ctx().pixels_per_point();
+                        let fit = (body.width() / s.x).min(body.height() / s.y).min(1.5);
                         // Zoom with the wheel (around the pointer), drag to
                         // pan, double-click toggles fit / actual size.
                         let resp = ui.interact(

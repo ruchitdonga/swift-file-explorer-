@@ -20,6 +20,9 @@ pub struct SettingsUi {
     pub menu_entry: Option<bool>,
     #[cfg(windows)]
     pub win_e: Option<bool>,
+    /// "Use Swift for Open dialogs" (registry state, None = read again).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub open_dialogs: Option<bool>,
     #[cfg(windows)]
     pub extras_error: Option<String>,
     #[cfg(windows)]
@@ -859,12 +862,12 @@ impl App {
                 .data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique("app-icon")));
             let tex = tex.unwrap_or_else(|| {
                 let img = egui::ColorImage::from_rgba_unmultiplied(
-                    [64, 64],
-                    &crate::icon_art::icon_rgba(64),
+                    [128, 128],
+                    &crate::icon_art::icon_rgba(128),
                 );
                 let t = ui
                     .ctx()
-                    .load_texture("app-icon", img, egui::TextureOptions::LINEAR);
+                    .load_texture("app-icon", img, crate::thumbs::SMOOTH);
                 ui.ctx()
                     .data_mut(|d| d.insert_temp(egui::Id::unique("app-icon"), t.clone()));
                 t
@@ -1050,6 +1053,33 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
             std::thread::spawn(fm::restart_explorer);
         }
     });
+    rule(ui);
+    let dlg_on = *st
+        .open_dialogs
+        .get_or_insert_with(crate::platform::windows::dialogs::is_enabled);
+    let mut d = dlg_on;
+    row(
+        ui,
+        "Use Swift for Open dialogs in other apps",
+        Some(
+            "When an app shows Windows' Open dialog (to attach or upload a file), Swift opens \
+             instead and hands it the files you pick. Hold Shift to get Windows' dialog. \
+             Save dialogs and folder pickers stay as they are.",
+        ),
+        |ui| {
+            if switch(ui, &mut d)
+                .on_hover_text(format!(
+                    "Runs a small background helper (started at sign-in while this is on). \
+                     Nothing is injected into other programs.\nRegistry: {}",
+                    crate::platform::windows::dialogs::KEY
+                ))
+                .changed()
+            {
+                st.extras_error = set(d, crate::platform::windows::dialogs::set_enabled);
+                st.open_dialogs = None;
+            }
+        },
+    );
     rule(ui);
     let mut jump = false;
     row(

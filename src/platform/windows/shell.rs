@@ -666,7 +666,8 @@ fn jumbo_icon(path: &Path, by_ext: bool, is_dir: bool) -> Option<(Vec<u8>, [usiz
         let out = hicon_to_rgba(icon);
         let _ = DestroyIcon(icon);
         let (px, size) = out?;
-        Some(trim_and_fit(px, size, 96))
+        // 144 px: sharp at 72 points on a 200 % display.
+        Some(trim_and_fit(px, size, 144))
     }
 }
 

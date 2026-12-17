@@ -131,7 +131,7 @@ fn open_swift() {
 
 /// After an update or Setup, this agent may still run from the old file
 /// (`swift.exe.old`): start the new `swift.exe` next to it instead.
-fn current_program(exe: &std::path::Path) -> std::path::PathBuf {
+pub(super) fn current_program(exe: &std::path::Path) -> std::path::PathBuf {
     let s = exe.as_os_str().to_string_lossy();
     match s.strip_suffix(".old") {
         Some(base) if std::path::Path::new(base).is_file() => base.into(),
@@ -203,7 +203,7 @@ where
     }
 }
 
-fn class_of(h: HWND) -> String {
+pub(super) fn class_of(h: HWND) -> String {
     let mut buf = [0u16; 64];
     // SAFETY: buf is a valid output buffer.
     let n = unsafe { GetClassNameW(h, &mut buf) }.max(0) as usize;
@@ -211,7 +211,7 @@ fn class_of(h: HWND) -> String {
 }
 
 /// The "File name" edit box of a standard Open/Save dialog, if `dlg` is one.
-fn name_box(dlg: HWND) -> Option<HWND> {
+pub(super) fn name_box(dlg: HWND) -> Option<HWND> {
     if dlg.is_invalid() || class_of(dlg) != "#32770" {
         return None;
     }
@@ -250,7 +250,7 @@ fn name_box(dlg: HWND) -> Option<HWND> {
     f.edit
 }
 
-fn set_text(edit: HWND, text: &str) {
+pub(super) fn set_text(edit: HWND, text: &str) {
     let w = super::wide(text);
     // SAFETY: WM_SETTEXT is marshalled across processes; w outlives the
     // call, and the timeout keeps a hung dialog from blocking us.
@@ -269,7 +269,7 @@ fn set_text(edit: HWND, text: &str) {
 
 /// Press the dialog's Open/Save button (IDOK). With a folder path in the
 /// name box this only changes the dialog's folder.
-fn press_ok(dlg: HWND) {
+pub(super) fn press_ok(dlg: HWND) {
     // SAFETY: plain window calls; the dialog validates the command.
     unsafe {
         let btn = GetDlgItem(Some(dlg), 1).unwrap_or_default();

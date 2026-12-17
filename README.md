@@ -341,6 +341,14 @@ cargo test
   open Swift instead of the system file dialog. Pick files, click Upload,
   and the page gets them as if chosen in the dialog. Shift+click an upload
   button for the usual dialog. See [Browser uploads](#browser-uploads).
+- **Swift for Open dialogs in other apps** (Windows, Settings ›
+  Integration, off by default): when any app shows Windows' Open dialog to
+  attach or upload a file (WhatsApp, Discord, Office, Photoshop…), Swift's
+  picker opens instead. Pick files and click Open: Swift types them into
+  the app's own dialog and presses Open, so the app gets them as usual.
+  Cancel cancels. Hold **Shift** while the dialog opens to get Windows'
+  dialog. Save dialogs and folder pickers are left alone. See
+  [Open dialogs in other apps](#open-dialogs-in-other-apps).
 - **Ctrl+G in file dialogs** (Windows, Settings, off by default): in a
   standard Open or Save dialog, such as a browser's upload picker, Ctrl+G
   goes to the folder open in Swift and types the names of the files
@@ -507,6 +515,33 @@ created that is left empty. It also deletes the `SwiftWinE` sign-in entry
 (the helper quits within 5 seconds) and removes the `E` from
 `DisabledHotkeys`, but only if Swift added it. Explorer takes Win+E back
 at its next restart.
+
+### Open dialogs in other apps
+
+**"Use Swift for Open dialogs in other apps"** (Settings › Integration,
+Windows, off by default). A small background helper (`swift.exe
+--dialog-agent`, no window) checks the front window a few times a second.
+When it's a standard Windows Open dialog (its button says Open; Save
+dialogs and "Select Folder" pickers are skipped), the helper hides it and
+opens Swift's picker, filtered to the file types the dialog asks for.
+Pick files and click Open (or double-click one): Swift types the full
+path, or the folder and then the names for several files from one
+folder, into the dialog's File name box and presses Open. Cancel presses
+the dialog's Cancel. If the dialog refuses the answer (an app that takes
+one file, say), it comes back so you can see why. Hold Shift while the
+dialog opens to keep Windows' dialog that time.
+
+Nothing is injected into other programs and the system dialog isn't
+replaced: the app still gets its answer from its own dialog, through
+standard window messages. Apps that draw their own picker instead of
+Windows' aren't covered.
+
+| Key | What Swift does |
+|---|---|
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `SwiftOpenDialogs` | `"…\swift.exe" --dialog-agent`: starts the helper at sign-in |
+
+Turning it off deletes that value; the helper notices within 3 seconds and
+quits. Uninstalling Swift removes it too.
 
 ### Browser uploads
 

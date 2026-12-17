@@ -11,6 +11,13 @@ use std::sync::{Arc, Condvar, Mutex};
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub const THUMB_PX: u32 = 128;
+
+/// Linear filtering with mipmaps: pictures stay smooth when drawn smaller
+/// than their pixels (no shimmering or jagged edges).
+pub const SMOOTH: egui::TextureOptions = egui::TextureOptions {
+    mipmap_mode: Some(egui::TextureFilter::Linear),
+    ..egui::TextureOptions::LINEAR
+};
 pub const CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// Don't decode images larger than this (keeps worker RAM bounded).
 pub const MAX_FILE: u64 = 64 * 1024 * 1024;
@@ -221,11 +228,7 @@ impl Thumbs {
                 Some(rgba) if d.size[0] > 0 => {
                     let img = egui::ColorImage::from_rgba_unmultiplied(d.size, &rgba);
                     let cost = rgba.len();
-                    let tex = ctx.load_texture(
-                        format!("thumb:{}", d.key.0.display()),
-                        img,
-                        egui::TextureOptions::LINEAR,
-                    );
+                    let tex = ctx.load_texture(format!("thumb:{}", d.key.0.display()), img, SMOOTH);
                     self.cache.insert(d.key, tex, cost);
                 }
                 _ => {

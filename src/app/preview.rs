@@ -180,10 +180,7 @@ impl App {
         self.preview.content = match data {
             PreviewData::Image(rgba, size) => {
                 let img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                Content::Image(
-                    self.ctx
-                        .load_texture("preview", img, egui::TextureOptions::LINEAR),
-                )
+                Content::Image(self.ctx.load_texture("preview", img, crate::thumbs::SMOOTH))
             }
             PreviewData::Text(t, more) => Content::Text(t, more),
             PreviewData::Folder(n) => Content::Folder(n),
@@ -270,8 +267,8 @@ impl App {
         ui.add_space(6.0);
         match &self.preview.content {
             Content::Image(t) => {
-                let s = t.resolution_vec2();
-                let w = ui.available_width().min(s.x.max(1.0) * 2.0);
+                let s = t.resolution_vec2() / ui.ctx().pixels_per_point();
+                let w = ui.available_width().min(s.x.max(1.0) * 1.5);
                 let scale = (w / s.x).min(360.0 / s.y.max(1.0));
                 let a = super::fx::progress(
                     ui.ctx(),

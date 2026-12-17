@@ -273,6 +273,8 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
             sp.interact_size.y = 28.0;
             sp.menu_margin = Margin::same(6);
             sp.window_margin = Margin::same(16);
+            // Menus, windows and panels ease in and out (0 = instant).
+            style.animation_time = if s.animations { 0.16 } else { 0.0 };
             sp.indent = 16.0;
             sp.icon_width = 16.0;
             sp.icon_width_inner = 9.0;

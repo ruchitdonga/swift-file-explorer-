@@ -147,7 +147,7 @@ impl SetupApp {
                 &crate::icon_art::icon_rgba(128),
             );
             ui.ctx()
-                .load_texture("setup-icon", img, egui::TextureOptions::LINEAR)
+                .load_texture("setup-icon", img, crate::thumbs::SMOOTH)
         });
         ui.horizontal(|ui| {
             ui.add(egui::Image::new((tex.id(), egui::vec2(56.0, 56.0))));

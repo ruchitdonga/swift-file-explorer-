@@ -127,6 +127,9 @@ pub fn install(desktop: bool) -> std::io::Result<PathBuf> {
     if fm::win_e_enabled() {
         fm::set_win_e(&exe, true)?;
     }
+    if super::dialogs::is_enabled() {
+        super::dialogs::set_enabled(&exe, true)?;
+    }
     if crate::picker::is_installed() {
         crate::picker::install(&exe)?;
     }
@@ -141,6 +144,7 @@ pub fn uninstall() -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let _ = fm::set_menu_entry(&exe, false);
     let _ = fm::set_win_e(&exe, false);
+    let _ = super::dialogs::set_enabled(&exe, false);
     crate::picker::uninstall();
     for l in [start_menu_link(), desktop_link()].into_iter().flatten() {
         let _ = std::fs::remove_file(l);

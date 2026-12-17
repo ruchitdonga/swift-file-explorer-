@@ -1040,9 +1040,15 @@ fn icon_px() -> f32 {
     f32::from_bits(ICON_PX.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// Thumbnail resolution to ask for at the current icon size.
-pub fn thumb_px() -> u32 {
-    if icon_px() > 130.0 { 256 } else { 128 }
+/// Thumbnail resolution to ask for at the current icon size, in real
+/// pixels (`ppp` = pixels per point: 1.5 at 150 % display scaling), in a
+/// few steps so the cache is shared.
+pub fn thumb_px(ppp: f32) -> u32 {
+    let need = icon_px() * ppp.max(1.0);
+    [96, 128, 192, 256, 384]
+        .into_iter()
+        .find(|&b| b as f32 >= need * 0.95)
+        .unwrap_or(384)
 }
 
 /// A Tiles cell: icon on the left; name, type and size on the right.

@@ -29,6 +29,7 @@ mod theme;
 mod toolbar;
 mod tools_ui;
 mod treemap;
+mod vector;
 mod view;
 mod watch;
 mod workspaces;
@@ -1527,7 +1528,17 @@ impl App {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 for (i, t) in self.toasts.iter().enumerate() {
-                    let p = fx::progress(ui.ctx(), t.at.elapsed().as_secs_f32(), 0.0, 0.22);
+                    let age = t.at.elapsed().as_secs_f32();
+                    let life = match t.kind {
+                        ToastKind::Info => 5.0,
+                        ToastKind::Error => 10.0,
+                    };
+                    // In: slide and fade (0.22 s). Out: fade over the last 0.35 s.
+                    let out = ((life - age) / 0.35).clamp(0.0, 1.0);
+                    if out < 1.0 {
+                        ui.ctx().request_repaint();
+                    }
+                    let p = fx::progress(ui.ctx(), age, 0.0, 0.22) * fx::ease_out(out);
                     // Slide in from the right while fading in.
                     let shift = egui::emath::TSTransform::from_translation(egui::vec2(
                         (1.0 - p) * 40.0,
@@ -1589,13 +1600,14 @@ fn draw_thumb(
         return false;
     };
     let fade_id = fx::id(("thumb", &path, e.mtime));
-    let Some(t) = thumbs.get(ctx, &path, e.mtime, view::thumb_px()) else {
+    let Some(t) = thumbs.get(ctx, &path, e.mtime, view::thumb_px(ctx.pixels_per_point())) else {
         // Register "not shown yet" so the thumbnail fades in when ready.
         fx::fade(ctx, fade_id, false, 0.25);
         return false;
     };
     let a = fx::fade(ctx, fade_id, true, 0.25);
-    let s = t.resolution_vec2();
+    // Texture pixels -> points; never stretched past its real pixels.
+    let s = t.resolution_vec2() / ctx.pixels_per_point();
     let scale = (r.width() / s.x).min(r.height() / s.y).min(1.0);
     let rect = Rect::from_center_size(r.center(), s * scale);
     p.add(
@@ -1634,10 +1646,12 @@ fn draw_sysicon(
     let Some(t) = icons.get(ctx, e, &path, large) else {
         return false;
     };
-    // Small icons at 16 px; big ones at their real size up to 72 px
-    // (Grid view), so a 48 px-only icon stays crisp.
+    // Small icons at 16 points; big ones up to 72 points (Grid view), but
+    // never stretched much past their real pixels, so an icon that only
+    // exists at 48 px stays crisp instead of turning blurry.
+    let real = t.resolution_vec2().x / ctx.pixels_per_point();
     let side = if large {
-        t.resolution_vec2().x.min(72.0).min(r.width())
+        (real * 1.2).min(72.0).min(r.width())
     } else {
         r.width().min(16.0)
     };
@@ -1799,23 +1813,28 @@ impl eframe::App for App {
                 .show_separator_line(false)
                 .show(ui, |ui| self.transfers_ui(ui));
         }
-        if self.settings.show_sidebar {
-            egui::Panel::left("sidebar")
-                .frame(card.outer_margin(m(g, 0, 0, 0)))
-                .show_separator_line(false)
-                .resizable(true)
-                .default_size(self.settings.sidebar_width)
-                .size_range(170.0..=480.0)
-                .show(ui, |ui| self.sidebar(ui));
+        // Both side panels slide in and out.
+        let mut side = self.settings.show_sidebar;
+        egui::Panel::left("sidebar")
+            .frame(card.outer_margin(m(g, 0, 0, 0)))
+            .show_separator_line(false)
+            .resizable(true)
+            .default_size(self.settings.sidebar_width)
+            .size_range(170.0..=480.0)
+            .show_collapsible(ui, &mut side, |ui| self.sidebar(ui));
+        if side != self.settings.show_sidebar {
+            self.settings.show_sidebar = side;
+            self.settings_dirty = true;
         }
-        if self.settings.preview_open {
+        let mut open = self.settings.preview_open;
+        {
             egui::Panel::right("preview")
                 .frame(card.outer_margin(m(0, g, 0, 0)))
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .size_range(220.0..=700.0)
-                .show(ui, |ui| {
+                .show_collapsible(ui, &mut open, |ui| {
                     theme::panel_header(ui, Some(icons::Glyph::Preview), "Inspector", |_| {});
                     egui::Frame::new()
                         .inner_margin(egui::Margin::same(12))
@@ -1824,6 +1843,10 @@ impl eframe::App for App {
                             self.preview_ui(ui)
                         });
                 });
+        }
+        if open != self.settings.preview_open {
+            self.settings.preview_open = open;
+            self.settings_dirty = true;
         }
         // Live updates: watch every folder shown in a pane.
         let shown: Vec<PathBuf> = self

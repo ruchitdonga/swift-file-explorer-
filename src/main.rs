@@ -138,6 +138,20 @@ fn main() {
         }
         return;
     }
+    // Another app's Open dialog asked for files (see dialogs.rs).
+    if args.iter().any(|a| a == "--pick-dialog") {
+        let req = picker::PickRequest::for_dialog(&args);
+        let settings = settings::Settings::load();
+        let start = settings.last_folder.clone().filter(|p| p.is_dir());
+        run_ui(settings, start, false, t0, Some(req.clone()));
+        req.print_result();
+        return;
+    }
+    #[cfg(windows)]
+    if args.iter().any(|a| a == "--dialog-agent") {
+        platform::windows::dialogs::run_agent();
+        return;
+    }
     #[cfg(windows)]
     if args.iter().any(|a| a == "--win-e-agent") {
         platform::windows::hotkey::run_agent();
@@ -171,6 +185,8 @@ fn run_ui(
 ) {
     let [w, h] = settings.window_size;
     let title = match &pick {
+        Some(p) if p.for_app && !p.site.is_empty() => format!("Open in {} - Swift", p.site),
+        Some(p) if p.for_app => "Open - Swift".to_string(),
         Some(p) if !p.site.is_empty() => format!("Choose files to upload to {} - Swift", p.site),
         Some(_) => "Choose files to upload - Swift".to_string(),
         None => "Swift".to_string(),

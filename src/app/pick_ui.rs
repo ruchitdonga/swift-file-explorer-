@@ -1,5 +1,7 @@
-//! Browser upload picker mode: the Upload / Cancel bar at the bottom.
-//! (The browser side and the protocol live in `crate::picker`.)
+//! Picker mode: the Upload (or Open) / Cancel bar at the bottom, for the
+//! browser extension and for other apps' Open dialogs. (The browser side
+//! and the protocol live in `crate::picker`; dialogs in
+//! `platform::windows::dialogs`.)
 
 use super::App;
 use super::ToastKind;
@@ -38,22 +40,26 @@ impl App {
                 }
             }
         }
-        let site = if req.site.is_empty() {
-            "the page".to_string()
-        } else {
-            req.site.clone()
+        let site = match (req.site.is_empty(), req.for_app) {
+            (false, _) => req.site.clone(),
+            (true, false) => "the page".to_string(),
+            (true, true) => "the app".to_string(),
         };
-        ui.label(RichText::new(format!("Upload to {site}")).strong());
+        let verb = if req.for_app { "Open in" } else { "Upload to" };
+        ui.label(RichText::new(format!("{verb} {site}")).strong());
         ui.add_space(10.0);
         let problem = if count > 1 && !req.multiple {
             Some(format!("{site} takes one file"))
-        } else if total > crate::picker::MAX_TOTAL {
+        } else if req.for_app && count > 1 && !one_folder(&self.pane().selected_paths()) {
+            Some("Pick files from one folder".into())
+        } else if !req.for_app && total > crate::picker::MAX_TOTAL {
             Some("Over 1 GB: Shift+click the upload button for the usual dialog".into())
         } else {
             None
         };
+        let action = if req.for_app { "Open" } else { "Upload" };
         let summary = match count {
-            0 => "Select files, then Upload (or double-click one)".to_string(),
+            0 => format!("Select files, then {action} (or double-click one)"),
             1 => format!("1 file · {}", crate::util::fmt_size(total)),
             n => format!("{n} files · {}", crate::util::fmt_size(total)),
         };
@@ -66,16 +72,17 @@ impl App {
             ui.label(
                 RichText::new(format!("{name} isn't a type {site} asks for")).color(pal.text3),
             )
-            .on_hover_text(format!("The page accepts: {}", req.accept));
+            .on_hover_text(format!("It accepts: {}", req.accept));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let ok = count > 0 && problem.is_none();
             let upload = egui::Button::new(
-                RichText::new(if count > 1 { "Upload files" } else { "Upload" }).color(if ok {
-                    pal.on_accent
-                } else {
-                    pal.text3
-                }),
+                RichText::new(match (req.for_app, count > 1) {
+                    (true, _) => "Open",
+                    (false, true) => "Upload files",
+                    (false, false) => "Upload",
+                })
+                .color(if ok { pal.on_accent } else { pal.text3 }),
             )
             .fill(if ok { pal.accent } else { pal.button })
             .min_size(vec2(110.0, 28.0));
@@ -116,6 +123,18 @@ impl App {
             self.toast(ToastKind::Info, "This page takes one file");
             return;
         }
+        if req.for_app {
+            // An Open dialog takes names from one folder.
+            if !one_folder(&files) {
+                self.toast(ToastKind::Info, "Pick files from one folder");
+                return;
+            }
+            if let Ok(mut r) = req.result.lock() {
+                *r = Some(files);
+            }
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         let total: u64 = files
             .iter()
             .filter_map(|f| f.metadata().ok())
@@ -132,5 +151,14 @@ impl App {
             *r = Some(files);
         }
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+/// All paths in the same folder?
+fn one_folder(files: &[std::path::PathBuf]) -> bool {
+    let mut dirs = files.iter().map(|f| f.parent());
+    match dirs.next() {
+        Some(first) => dirs.all(|d| d == first),
+        None => true,
     }
 }
