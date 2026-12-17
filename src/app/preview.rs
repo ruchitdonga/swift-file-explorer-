@@ -513,39 +513,36 @@ impl App {
     }
 }
 
-/// Inspector properties: a label column and inset value fields.
+/// Inspector properties: quiet label on the left, value on the right,
+/// a hairline between rows (no boxes).
 fn inspector_rows(ui: &mut Ui, rows: &[(&str, String)]) {
     let pal = super::theme::pal(ui);
-    for (k, v) in rows {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), egui::Sense::hover());
+    let n = rows.len();
+    for (i, (k, v)) in rows.iter().enumerate() {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::hover());
         let p = ui.painter();
         p.text(
             egui::pos2(r.left(), r.center().y),
             egui::Align2::LEFT_CENTER,
             *k,
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(12.5),
             pal.text3,
-        );
-        let field = egui::Rect::from_min_max(
-            egui::pos2(r.left() + 78.0, r.top() + 2.0),
-            r.max - vec2(0.0, 2.0),
-        );
-        p.rect(
-            field,
-            egui::CornerRadius::same(super::theme::RADIUS),
-            pal.field,
-            egui::Stroke::new(1.0, pal.field_stroke),
-            egui::StrokeKind::Inside,
         );
         super::view::paint_text(
             p,
-            field.shrink2(vec2(8.0, 0.0)),
+            egui::Rect::from_min_max(egui::pos2(r.left() + 84.0, r.top()), r.max),
             v,
-            super::theme::mono(11.5),
+            egui::FontId::proportional(12.5),
             pal.text,
             false,
         );
-        ui.add_space(2.0);
+        if i + 1 < n {
+            p.hline(
+                r.left()..=r.right(),
+                r.bottom() - 0.5,
+                egui::Stroke::new(1.0, pal.divider),
+            );
+        }
     }
 }
 

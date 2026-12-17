@@ -14,7 +14,14 @@ use eframe::egui::{
 pub const SEMIBOLD: &str = "semibold";
 
 pub const RADIUS: u8 = 6;
-pub const CARD_RADIUS: u8 = 10;
+pub const CARD_RADIUS: u8 = 8;
+
+/// Windows draws Mica behind the window: leave the backdrop unpainted.
+pub static MICA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn mica() -> bool {
+    MICA.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// Space between panels.
 pub const GAP: i8 = 6;
 
@@ -105,59 +112,63 @@ pub fn palette(dark: bool) -> Pal {
         } else {
             rgb(0xFFFFFF)
         };
-        p.selected = if dark { c } else { mix(c, rgb(0xFFFFFF), 0.18) };
-        p.selected_hover = mix(p.selected, rgb(0xFFFFFF), 0.12);
+        // A soft tint of the accent (text stays normal on it).
+        p.selected = mix(p.content, c, if dark { 0.26 } else { 0.2 });
+        p.selected_hover = mix(p.content, c, if dark { 0.33 } else { 0.27 });
     }
     p
 }
 
 fn base_palette(dark: bool) -> Pal {
+    // "Mica": a warm, quiet backdrop (Windows 11's Mica shows through it
+    // where available), one content layer for files, and the orange accent
+    // used for focus and selection only.
     if dark {
         Pal {
             dark,
-            chrome: rgb(0x2B2C2F),
-            content: rgb(0x2F3033),
-            header: rgb(0x232427),
-            gap: rgb(0x18191B),
-            card_stroke: rgb(0x111214),
-            field: rgb(0x1E1F21),
-            field_hover: rgb(0x222326),
-            field_stroke: rgb(0x111214),
-            button: rgb(0x3A3B3F),
-            text: rgb(0xD8D8D4),
-            text2: rgb(0xA3A4A7),
-            text3: rgb(0x8D8E91),
+            chrome: rgb(0x2A2A2D),
+            content: rgb(0x2C2D30),
+            header: rgb(0x2C2D30),
+            gap: rgb(0x1F1F21),
+            card_stroke: rgb(0x3A3B3F),
+            field: rgb(0x1F2022),
+            field_hover: rgb(0x232427),
+            field_stroke: rgb(0x3A3B3F),
+            button: rgb(0x36373A),
+            text: rgb(0xE8E8E5),
+            text2: rgb(0xA9AAAD),
+            text3: rgb(0x8F9093),
             accent: rgb(0xFF8A1F),
             on_accent: rgb(0x18191B),
             hover: white(12),
             pressed: white(6),
-            selected: rgb(0xFF8A1F),
-            selected_hover: rgb(0xFF9A3C),
-            divider: rgb(0x1E1F21),
+            selected: rgb(0x55391F),
+            selected_hover: rgb(0x634224),
+            divider: rgb(0x38393C),
             danger: rgb(0xFF6B6B),
         }
     } else {
         Pal {
             dark,
-            chrome: rgb(0xE2E2DF),
-            content: rgb(0xEDEDEA),
-            header: rgb(0xD5D5D1),
-            gap: rgb(0xB4B4AF),
-            card_stroke: rgb(0xA6A6A1),
-            field: rgb(0xF8F8F6),
+            chrome: rgb(0xF6F3EF),
+            content: rgb(0xFBFAF8),
+            header: rgb(0xFBFAF8),
+            gap: rgb(0xEDE7E0),
+            card_stroke: rgb(0xDCD7D1),
+            field: rgb(0xFFFFFF),
             field_hover: rgb(0xFFFFFF),
-            field_stroke: rgb(0xA6A6A1),
-            button: rgb(0xF2F2F0),
+            field_stroke: rgb(0xD6D1CB),
+            button: rgb(0xFFFFFF),
             text: rgb(0x1E1F21),
             text2: rgb(0x4A4B4F),
-            text3: rgb(0x66676B),
+            text3: rgb(0x606165),
             accent: rgb(0xF07A0C),
             on_accent: rgb(0x18191B),
-            hover: black(12),
-            pressed: black(20),
-            selected: rgb(0xF59A3E),
-            selected_hover: rgb(0xF7A653),
-            divider: rgb(0xC4C4BF),
+            hover: black(10),
+            pressed: black(18),
+            selected: rgb(0xF9DEC5),
+            selected_hover: rgb(0xF7D3B1),
+            divider: rgb(0xE7E2DC),
             danger: rgb(0xC42B1C),
         }
     }
@@ -286,7 +297,7 @@ pub fn apply(ctx: &egui::Context, s: &Settings) {
                 (TextStyle::Button, FontId::proportional(14.0)),
                 (
                     TextStyle::Heading,
-                    FontId::new(20.0, FontFamily::Name(SEMIBOLD.into())),
+                    FontId::new(17.0, FontFamily::Name(SEMIBOLD.into())),
                 ),
                 (TextStyle::Monospace, FontId::monospace(13.0)),
             ]
@@ -400,7 +411,46 @@ pub fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
-/// A panel's header strip: an icon, an uppercase label, and optional
+/// A text field's box, Windows 11 style: a light outline, a slightly
+/// darker bottom edge, and an accent underline while focused (it fades).
+pub fn paint_field(ui: &Ui, rect: egui::Rect, hovered: bool, focused: bool, id: egui::Id) {
+    let p = pal(ui);
+    let r = CornerRadius::same(RADIUS);
+    let fill = if focused {
+        p.field
+    } else if hovered {
+        mix(p.field, p.text, if p.dark { 0.04 } else { 0.02 })
+    } else if p.dark {
+        p.field
+    } else {
+        mix(p.field, p.content, 0.5)
+    };
+    ui.painter().rect(
+        rect,
+        r,
+        fill,
+        Stroke::new(1.0, p.field_stroke.gamma_multiply(0.8)),
+        egui::StrokeKind::Inside,
+    );
+    // Bottom edge a touch darker (the Fluent "underline" look).
+    ui.painter().hline(
+        (rect.left() + 3.0)..=(rect.right() - 3.0),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, p.text3.gamma_multiply(0.45)),
+    );
+    let t = super::fx::fade(ui.ctx(), id.with("focusline"), focused, 0.15);
+    if t > 0.0 {
+        let w = rect.width() * (0.4 + 0.6 * t);
+        let line = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.bottom() - 1.0),
+            egui::vec2(w - 2.0, 2.0),
+        );
+        ui.painter()
+            .rect_filled(line, CornerRadius::same(1), p.accent.gamma_multiply(t));
+    }
+}
+
+/// A panel's header: an icon, a label, a hairline under it, and optional
 /// controls on the right. Returns the strip's rect.
 pub fn panel_header(
     ui: &mut Ui,
@@ -410,16 +460,11 @@ pub fn panel_header(
 ) -> egui::Rect {
     let p = pal(ui);
     let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius {
-            nw: CARD_RADIUS,
-            ne: CARD_RADIUS,
-            sw: 0,
-            se: 0,
-        },
-        p.header,
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+    ui.painter().hline(
+        (rect.left() + 8.0)..=(rect.right() - 8.0),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, p.divider),
     );
     // Controls first (right to left), so the title can stop before them.
     let mut child = ui.new_child(
@@ -450,9 +495,9 @@ pub fn panel_header(
             egui::pos2(x, rect.top()),
             egui::pos2(title_end.max(x), rect.bottom()),
         ),
-        &title.to_uppercase(),
-        semibold(11.0),
-        p.text3,
+        title,
+        semibold(12.5),
+        p.text2,
         false,
     );
     rect

@@ -355,10 +355,20 @@ cargo test
   selected there; you press Open. See [File dialogs](#file-dialogs).
 
 **Look and feel**
-- Workbench theme with rounded panels, dark and light.
+- Mica look, dark and light: on Windows 11 the desktop's colours glow
+  softly through the sidebar, tabs and status bar (Windows' own Mica
+  backdrop; Settings › Appearance › Mica window background, applies at the
+  next start). The files, toolbar and Inspector sit on one content layer.
+  Line icons throughout; the selection is a soft accent tint with an accent
+  bar (and a gentle orange glow in dark mode).
+- **Selection bar**: select files and a floating bar slides up with Copy,
+  Cut, Rename, Convert and Delete (to the Recycle Bin). Off in Settings ›
+  Appearance.
 - 8 accent colours and 3 row densities (Compact, Comfortable, Roomy).
-- Subtle animations (fades, gliding tab and sidebar markers). Turn them off
-  under Settings › Animations.
+- Motion: the active tab and the sidebar highlight slide, the Details /
+  List / Grid switch slides, grid items lift on hover, selections fade in,
+  panels slide open and closed. Turn it all off under Settings ›
+  Animations.
 - **Custom shortcuts**: Settings › Keyboard shortcuts lets you rebind 23
   actions or clear them. Conflicts are refused. Menus still show the
   default keys.

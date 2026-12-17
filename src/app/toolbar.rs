@@ -45,11 +45,14 @@ impl App {
         let mut dragging: Option<usize> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
+            // The active tab's background is part of the content layer below
+            // and slides to whichever tab is active (painted under the tabs).
+            let active_bg = ui.painter().add(egui::Shape::Noop);
             for (i, t) in self.tabs.iter().enumerate() {
                 let title = t.pane().loc.title();
                 let sel = i == self.active;
                 let w = if t.pinned { 44.0 } else { tab_w };
-                let (rect, _) = ui.allocate_exact_size(vec2(w, 30.0), egui::Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(vec2(w, 34.0), egui::Sense::hover());
                 let resp = ui.interact(
                     rect,
                     ui.scope_id().with(("tab", t.uid)),
@@ -67,19 +70,13 @@ impl App {
                     hovered && !sel,
                     0.12,
                 );
-                painter.rect_filled(
-                    rect,
-                    CornerRadius::same(8),
-                    if sel {
-                        pal.chrome
-                    } else {
-                        theme::mix(
-                            theme::mix(pal.gap, pal.chrome, 0.35),
-                            theme::mix(pal.gap, pal.chrome, 0.7),
-                            hov,
-                        )
-                    },
-                );
+                if !sel && hov > 0.0 {
+                    painter.rect_filled(
+                        rect.shrink2(vec2(0.0, 3.0)),
+                        CornerRadius::same(7),
+                        pal.hover.gamma_multiply(hov),
+                    );
+                }
                 if sel {
                     sel_rect = Some(rect);
                 }
@@ -184,18 +181,21 @@ impl App {
                     }
                 });
             }
-            // Accent underline glides to the active tab.
             if let Some(t) = sel_rect {
-                let x = super::fx::glide(ui.ctx(), super::fx::id("tab-x"), t.left(), 0.2);
-                let w = super::fx::glide(ui.ctx(), super::fx::id("tab-w"), t.width(), 0.2);
-                let inset = if t.width() < 60.0 { 8.0 } else { 12.0 };
-                ui.painter().rect_filled(
-                    Rect::from_min_size(
-                        egui::pos2(x + inset, t.bottom() - 3.0),
-                        vec2((w - 2.0 * inset).max(8.0), 3.0),
+                let x = super::fx::glide(ui.ctx(), super::fx::id("tab-x"), t.left(), 0.22);
+                let w = super::fx::glide(ui.ctx(), super::fx::id("tab-w"), t.width(), 0.22);
+                ui.painter().set(
+                    active_bg,
+                    egui::epaint::RectShape::filled(
+                        Rect::from_min_size(egui::pos2(x, t.top()), vec2(w, t.height() + 2.0)),
+                        CornerRadius {
+                            nw: 8,
+                            ne: 8,
+                            sw: 0,
+                            se: 0,
+                        },
+                        pal.content,
                     ),
-                    CornerRadius::same(2),
-                    pal.accent,
                 );
             }
             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
@@ -360,9 +360,9 @@ impl App {
                     ui,
                     &pal,
                     &[
-                        ("DETAILS", view == ViewMode::Details),
-                        ("LIST", view == ViewMode::List),
-                        ("GRID", view == ViewMode::Grid),
+                        ("Details", view == ViewMode::Details),
+                        ("List", view == ViewMode::List),
+                        ("Grid", view == ViewMode::Grid),
                     ],
                 )
             {
@@ -391,6 +391,37 @@ impl App {
     }
 
     /// File commands in the FILES header strip (laid out right to left).
+    /// Second toolbar row: the folder's name on the left, the commands on
+    /// the right, a hairline under it where the files begin.
+    pub(super) fn command_row(&mut self, ui: &mut Ui) {
+        let pal = theme::pal(ui);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::hover());
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(r)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        self.command_bar(&mut right);
+        let used = right.min_rect();
+        let title = self.pane().loc.title();
+        let end = if used.width() > 1.0 {
+            used.left() - 12.0
+        } else {
+            r.right()
+        };
+        super::view::paint_text(
+            ui.painter(),
+            Rect::from_min_max(
+                egui::pos2(r.left() + 4.0, r.top()),
+                egui::pos2(end, r.bottom()),
+            ),
+            &title,
+            theme::semibold(15.0),
+            pal.text,
+            false,
+        );
+    }
+
     pub(super) fn command_bar(&mut self, ui: &mut Ui) {
         use super::ops_ui::Cmd;
         let pal = theme::pal(ui);
@@ -576,7 +607,7 @@ impl App {
                 .lock_focus(true)
                 .desired_width(ui.available_width())
                 .min_size(vec2(0.0, 30.0))
-                .font(theme::mono(12.0))
+                .font(egui::FontId::proportional(13.0))
                 .margin(egui::Margin::symmetric(8, 7))
                 .hint_text("Path, web address or command (cmd, powershell, code .)");
             let out = te.show(ui);
@@ -622,17 +653,7 @@ impl App {
         let mut edit = false;
         let (rect, bg) =
             ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::click());
-        ui.painter().rect(
-            rect,
-            CornerRadius::same(theme::RADIUS),
-            if bg.hovered() {
-                pal.field_hover
-            } else {
-                pal.field
-            },
-            Stroke::new(1.0, pal.field_stroke),
-            egui::StrokeKind::Inside,
-        );
+        theme::paint_field(ui, rect, bg.hovered(), false, egui::Id::unique("pathbar"));
         let mut inner = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(vec2(8.0, 2.0)))
@@ -654,7 +675,11 @@ impl App {
                 let labels: Vec<String> = crumbs.iter().map(|(l, _)| l.clone()).collect();
                 let (skip, shown) = fit_crumbs(ui, &labels, ui.available_width());
                 if skip > 0 {
-                    ui.label(RichText::new("…").color(pal.text3).font(theme::mono(12.0)));
+                    ui.label(
+                        RichText::new("…")
+                            .color(pal.text3)
+                            .font(egui::FontId::proportional(13.0)),
+                    );
                     chevron(ui, &pal);
                 }
                 let last = crumbs.len().saturating_sub(1);
@@ -663,7 +688,7 @@ impl App {
                         chevron(ui, &pal);
                     }
                     let text = RichText::new(shown[i - skip].as_str())
-                        .font(theme::mono(12.0))
+                        .font(egui::FontId::proportional(13.0))
                         .color(if i == last { pal.text } else { pal.text3 });
                     let b = ui.add(
                         egui::Button::new(text)
@@ -715,7 +740,11 @@ impl App {
                 let labels: Vec<String> = crumbs.iter().map(|(l, _)| l.clone()).collect();
                 let (skip, shown) = fit_crumbs(ui, &labels, ui.available_width());
                 if skip > 0 {
-                    ui.label(RichText::new("…").color(pal.text3).font(theme::mono(12.0)));
+                    ui.label(
+                        RichText::new("…")
+                            .color(pal.text3)
+                            .font(egui::FontId::proportional(13.0)),
+                    );
                     chevron(ui, &pal);
                 }
                 let last = crumbs.len().saturating_sub(1);
@@ -727,7 +756,7 @@ impl App {
                     let is_archive =
                         matches!(&loc, Location::Archive { inner, .. } if inner.is_empty());
                     let text = RichText::new(label)
-                        .font(theme::mono(12.0))
+                        .font(egui::FontId::proportional(13.0))
                         .color(if i == last {
                             pal.text
                         } else if is_archive {
@@ -751,7 +780,7 @@ impl App {
                 ui.label(
                     RichText::new(other.title())
                         .color(pal.text)
-                        .font(theme::mono(12.0)),
+                        .font(egui::FontId::proportional(13.0)),
                 );
             }
         }
@@ -999,59 +1028,65 @@ fn vsep(ui: &mut Ui, pal: &theme::Pal) {
 
 /// A boxed group of icon buttons with dividers. Returns the clicked index.
 fn segmented_icons(ui: &mut Ui, pal: &theme::Pal, items: &[(Glyph, bool, &str)]) -> Option<usize> {
-    let cell = vec2(32.0, 30.0);
-    let (rect, _) = ui.allocate_exact_size(
-        vec2(cell.x * items.len() as f32, cell.y),
-        egui::Sense::hover(),
-    );
-    let p = ui.painter().clone();
-    p.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.field);
+    // Flat icon buttons: no box, a soft rounded highlight on hover.
     let mut clicked = None;
+    ui.spacing_mut().item_spacing.x = 2.0;
     for (i, (g, on, tip)) in items.iter().enumerate() {
-        let r = Rect::from_min_size(rect.min + vec2(cell.x * i as f32, 0.0), cell);
-        let sense = if *on {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        };
-        let resp = ui
-            .interact(r, ui.scope_id().with(("seg", i, *tip)), sense)
-            .on_hover_text(*tip);
-        if *on && resp.hovered() {
-            p.rect_filled(r.shrink(1.0), CornerRadius::ZERO, pal.hover);
-        }
-        if i > 0 {
-            p.line_segment(
-                [r.left_top(), r.left_bottom()],
-                Stroke::new(1.0, pal.field_stroke),
-            );
-        }
-        super::icons::glyph(
-            &p,
-            Rect::from_center_size(r.center(), vec2(15.0, 15.0)),
-            *g,
-            if *on {
-                pal.text
-            } else {
-                pal.text3.gamma_multiply(0.6)
-            },
-        );
-        if resp.clicked() {
+        if flat_icon(ui, pal, *g, *on, false, tip, ("seg", i)).clicked() {
             clicked = Some(i);
         }
     }
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(theme::RADIUS),
-        Stroke::new(1.0, pal.field_stroke),
-        egui::StrokeKind::Inside,
-    );
+    ui.spacing_mut().item_spacing.x = 6.0;
     clicked
+}
+
+/// A flat 32×30 icon button. `on` = a toggle that is switched on (accent
+/// tint, accent icon). Hover and the on state fade.
+fn flat_icon(
+    ui: &mut Ui,
+    pal: &theme::Pal,
+    g: Glyph,
+    enabled: bool,
+    on: bool,
+    tip: &str,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (r, resp) = ui.allocate_exact_size(vec2(32.0, 30.0), sense);
+    let id = ui.scope_id().with(("flat", salt));
+    let hov = super::fx::fade(ui.ctx(), id.with("h"), enabled && resp.hovered(), 0.12);
+    let on_t = super::fx::fade(ui.ctx(), id.with("o"), on, 0.16);
+    let p = ui.painter();
+    let cr = CornerRadius::same(theme::RADIUS);
+    if on_t > 0.0 {
+        p.rect_filled(r, cr, pal.selected.gamma_multiply(on_t));
+    }
+    if enabled && resp.is_pointer_button_down_on() {
+        p.rect_filled(r, cr, pal.pressed);
+    } else if hov > 0.0 {
+        p.rect_filled(r, cr, pal.hover.gamma_multiply(hov));
+    }
+    let c = if !enabled {
+        pal.text3.gamma_multiply(0.55)
+    } else {
+        theme::mix(pal.text, pal.accent, on_t)
+    };
+    super::icons::glyph(
+        p,
+        Rect::from_center_size(r.center(), vec2(16.0, 16.0)),
+        g,
+        c,
+    );
+    resp.on_hover_text(tip)
 }
 
 /// A boxed row of text choices; the active one is filled with the accent.
 fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Option<usize> {
-    let font = theme::semibold(11.0);
+    let font = egui::FontId::proportional(12.5);
     let widths: Vec<f32> = items
         .iter()
         .map(|(t, _)| {
@@ -1065,8 +1100,16 @@ fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Opti
     let total: f32 = widths.iter().sum();
     let (rect, _) = ui.allocate_exact_size(vec2(total, 30.0), egui::Sense::hover());
     let p = ui.painter().clone();
-    p.rect_filled(rect, CornerRadius::same(theme::RADIUS), pal.field);
-    // The accent block slides to the active choice.
+    // A sunken track; a raised thumb slides to the active choice.
+    p.rect_filled(
+        rect,
+        CornerRadius::same(theme::RADIUS + 1),
+        if pal.dark {
+            Color32::from_black_alpha(60)
+        } else {
+            Color32::from_black_alpha(14)
+        },
+    );
     let mut x = rect.left();
     let mut on_x = None;
     for ((_, on), w) in items.iter().zip(&widths) {
@@ -1079,10 +1122,21 @@ fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Opti
         let id = ui.scope_id().with(("segslide", items.len()));
         let gx = super::fx::glide(ui.ctx(), id.with("x"), ox, 0.18);
         let gw = super::fx::glide(ui.ctx(), id.with("w"), ow, 0.18);
+        let thumb =
+            Rect::from_min_size(egui::pos2(gx, rect.top()), vec2(gw, rect.height())).shrink(3.0);
+        p.add(
+            egui::epaint::Shadow {
+                offset: [0, 1],
+                blur: 4,
+                spread: 0,
+                color: Color32::from_black_alpha(if pal.dark { 80 } else { 30 }),
+            }
+            .as_shape(thumb, CornerRadius::same(theme::RADIUS - 1)),
+        );
         p.rect_filled(
-            Rect::from_min_size(egui::pos2(gx, rect.top()), vec2(gw, rect.height())).shrink(2.0),
-            CornerRadius::same(theme::RADIUS - 2),
-            pal.accent,
+            thumb,
+            CornerRadius::same(theme::RADIUS - 1),
+            if pal.dark { pal.button } else { pal.field },
         );
     }
     let mut x = rect.left();
@@ -1101,8 +1155,12 @@ fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Opti
             r.center(),
             egui::Align2::CENTER_CENTER,
             *t,
-            font.clone(),
-            if *on { pal.on_accent } else { pal.text2 },
+            if *on {
+                theme::semibold(12.5)
+            } else {
+                font.clone()
+            },
+            if *on { pal.text } else { pal.text2 },
         );
         if resp.clicked() {
             clicked = Some(i);
@@ -1120,29 +1178,7 @@ fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Opti
 
 /// A boxed square toggle with an icon (accent when on).
 fn boxed_toggle(ui: &mut Ui, pal: &theme::Pal, g: Glyph, on: bool, tip: &str) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(32.0, 30.0), egui::Sense::click());
-    let p = ui.painter();
-    let fill = if on {
-        theme::mix(pal.button, pal.accent, 0.18)
-    } else if resp.hovered() {
-        theme::mix(pal.button, pal.text, 0.06)
-    } else {
-        pal.button
-    };
-    p.rect(
-        r,
-        CornerRadius::same(theme::RADIUS),
-        fill,
-        Stroke::new(1.0, pal.card_stroke),
-        egui::StrokeKind::Inside,
-    );
-    super::icons::glyph(
-        p,
-        Rect::from_center_size(r.center(), vec2(16.0, 16.0)),
-        g,
-        if on { pal.accent } else { pal.text },
-    );
-    resp.on_hover_text(tip)
+    flat_icon(ui, pal, g, true, on, tip, ("toggle", tip))
 }
 
 /// Compact header-strip button: icon + uppercase label (+ chevron).
@@ -1155,7 +1191,7 @@ fn strip_button(
     color: Option<Color32>,
     menu: bool,
 ) -> egui::Response {
-    let font = theme::semibold(11.0);
+    let font = egui::FontId::proportional(13.0);
     // Narrow panes (dual pane) show icons only; the label is the tooltip.
     let compact = ui.ctx().data(|d| {
         d.get_temp::<bool>(egui::Id::unique("strip-compact"))
@@ -1164,7 +1200,7 @@ fn strip_button(
     let text = if compact {
         String::new()
     } else {
-        label.to_uppercase()
+        label.to_string()
     };
     let tw = if compact {
         -6.0
@@ -1180,7 +1216,7 @@ fn strip_button(
     } else {
         egui::Sense::hover()
     };
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), sense);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), sense);
     let p = ui.painter();
     let hov = super::fx::fade(
         ui.ctx(),

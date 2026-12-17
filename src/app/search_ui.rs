@@ -45,35 +45,7 @@ impl App {
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
         let focused = ui.memory(|m| m.has_focus(id));
         let hovered = ui.rect_contains_pointer(rect);
-        let r = egui::CornerRadius::same(theme::RADIUS);
-        ui.painter().rect(
-            rect,
-            r,
-            if focused || hovered {
-                pal.field_hover
-            } else {
-                pal.field
-            },
-            egui::Stroke::new(1.0, pal.field_stroke),
-            egui::StrokeKind::Inside,
-        );
-        if focused {
-            // Fluent focus: accent underline.
-            let line = egui::Rect::from_min_max(
-                egui::pos2(rect.left() + 1.0, rect.bottom() - 2.0),
-                egui::pos2(rect.right() - 1.0, rect.bottom()),
-            );
-            ui.painter().rect_filled(
-                line,
-                egui::CornerRadius {
-                    nw: 0,
-                    ne: 0,
-                    sw: theme::RADIUS,
-                    se: theme::RADIUS,
-                },
-                pal.accent,
-            );
-        }
+        theme::paint_field(ui, rect, hovered, focused, id);
         glyph(
             ui.painter(),
             egui::Rect::from_min_size(

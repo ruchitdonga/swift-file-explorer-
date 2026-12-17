@@ -7,6 +7,7 @@ pub mod dialogs;
 pub mod hotkey;
 pub mod install;
 pub mod mft;
+pub mod mica;
 pub mod preview_host;
 pub mod props;
 pub mod search_index;

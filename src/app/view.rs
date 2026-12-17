@@ -487,6 +487,42 @@ fn scroll_into_view(pane: &mut Pane, row: usize, row_h: f32) -> Option<f32> {
     }
 }
 
+/// A selected row or cell at strength `t` (0..1, it fades): the accent
+/// tint, and in dark mode a soft orange glow and edge.
+fn paint_selection(
+    p: &egui::Painter,
+    ui: &Ui,
+    r: Rect,
+    corner: CornerRadius,
+    t: f32,
+    hovered: bool,
+    focused: bool,
+) {
+    let pal = super::theme::pal(ui);
+    if pal.dark && focused {
+        p.add(
+            egui::epaint::Shadow {
+                offset: [0, 0],
+                blur: 14,
+                spread: 0,
+                color: pal.accent.gamma_multiply(0.22 * t),
+            }
+            .as_shape(r, corner),
+        );
+    }
+    if let Some(bg) = row_colors(ui, true, hovered, focused) {
+        p.rect_filled(r, corner, bg.gamma_multiply(t));
+    }
+    if pal.dark && focused {
+        p.rect_stroke(
+            r,
+            corner,
+            Stroke::new(1.0, pal.accent.gamma_multiply(0.55 * t)),
+            StrokeKind::Inside,
+        );
+    }
+}
+
 fn row_colors(ui: &Ui, selected: bool, hovered: bool, focused_pane: bool) -> Option<Color32> {
     let p = super::theme::pal(ui);
     if selected {
@@ -697,7 +733,9 @@ fn row_body(
                 Row::Item(i) => {
                     let selected = pane.sel.contains(i);
                     let pal = super::theme::pal(ui);
-                    let solid = selected && focused;
+                    // The selection is a soft accent tint, so text keeps its normal colour.
+                    let solid = false;
+                    let _ = focused;
                     let pill = rect.shrink2(vec2(6.0, 1.5));
                     let r6 = CornerRadius::same(super::theme::RADIUS);
                     let hov = super::fx::fade(
@@ -706,11 +744,17 @@ fn row_body(
                         resp.hovered(),
                         0.12,
                     );
-                    if selected {
-                        if let Some(bg) = row_colors(ui, true, resp.hovered(), focused) {
-                            p.rect_filled(pill, r6, bg);
-                        }
-                    } else if hov > 0.0 {
+                    // The selection fades in and out; dark mode adds a glow.
+                    let sel_t = super::fx::fade(
+                        ui.ctx(),
+                        ui.scope_id().with(("rowsel", pane.id, i)),
+                        selected,
+                        0.14,
+                    );
+                    if sel_t > 0.0 {
+                        paint_selection(&p, ui, pill, r6, sel_t, resp.hovered(), focused);
+                    }
+                    if !selected && hov > 0.0 {
                         p.rect_filled(pill, r6, pal.hover.gamma_multiply(hov));
                     }
                     if focused && pane.cursor == Some(row) && !selected {
@@ -722,15 +766,18 @@ fn row_body(
                         );
                     }
                     let e = &entries[i as usize];
-                    // File-type colour as a small rounded tag.
-                    p.rect_filled(
-                        Rect::from_min_size(
-                            pos2(pill.left() + 5.0, rect.center().y - 7.0),
-                            vec2(3.0, 14.0),
-                        ),
-                        CornerRadius::same(2),
-                        if solid { pal.on_accent } else { type_color(e) },
-                    );
+                    // Selected rows: an accent bar on the left (fades in).
+                    if sel_t > 0.0 {
+                        let h = 14.0 * sel_t;
+                        p.rect_filled(
+                            Rect::from_center_size(
+                                pos2(pill.left() + 3.5, rect.center().y),
+                                vec2(3.0, h),
+                            ),
+                            CornerRadius::same(2),
+                            pal.accent,
+                        );
+                    }
                     let (strong, weak) = if solid {
                         (
                             pal.on_accent,
@@ -878,45 +925,35 @@ fn row_body(
                                 };
                                 if let Some(size) = size {
                                     let txt = crate::util::fmt_size(size);
+                                    // A thin, quiet size meter before the number.
                                     let bar = Rect::from_min_size(
-                                        pos2(cell.left() + 8.0, cell.center().y - 3.0),
-                                        vec2(48.0, 6.0),
+                                        pos2(cell.left() + 8.0, cell.center().y - 2.0),
+                                        vec2(40.0, 4.0),
                                     );
-                                    p.rect_filled(
-                                        bar,
-                                        CornerRadius::same(3),
-                                        if solid {
-                                            super::theme::mix(pal.accent, pal.on_accent, 0.25)
-                                        } else {
-                                            pal.field
-                                        },
-                                    );
+                                    p.rect_filled(bar, CornerRadius::same(2), pal.divider);
                                     p.rect_filled(
                                         Rect::from_min_size(
                                             bar.min,
                                             vec2(bar.width() * size_fraction(size), bar.height()),
                                         ),
-                                        CornerRadius::same(3),
-                                        if solid { pal.on_accent } else { pal.text3 },
+                                        CornerRadius::same(2),
+                                        if solid {
+                                            pal.accent
+                                        } else {
+                                            pal.text3.gamma_multiply(0.7)
+                                        },
                                     );
                                     let r = Rect::from_min_max(
                                         pos2(bar.right() + 6.0, cell.top()),
                                         pos2(cell.right() - 8.0, cell.bottom()),
                                     );
-                                    paint_text(&p, r, &txt, super::theme::mono(11.5), weak, true);
+                                    paint_text(&p, r, &txt, font.clone(), weak, true);
                                 }
                             }
                             col => {
                                 let txt = cell_text(pane, cx, e, i, col);
                                 let r = cell.shrink2(vec2(8.0, 0.0));
-                                let f = match col {
-                                    Column::Modified
-                                    | Column::Created
-                                    | Column::DateTaken
-                                    | Column::Size => super::theme::mono(11.5),
-                                    _ => font.clone(),
-                                };
-                                paint_text(&p, r, &txt, f, weak, col == Column::Size);
+                                paint_text(&p, r, &txt, font.clone(), weak, col == Column::Size);
                             }
                         }
                     }
@@ -1015,9 +1052,13 @@ fn paint_check(ui: &Ui, p: &egui::Painter, r: Rect, on: bool, solid: bool) {
     };
     p.rect(
         r,
-        CornerRadius::same(3),
+        CornerRadius::same(4),
         fill,
-        Stroke::new(1.0, pal.text3),
+        if on {
+            Stroke::NONE
+        } else {
+            Stroke::new(1.0, pal.text3.gamma_multiply(0.7))
+        },
         StrokeKind::Inside,
     );
     if on {
@@ -1285,14 +1326,39 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     ui.ctx(),
                     ui.scope_id().with(("cellhov", pane.id, i)),
                     resp.hovered(),
-                    0.12,
+                    0.14,
                 );
-                if selected {
-                    if let Some(bg) = row_colors(ui, true, resp.hovered(), focused) {
-                        p.rect_filled(rect, r8, bg);
-                    }
-                } else if hov > 0.0 {
-                    p.rect_filled(rect, r8, pal.hover.gamma_multiply(hov));
+                // Hovered cells lift a little, with a soft shadow.
+                let rect = rect.translate(vec2(0.0, -2.5 * hov));
+                if hov > 0.0 && !selected {
+                    p.add(
+                        egui::epaint::Shadow {
+                            offset: [0, 6],
+                            blur: 16,
+                            spread: 0,
+                            color: Color32::from_black_alpha(
+                                ((if pal.dark { 90.0 } else { 34.0 }) * hov) as u8,
+                            ),
+                        }
+                        .as_shape(rect.shrink(4.0), r8),
+                    );
+                    p.rect_filled(
+                        rect,
+                        r8,
+                        super::theme::mix(pal.content, pal.field, 0.6).gamma_multiply(hov),
+                    );
+                }
+                let sel_t = super::fx::fade(
+                    ui.ctx(),
+                    ui.scope_id().with(("cellsel", pane.id, i)),
+                    selected,
+                    0.14,
+                );
+                if sel_t > 0.0 {
+                    paint_selection(&p, ui, rect, r8, sel_t, resp.hovered(), focused);
+                }
+                if !selected && hov > 0.0 {
+                    p.rect_filled(rect, r8, pal.hover.gamma_multiply(hov * 0.6));
                 }
                 if focused && pane.cursor == Some(row) && !selected {
                     p.rect_stroke(
@@ -1303,7 +1369,8 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     );
                 }
                 let e = &entries[i as usize];
-                let solid = selected && focused;
+                // Soft tint selection: normal text colours.
+                let solid = false;
                 if tiles {
                     paint_tile(ui, &p, rect, e, solid, pane, i, cx, actions);
                     let mut check_rect = Rect::NOTHING;
@@ -1370,17 +1437,18 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     let g = p.layout_job(job);
                     let text_h = g.size().y;
                     p.galley(pos2(text_r.center().x, text_r.top()), g, c);
-                    // Type colour: a short rounded bar just under the name
-                    // (one or two lines), never through it.
-                    let y = (text_r.top() + text_h + 4.0).min(rect.bottom() - 2.5);
-                    p.rect_filled(
-                        Rect::from_center_size(
-                            pos2(rect.center().x, y),
-                            vec2(rect.width() * 0.3, 3.0),
-                        ),
-                        CornerRadius::same(2),
-                        if solid { pal.on_accent } else { type_color(e) },
-                    );
+                    // Selected: a short accent bar just under the name.
+                    if selected {
+                        let y = (text_r.top() + text_h + 4.0).min(rect.bottom() - 2.5);
+                        p.rect_filled(
+                            Rect::from_center_size(
+                                pos2(rect.center().x, y),
+                                vec2(rect.width() * 0.22, 3.0),
+                            ),
+                            CornerRadius::same(2),
+                            pal.accent,
+                        );
+                    }
                 }
                 let mut check_rect = Rect::NOTHING;
                 if check_boxes() {

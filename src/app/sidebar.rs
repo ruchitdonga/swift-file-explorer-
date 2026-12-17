@@ -3,102 +3,29 @@
 
 use super::pane::Location;
 use super::{Action, App, icons};
-use crate::model::Kind;
 use crate::platform::DriveInfo;
 use crate::util;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
 use std::path::PathBuf;
 
 pub enum SideIcon {
-    Home,
-    Gallery,
-    Pinned,
-    Trash,
-    Kind(Kind),
+    /// A line icon (grey; accent when the row is selected).
+    Line(&'static [super::vector::El]),
     Tag(u8),
-    Search,
 }
 
 fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
     match icon {
-        SideIcon::Home => {
-            let c = Color32::from_rgb(0x3B, 0x82, 0xF6);
-            let roof = vec![
-                pos2(r.center().x, r.top() + 1.0),
-                pos2(r.right(), r.center().y),
-                pos2(r.left(), r.center().y),
-            ];
-            p.add(egui::Shape::convex_polygon(roof, c, egui::Stroke::NONE));
-            p.rect_filled(
-                Rect::from_min_max(
-                    pos2(r.left() + 3.0, r.center().y),
-                    pos2(r.right() - 3.0, r.bottom()),
-                ),
-                CornerRadius::ZERO,
-                c,
-            );
-        }
-        SideIcon::Gallery => {
-            p.rect_filled(
-                r.shrink(1.0),
-                CornerRadius::same(2),
-                Color32::from_rgb(0x3D, 0xA8, 0x6B),
-            );
-            p.circle_filled(pos2(r.left() + 5.0, r.top() + 5.0), 2.0, Color32::WHITE);
-            p.add(egui::Shape::convex_polygon(
-                vec![
-                    pos2(r.left() + 2.0, r.bottom() - 2.0),
-                    pos2(r.center().x, r.center().y),
-                    pos2(r.right() - 2.0, r.bottom() - 2.0),
-                ],
-                Color32::from_rgb(0xE8, 0xF5, 0xE9),
-                egui::Stroke::NONE,
-            ));
-        }
-        SideIcon::Pinned => {
-            icons::folder(p, r, false);
-            p.circle_filled(
-                pos2(r.right() - 3.0, r.bottom() - 3.0),
-                3.0,
-                ui.visuals().selection.bg_fill,
-            );
-        }
-        SideIcon::Trash => {
-            let c = ui.visuals().weak_text_color();
-            p.rect_filled(
-                Rect::from_min_max(
-                    pos2(r.left() + 3.0, r.top() + 4.0),
-                    pos2(r.right() - 3.0, r.bottom()),
-                ),
-                CornerRadius::same(2),
-                c,
-            );
-            p.rect_filled(
-                Rect::from_min_max(
-                    pos2(r.left() + 1.0, r.top() + 1.0),
-                    pos2(r.right() - 1.0, r.top() + 3.0),
-                ),
-                CornerRadius::ZERO,
-                c,
-            );
+        SideIcon::Line(els) => {
+            // Colour is set by `item` (selected rows get the accent).
+            let c = ui
+                .ctx()
+                .data(|d| d.get_temp::<egui::Color32>(egui::Id::unique("side-icon-c")))
+                .unwrap_or(super::theme::pal(ui).text2);
+            super::vector::draw(p, r, els, c);
         }
         SideIcon::Tag(t) => {
-            p.circle_filled(r.center(), 5.5, crate::tags::color(*t));
-        }
-        SideIcon::Search => {
-            icons::glyph(
-                p,
-                r.shrink(1.0),
-                icons::Glyph::Search,
-                super::theme::pal(ui).accent,
-            );
-        }
-        SideIcon::Kind(k) => {
-            if *k == Kind::Folder {
-                icons::folder(p, r, false);
-            } else {
-                p.rect_filled(r.shrink(2.0), CornerRadius::same(3), icons::kind_color(*k));
-            }
+            p.circle_filled(r.center(), 5.0, crate::tags::color(*t));
         }
     }
 }
@@ -113,8 +40,11 @@ fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Respo
         pos2(rect.left() + 18.0, rect.center().y - 8.0),
         vec2(16.0, 16.0),
     );
-    paint_side_icon(&p, ir, &icon, ui);
     let pal = super::theme::pal(ui);
+    let c = if selected { pal.accent } else { pal.text2 };
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique("side-icon-c"), c));
+    paint_side_icon(&p, ir, &icon, ui);
     super::view::paint_text(
         &p,
         Rect::from_min_max(
@@ -145,8 +75,7 @@ fn row_bg(p: &egui::Painter, ui: &Ui, rect: Rect, selected: bool, hovered: bool)
         0.12,
     );
     if selected {
-        p.rect_filled(pill, r, pal.button);
-        // The accent marker is drawn once per frame where it glides to.
+        // The pill and accent marker are drawn once per frame, gliding.
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("swift-side-sel"), Some(pill)));
     } else if hov > 0.0 {
@@ -172,6 +101,25 @@ fn paint_marker(ui: &Ui) {
         0.18,
     );
     let m = Rect::from_center_size(pos2(target.left() + 3.0, y), vec2(3.0, 16.0));
+    if let Some(idx) = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::layers::ShapeIdx>(egui::Id::unique("swift-side-pill")))
+        && ui.clip_rect().contains(m.center())
+    {
+        let r = Rect::from_center_size(pos2(target.center().x, y), target.size());
+        ui.painter().set(
+            idx,
+            egui::epaint::RectShape::filled(
+                r,
+                CornerRadius::same(super::theme::RADIUS),
+                if pal.dark {
+                    egui::Color32::from_white_alpha(16)
+                } else {
+                    egui::Color32::from_white_alpha(200)
+                },
+            ),
+        );
+    }
     if ui.clip_rect().contains(m.center()) {
         ui.painter()
             .rect_filled(m, CornerRadius::same(2), pal.accent);
@@ -189,8 +137,8 @@ fn section_label(ui: &mut Ui, title: &str) -> egui::Response {
         ui.add_space(14.0);
         ui.add(
             egui::Label::new(
-                egui::RichText::new(title.to_uppercase())
-                    .font(super::theme::semibold(10.5))
+                egui::RichText::new(title)
+                    .font(super::theme::semibold(12.0))
                     .color(pal.text3),
             )
             .sense(egui::Sense::click()),
@@ -224,7 +172,10 @@ impl App {
         let mut run_saved: Option<usize> = None;
         let mut remove_saved: Option<usize> = None;
         ui.spacing_mut().item_spacing.y = 0.0;
-        super::theme::panel_header(ui, Some(icons::Glyph::Details), "Browser", |_| {});
+        // Room for the gliding selection pill, painted under the rows.
+        let pill = ui.painter().add(egui::Shape::Noop);
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique("swift-side-pill"), pill));
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -233,10 +184,24 @@ impl App {
                 let any_drag = self.ops.drag.is_some();
                 let dual = self.tabs[self.active].panes.len() > 1;
                 self.shelf_ui(ui, any_drag);
-                if item(ui, SideIcon::Home, "Home", cur == Location::Home).clicked() {
+                if item(
+                    ui,
+                    SideIcon::Line(icons::line::HOME),
+                    "Home",
+                    cur == Location::Home,
+                )
+                .clicked()
+                {
                     nav = Some(Location::Home);
                 }
-                if item(ui, SideIcon::Gallery, "Gallery", cur == Location::Gallery).clicked() {
+                if item(
+                    ui,
+                    SideIcon::Line(icons::line::IMAGE),
+                    "Gallery",
+                    cur == Location::Gallery,
+                )
+                .clicked()
+                {
                     nav = Some(Location::Gallery);
                 }
 
@@ -250,7 +215,7 @@ impl App {
                 for (k, p) in self.settings.pinned.clone().into_iter().enumerate() {
                     let label = Location::Folder(p.clone()).title();
                     let sel = cur.path() == Some(p.as_path());
-                    let r = item(ui, SideIcon::Pinned, &label, sel);
+                    let r = item(ui, SideIcon::Line(icons::line::FOLDER), &label, sel);
                     if r.clicked() {
                         nav = Some(Location::Folder(p.clone()));
                     }
@@ -302,17 +267,17 @@ impl App {
                 }
                 let u = self.user.clone();
                 let folders = [
-                    ("Desktop", u.desktop, Kind::Folder),
-                    ("Downloads", u.downloads, Kind::Folder),
-                    ("Documents", u.documents, Kind::Folder),
-                    ("Pictures", u.pictures, Kind::Folder),
-                    ("Music", u.music, Kind::Folder),
-                    ("Videos", u.videos, Kind::Folder),
+                    ("Desktop", u.desktop, icons::line::DESKTOP),
+                    ("Downloads", u.downloads, icons::line::DOWNLOAD),
+                    ("Documents", u.documents, icons::line::DOCUMENT),
+                    ("Pictures", u.pictures, icons::line::IMAGE),
+                    ("Music", u.music, icons::line::MUSIC),
+                    ("Videos", u.videos, icons::line::VIDEO),
                 ];
-                for (name, path, kind) in folders {
+                for (name, path, line) in folders {
                     let Some(path) = path else { continue };
                     let sel = cur.path() == Some(path.as_path());
-                    let r = item(ui, SideIcon::Kind(kind), name, sel);
+                    let r = item(ui, SideIcon::Line(line), name, sel);
                     r.context_menu(|ui| other_pane_item(ui, &mut self.actions, &path, dual));
                     if r.clicked() {
                         nav = Some(Location::Folder(path));
@@ -333,7 +298,7 @@ impl App {
                 if !self.settings.saved_searches.is_empty() {
                     section(ui, "Saved searches");
                     for (i, s) in self.settings.saved_searches.clone().into_iter().enumerate() {
-                        let r = item(ui, SideIcon::Search, &s.name, false);
+                        let r = item(ui, SideIcon::Line(icons::line::SEARCH), &s.name, false);
                         if r.clicked() {
                             run_saved = Some(i);
                         }
@@ -376,7 +341,7 @@ impl App {
                 ui.add_space(6.0);
                 if item(
                     ui,
-                    SideIcon::Trash,
+                    SideIcon::Line(icons::line::TRASH),
                     "Recycle Bin",
                     cur == Location::RecycleBin,
                 )

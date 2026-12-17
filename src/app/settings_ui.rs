@@ -402,6 +402,31 @@ impl App {
             row(ui, "Animations", Some("Fades and smooth movement."), |ui| {
                 dirty |= switch(ui, &mut s.animations).changed();
             });
+            rule(ui);
+            row(
+                ui,
+                "Selection bar",
+                Some(
+                    "A floating bar with Copy, Cut, Rename, Convert and Delete when files are selected.",
+                ),
+                |ui| {
+                    dirty |= switch(ui, &mut s.selection_bar).changed();
+                },
+            );
+            if cfg!(windows) {
+                rule(ui);
+                row(
+                    ui,
+                    "Mica window background",
+                    Some(
+                        "Windows 11: the desktop's colours glow softly through the sidebar and \
+                         tabs. Takes effect the next time Swift starts.",
+                    ),
+                    |ui| {
+                        dirty |= switch(ui, &mut s.mica).changed();
+                    },
+                );
+            }
         });
         if dirty {
             self.settings_dirty = true;
@@ -1326,17 +1351,16 @@ fn card(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
     let pal = super::theme::pal(ui);
     if let Some(t) = title {
         ui.label(
-            RichText::new(t.to_uppercase())
-                .size(11.0)
-                .strong()
-                .color(pal.text3),
+            RichText::new(t)
+                .font(super::theme::semibold(13.0))
+                .color(pal.text2),
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
     }
     egui::Frame::new()
         .fill(pal.content)
-        .stroke(egui::Stroke::new(1.0, pal.card_stroke))
-        .corner_radius(egui::CornerRadius::same(10))
+        .stroke(egui::Stroke::new(1.0, pal.card_stroke.gamma_multiply(0.7)))
+        .corner_radius(egui::CornerRadius::same(super::theme::CARD_RADIUS))
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

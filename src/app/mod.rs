@@ -19,6 +19,7 @@ mod preview;
 mod quicklook;
 mod remotes_ui;
 mod search_ui;
+mod selbar;
 mod settings_ui;
 pub mod setup_ui;
 mod shelf;
@@ -263,6 +264,9 @@ pub struct App {
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
+    /// Theme Mica was last applied for (Windows).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    mica_dark: Option<bool>,
     /// The dial (convert / tools) and its jobs.
     dial: dial_ui::DialState,
 }
@@ -328,6 +332,7 @@ impl App {
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
+            mica_dark: None,
             dial: dial_ui::DialState::default(),
         };
         let picking = app.opts.pick.is_some();
@@ -1130,7 +1135,7 @@ impl App {
     fn status_bar(&mut self, ui: &mut Ui) {
         let p = self.tab().pane();
         let pal = theme::pal(ui);
-        ui.style_mut().override_font_id = Some(theme::mono(11.5));
+        ui.style_mut().override_font_id = Some(egui::FontId::proportional(12.0));
         ui.visuals_mut().override_text_color = Some(pal.text2);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
@@ -1191,10 +1196,18 @@ impl App {
             self.fkey_bar(ui, bar);
         }
         let rects = self.pane_rects(ui, full, n, gap);
+        let focus_rect = rects.get(self.tabs[a].focus).copied();
         for (i, r) in rects.into_iter().enumerate() {
             let focused = self.tabs[a].focus == i;
-            ui.painter()
-                .rect_filled(r, CornerRadius::same(theme::CARD_RADIUS), pal.content);
+            let corner = if i == 0 && self.settings.show_sidebar {
+                CornerRadius {
+                    nw: theme::CARD_RADIUS,
+                    ..CornerRadius::ZERO
+                }
+            } else {
+                CornerRadius::ZERO
+            };
+            ui.painter().rect_filled(r, corner, pal.content);
             // Dual pane: the focused pane's outline fades in.
             let f = fx::fade(ui.ctx(), fx::id(("pane-focus", i)), n > 1 && focused, 0.18);
             if f > 0.0 {
@@ -1214,20 +1227,21 @@ impl App {
                 self.tabs[a].focus = i;
             }
             child.spacing_mut().item_spacing.y = 0.0;
-            let title = self.tabs[a].panes[i].loc.title();
-            let hdr = theme::panel_header(
-                &mut child,
-                Some(icons::Glyph::Details),
-                &format!("Files · {title}"),
-                |ui| {
-                    if i + 1 == n {
-                        self.command_bar(ui);
-                    }
-                },
-            );
-            let body = Rect::from_min_max(egui::pos2(r.left(), hdr.bottom()), r.max);
+            // Dual pane: a slim title per pane (the commands are above).
+            let top = if n > 1 {
+                let title = self.tabs[a].panes[i].loc.title();
+                theme::panel_header(&mut child, Some(icons::Glyph::Details), &title, |_| {})
+                    .bottom()
+            } else {
+                r.top()
+            };
+            let body = Rect::from_min_max(egui::pos2(r.left(), top), r.max);
             let mut inner = child.new_child(egui::UiBuilder::new().max_rect(body));
             self.pane_ui(&mut inner, a, i, focused || n == 1);
+        }
+        if let Some(r) = focus_rect {
+            let ctx = ui.ctx().clone();
+            self.selection_bar(&ctx, r);
         }
     }
 
@@ -1574,6 +1588,12 @@ impl App {
     }
 }
 
+/// Tell the theme that Windows draws Mica behind the window.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn theme_set_mica(on: bool) {
+    theme::MICA.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Thumbnail for image files in Grid view (never for cloud files).
 fn draw_thumb(
     thumbs: &mut crate::thumbs::Thumbs,
@@ -1793,13 +1813,25 @@ impl eframe::App for App {
             .frame(egui::Frame::new().inner_margin(m(g, g, g, 0)))
             .show_separator_line(false)
             .show(ui, |ui| self.tab_bar(ui));
+        // One content layer: address row, then the command row (title on
+        // the left, actions on the right), joined to the active tab above.
         egui::Panel::top("toolbar")
             .frame(
-                card.inner_margin(egui::Margin::symmetric(8, 7))
-                    .outer_margin(m(g, g, g, g)),
+                egui::Frame::new()
+                    .fill(pal.content)
+                    .inner_margin(egui::Margin {
+                        left: 10,
+                        right: 10,
+                        top: 8,
+                        bottom: 4,
+                    }),
             )
             .show_separator_line(false)
-            .show(ui, |ui| self.toolbar(ui));
+            .show(ui, |ui| {
+                self.toolbar(ui);
+                ui.add_space(6.0);
+                self.command_row(ui);
+            });
         egui::Panel::bottom("status")
             .frame(egui::Frame::new().inner_margin(m(14, 14, 2, 4)))
             .show_separator_line(false)
@@ -1815,8 +1847,9 @@ impl eframe::App for App {
         }
         // Both side panels slide in and out.
         let mut side = self.settings.show_sidebar;
+        // The sidebar sits on the window backdrop (Mica on Windows 11).
         egui::Panel::left("sidebar")
-            .frame(card.outer_margin(m(g, 0, 0, 0)))
+            .frame(egui::Frame::new().inner_margin(m(0, 0, 6, 0)))
             .show_separator_line(false)
             .resizable(true)
             .default_size(self.settings.sidebar_width)
@@ -1829,7 +1862,11 @@ impl eframe::App for App {
         let mut open = self.settings.preview_open;
         {
             egui::Panel::right("preview")
-                .frame(card.outer_margin(m(0, g, 0, 0)))
+                .frame(
+                    egui::Frame::new()
+                        .fill(pal.content)
+                        .stroke(egui::Stroke::new(1.0, pal.divider)),
+                )
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
@@ -1866,13 +1903,16 @@ impl eframe::App for App {
         if self.hwnd == 0 {
             self.hwnd = platform::windows::shell::main_window();
         }
+        #[cfg(windows)]
+        if theme::mica() && self.hwnd != 0 && self.mica_dark != Some(pal.dark) {
+            self.mica_dark = Some(pal.dark);
+            if !platform::windows::mica::apply(self.hwnd, pal.dark) {
+                // Windows refused: paint our own backdrop instead.
+                theme::MICA.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(egui::Margin {
-                left: g,
-                right: g,
-                top: 0,
-                bottom: 0,
-            }))
+            .frame(egui::Frame::new())
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);
@@ -1939,6 +1979,9 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        if theme::mica() {
+            return [0.0; 4]; // Windows' Mica shows through
+        }
         theme::palette(visuals.dark_mode)
             .gap
             .to_normalized_gamma_f32()

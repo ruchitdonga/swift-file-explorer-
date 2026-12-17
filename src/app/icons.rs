@@ -520,3 +520,35 @@ pub fn home(p: &Painter, r: Rect, c: Color32) {
         c,
     );
 }
+
+/// Line icons for the sidebar places (same 24-grid style as the toolbar).
+pub mod line {
+    use super::super::vector::El::{self, *};
+
+    pub const HOME: &[El] = &[Path(
+        "M3 10.5 12 3l9 7.5 M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9",
+    )];
+    pub const IMAGE: &[El] = &[
+        Rect(3.0, 3.0, 18.0, 18.0, 3.0),
+        Circle(9.0, 9.0, 2.0),
+        Path("M21 15l-5-5L5 21"),
+    ];
+    pub const DESKTOP: &[El] = &[Rect(2.0, 3.0, 20.0, 14.0, 2.5), Path("M8 21h8 M12 17v4")];
+    pub const DOWNLOAD: &[El] = &[Path("M12 3v12 M7 10l5 5 5-5 M5 21h14")];
+    pub const DOCUMENT: &[El] = &[Path(
+        "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8 M8 17h5",
+    )];
+    pub const MUSIC: &[El] = &[
+        Path("M9 18V5l12-2v13"),
+        Circle(6.0, 18.0, 3.0),
+        Circle(18.0, 16.0, 3.0),
+    ];
+    pub const VIDEO: &[El] = &[Rect(2.0, 4.0, 20.0, 16.0, 3.0), Path("M10 9l5 3-5 3z")];
+    pub const FOLDER: &[El] = &[Path(
+        "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    )];
+    pub const TRASH: &[El] = &[Path(
+        "M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6",
+    )];
+    pub const SEARCH: &[El] = &[Circle(10.5, 10.5, 6.5), Path("M20 20l-4.8-4.8")];
+}
