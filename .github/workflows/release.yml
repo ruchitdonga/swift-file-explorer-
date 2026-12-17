@@ -49,13 +49,23 @@ jobs:
         run: cargo test --release --locked
       - name: Build
         run: cargo build --release --locked
-      - name: Rename
+      - name: Package
+        # Windows also gets Swift-Setup-<version>.exe: the same program, which
+        # shows the installer when its file name contains "setup". The bare
+        # exe stays for Swift's built-in updater (older versions look for it).
         shell: bash
-        run: cp "${{ matrix.bin }}" "${{ matrix.asset }}"
+        run: |
+          mkdir dist
+          cp "${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+            cp "${{ matrix.bin }}" "dist/Swift-Setup-$V.exe"
+          fi
+          ls -l dist
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: dist-${{ matrix.os }}
+          path: dist/*
 
   release:
     needs: build
@@ -70,3 +80,9 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          body: |
+            **Windows: download `Swift-Setup-….exe` and run it.** It installs Swift for your user (no admin needed) in one place, adds it to the Start menu and Settings › Apps, and replaces an older installed Swift, so you never end up with two copies. If Swift's own update ever fails, run the newest Setup and it updates the installed copy. Windows may warn that the file is from an unknown publisher (it isn't code-signed): click "More info", then "Run anyway".
+
+            `swift-windows-x86_64.exe` is the bare program that Swift's built-in updater downloads; you don't need it.
+
+            **Linux:** `swift-linux-x86_64`. Run it with `--setup` to install it to `~/.local/bin` with an app menu entry.

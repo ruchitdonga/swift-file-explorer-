@@ -20,6 +20,7 @@ mod quicklook;
 mod remotes_ui;
 mod search_ui;
 mod settings_ui;
+pub mod setup_ui;
 mod shelf;
 mod shortcuts;
 mod sidebar;
@@ -1072,6 +1073,15 @@ impl App {
             Request::Paths(tx) => {
                 let p = self.pane();
                 let _ = tx.send((p.path().map(Path::to_path_buf), p.selected_paths()));
+            }
+            Request::Quit(tx) => {
+                // Never cut a copy or conversion short.
+                let busy = !self.ops.running.is_empty() || self.converting();
+                if !busy {
+                    self.save_settings(true);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                let _ = tx.send(!busy);
             }
         }
     }

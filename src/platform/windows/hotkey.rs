@@ -125,7 +125,17 @@ fn open_swift() {
         }
     }
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).spawn();
+        let _ = std::process::Command::new(current_program(&exe)).spawn();
+    }
+}
+
+/// After an update or Setup, this agent may still run from the old file
+/// (`swift.exe.old`): start the new `swift.exe` next to it instead.
+fn current_program(exe: &std::path::Path) -> std::path::PathBuf {
+    let s = exe.as_os_str().to_string_lossy();
+    match s.strip_suffix(".old") {
+        Some(base) if std::path::Path::new(base).is_file() => base.into(),
+        _ => exe.to_path_buf(),
     }
 }
 

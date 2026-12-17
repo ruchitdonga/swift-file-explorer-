@@ -13,11 +13,24 @@ Windows Explorer on Windows 11 and also builds and runs on Linux.
 
 ## Download
 
-Get `swift-windows-x86_64.exe` (or `swift-linux-x86_64`) from the
-[latest release](https://github.com/ruchitdonga/swift-file-explorer-/releases/latest),
-and run it. No installer, no Rust needed. To make it a regular app (Start
-menu, its own icon, uninstall from Settings › Apps), open Settings › Install
-Swift.
+**Windows:** get `Swift-Setup-<version>.exe` from the
+[latest release](https://github.com/ruchitdonga/swift-file-explorer-/releases/latest)
+and run it. Swift Setup installs Swift for your user (no admin needed) in
+`%LOCALAPPDATA%\Programs\Swift`, adds it to the Start menu (and the desktop
+if you tick it) and to Settings › Apps for uninstalling. There is only ever
+one installed Swift: running a newer Setup closes Swift if it's open (it
+waits if files are being copied or converted) and replaces it, and your
+settings and tabs stay. If an automatic update ever fails, Settings ›
+Updates offers **Download Setup**; run it and you're up to date.
+
+Setup is Swift itself: the same program shows the installer when its file
+name contains "setup" (or with `--setup`). `swift-windows-x86_64.exe` in the
+release is the bare program the built-in updater downloads. It still runs on
+its own, and Settings › Install Swift does the same as Setup.
+
+**Linux:** get `swift-linux-x86_64` and run it, or run it with `--setup` to
+install it to `~/.local/bin/swift` with an app menu entry and icon
+(`swift --uninstall` removes them).
 
 Windows SmartScreen may warn the first time because the file isn't
 code-signed: click **More info › Run anyway**.
@@ -198,7 +211,9 @@ cargo test
   Linux (owner-only). Write one line, read one line of JSON:
   `ping`, `state` (current folder, focused item, selected paths, window
   handle), `open <absolute path>` and `newtab <absolute path>` (a file is
-  shown selected in its folder). Nothing on this channel changes files.
+  shown selected in its folder), and `quit` (Swift Setup uses it; refused
+  with `busy` while files are being copied, moved or converted). Nothing on
+  this channel changes files.
   See [docs/shiftdial-prompt.md](docs/shiftdial-prompt.md) for the details
   and a PowerShell test.
 
@@ -616,6 +631,8 @@ src/audio.rs           Quick Look audio player (rodio)
 src/dirsize.rs         background folder sizes
 src/tags.rs            colour tags store
 src/ipc.rs             local control channel for other apps (pipe / socket)
+src/setup.rs           Swift Setup (install / replace the one installed copy); window in src/app/setup_ui.rs
+src/convert/           the convert dial's engines (from Shiftdial)
 src/meta.rs            metadata column reader and LRU
 bench/                 test-data generator and benchmark notes
 ```

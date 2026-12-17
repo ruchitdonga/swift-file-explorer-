@@ -13,8 +13,12 @@
 //!   folder and select it. Brings Swift to the front.
 //! - `newtab <path>` → same in a new tab; `newtab` alone opens Home in a
 //!   new tab (Win+E uses this).
+//! - `quit` → close Swift (Swift Setup uses this before replacing the
+//!   program). Refused with `"error":"busy"` while files are being copied,
+//!   moved or converted.
 //!
-//! Nothing here touches files: requests only read Swift's state or navigate.
+//! Nothing here touches files: requests only read Swift's state, navigate
+//! or close the window.
 
 use crate::msg::Outbox;
 use std::path::PathBuf;
@@ -37,6 +41,8 @@ pub enum Request {
     /// The active folder and selected paths (file-dialog jump).
     #[allow(dead_code)]
     Paths(crossbeam_channel::Sender<(Option<PathBuf>, Vec<PathBuf>)>),
+    /// Close if idle; answers whether Swift is closing.
+    Quit(crossbeam_channel::Sender<bool>),
 }
 
 /// Snapshot of the active pane for `state`.
@@ -131,7 +137,18 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
             }
             "{\"ok\":true}".into()
         }
-        _ => error("unknown command (try ping, state, open <path>, newtab <path>)"),
+        "quit" => {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            if !send(Request::Quit(tx)) {
+                return "{\"ok\":true}".into(); // already closing
+            }
+            match rx.recv_timeout(Duration::from_secs(3)) {
+                Ok(true) => "{\"ok\":true}".into(),
+                Ok(false) => error("busy"),
+                Err(_) => error("Swift did not answer in time"),
+            }
+        }
+        _ => error("unknown command (try ping, state, open <path>, newtab <path>, quit)"),
     }
 }
 
@@ -378,6 +395,9 @@ mod tests {
                 }
                 Request::Home => got.lock().unwrap().push("home".into()),
                 Request::Paths(_) => {}
+                Request::Quit(tx) => {
+                    let _ = tx.send(true);
+                }
             }
             true
         };

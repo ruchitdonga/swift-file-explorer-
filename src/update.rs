@@ -257,6 +257,16 @@ pub fn update_any(progress: &dyn Fn(String)) -> State {
     }
 }
 
+/// Updating from GitHub releases (not from a git clone)?
+pub fn uses_releases() -> bool {
+    !git_mode()
+}
+
+/// The latest release's page, where Swift-Setup is.
+pub fn download_page() -> String {
+    format!("https://github.com/{REPO}/releases/latest")
+}
+
 /// Where updates come from, for Settings.
 pub fn source_label() -> String {
     if git_mode() {
@@ -265,6 +275,8 @@ pub fn source_label() -> String {
         format!("GitHub releases of {REPO}")
     }
 }
+
+pub use release::newer;
 
 mod release {
     use super::{State, aside, command};

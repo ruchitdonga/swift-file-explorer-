@@ -20,6 +20,7 @@ mod msg;
 mod picker;
 mod platform;
 mod settings;
+mod setup;
 mod tags;
 mod thumbs;
 mod update;
@@ -104,9 +105,26 @@ fn main() {
     if bench_cli(&args) {
         return;
     }
+    if args.iter().any(|a| a == "--version") {
+        println!("swift {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     #[cfg(windows)]
     if args.iter().any(|a| a == "--uninstall") {
         platform::windows::install::uninstall_from_cli();
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if args.iter().any(|a| a == "--uninstall") {
+        match platform::linux::install::uninstall() {
+            Ok(()) => println!("Swift was uninstalled (your settings are kept)."),
+            Err(e) => eprintln!("swift: uninstall failed: {e}"),
+        }
+        return;
+    }
+    // Swift-Setup-<version>.exe (or --setup): the installer window.
+    if setup::is_setup_launch(&args) {
+        app::setup_ui::run();
         return;
     }
     // Started by the browser as the "Swift file picker" host.

@@ -481,6 +481,17 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_millis(150));
     }
 
+    /// Is a conversion still running (on the dial or on a card)?
+    pub(super) fn converting(&self) -> bool {
+        self.dial.cards.iter().any(|j| !j.finished())
+            || self
+                .dial
+                .open
+                .as_ref()
+                .and_then(|d| d.job.as_ref())
+                .is_some_and(|j| !j.finished())
+    }
+
     /// Report a finished job: toast, select the results, copy text.
     fn job_done(&mut self, job: Job) {
         let Some(result) = job.take() else { return };

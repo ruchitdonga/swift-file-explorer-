@@ -49,6 +49,15 @@ pub fn is_installed() -> bool {
         .is_ok()
 }
 
+/// Version of the installed copy (from its Settings › Apps entry).
+pub fn installed_version() -> Option<String> {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(UNINSTALL)
+        .ok()?
+        .get_value::<String, _>("DisplayVersion")
+        .ok()
+}
+
 pub fn shortcut(link: &Path, target: &Path) -> std::io::Result<()> {
     // SAFETY: COM calls on this thread; strings live across each call.
     unsafe {

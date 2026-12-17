@@ -922,6 +922,21 @@ impl App {
             State::Ready(exe) if ui.button("Restart to update").clicked() => {
                 self.restart_into(&exe)
             }
+            // The download failed: Setup installs over this copy instead.
+            State::Failed(_)
+                if crate::update::uses_releases()
+                    && ui
+                        .button("Download Setup")
+                        .on_hover_text(
+                            "Opens the download page. Run Swift-Setup from there: it replaces \
+                             the installed Swift, so you never end up with two.",
+                        )
+                        .clicked() =>
+            {
+                if let Err(e) = opener::open(crate::update::download_page()) {
+                    self.toast(ToastKind::Error, format!("Could not open the browser: {e}"));
+                }
+            }
             _ => {}
         }
         if ui

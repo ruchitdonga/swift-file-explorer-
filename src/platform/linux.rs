@@ -333,3 +333,112 @@ gdrive: /home/u/GoogleDrive fuse.rclone rw 0 0
         assert!(total > 0 && free <= total);
     }
 }
+
+/// Per-user install for Linux (Swift Setup): `~/.local/bin/swift`, an app
+/// menu entry and its icon. No root, nothing outside the home folder.
+pub mod install {
+    use std::path::{Path, PathBuf};
+
+    fn home() -> Option<PathBuf> {
+        directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf())
+    }
+
+    pub fn install_dir() -> Option<PathBuf> {
+        home().map(|h| h.join(".local").join("bin"))
+    }
+
+    fn data_dir() -> Option<PathBuf> {
+        home().map(|h| h.join(".local").join("share"))
+    }
+
+    fn menu_entry() -> Option<PathBuf> {
+        data_dir().map(|d| d.join("applications").join("swift.desktop"))
+    }
+
+    fn icon() -> Option<PathBuf> {
+        data_dir().map(|d| d.join("icons/hicolor/256x256/apps/swift.png"))
+    }
+
+    fn desktop_link() -> Option<PathBuf> {
+        directories::UserDirs::new()
+            .and_then(|u| u.desktop_dir().map(Path::to_path_buf))
+            .map(|d| d.join("swift.desktop"))
+    }
+
+    fn entry(exe: &Path) -> String {
+        format!(
+            "[Desktop Entry]\nType=Application\nName=Swift\nComment=A fast file explorer\n\
+             Exec=\"{}\" %F\nIcon=swift\nTerminal=false\nCategories=System;FileManager;Utility;\n",
+            exe.display()
+        )
+    }
+
+    /// `swift --version` of the installed copy.
+    pub fn installed_version() -> Option<String> {
+        let exe = install_dir()?.join("swift");
+        let out = std::process::Command::new(exe)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let v = String::from_utf8_lossy(&out.stdout);
+        let v = v.trim().trim_start_matches("swift").trim();
+        (!v.is_empty()).then(|| v.to_string())
+    }
+
+    fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        // Write next to it, then rename: a running copy keeps its old file.
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".new");
+        let tmp = PathBuf::from(tmp);
+        std::fs::write(&tmp, data)?;
+        std::fs::rename(&tmp, path).inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
+    }
+
+    pub fn install(desktop: bool) -> std::io::Result<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = install_dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
+        let exe = dir.join("swift");
+        let cur = std::env::current_exe()?;
+        if !crate::fs::paths::same_path(&cur, &exe) {
+            write_new(&exe, &std::fs::read(&cur)?)?;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
+        }
+        if let Some(p) = icon() {
+            let im = image::RgbaImage::from_raw(256, 256, crate::icon_art::icon_rgba(256))
+                .ok_or_else(|| std::io::Error::other("icon"))?;
+            let mut png = std::io::Cursor::new(Vec::new());
+            im.write_to(&mut png, image::ImageFormat::Png)
+                .map_err(std::io::Error::other)?;
+            write_new(&p, png.get_ref())?;
+        }
+        if let Some(p) = menu_entry() {
+            write_new(&p, entry(&exe).as_bytes())?;
+        }
+        if desktop && let Some(p) = desktop_link() {
+            write_new(&p, entry(&exe).as_bytes())?;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(exe)
+    }
+
+    /// `swift --uninstall`: remove what `install` added (settings stay).
+    pub fn uninstall() -> std::io::Result<()> {
+        let exe = install_dir().map(|d| d.join("swift"));
+        for p in [exe, menu_entry(), icon(), desktop_link()]
+            .into_iter()
+            .flatten()
+        {
+            match std::fs::remove_file(&p) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
