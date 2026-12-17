@@ -295,8 +295,14 @@ cargo test
     compress (by quality or to a size); normalize, mono, stereo.
   - Subtitles: SRT, ASS, VTT. Any file: SHA-256 (copied too), Same?, In use
     by, Rename; ZIP / 7Z; extract archives.
+  - Data: JSON, YAML, TOML, XML, JSON Lines into each other, and tables as
+    CSV or XLSX (XML is read without expanding entities).
+  - Word, Excel, PowerPoint and OpenDocument files: PDF and each other, CSV,
+    TSV and JSON from sheets, one picture per slide. Uses the Microsoft
+    Office you have (hidden, read-only) or LibreOffice; CSV/TSV to JSON,
+    XLSX and TSV need neither.
   - Formats that need libraries Swift doesn't include yet (PDF, HEIC, AVIF,
-    Office, e-books, fonts, 3D, CAD) don't appear on the dial.
+    e-books, fonts, 3D, CAD) don't appear on the dial.
 - **Settings** (gear button): pages on the left (General, Appearance, Files &
   folders, Dual pane, Keyboard, Integration, Browser uploads, Cloud drives),
   each setting on one row with a short explanation and a switch or choice.

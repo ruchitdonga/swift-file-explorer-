@@ -19,6 +19,10 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "ico"] }
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
+# Convert dial: data files (approved for the Shiftdial port).
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+quick-xml = "0.41"
 toml = "1"
 directories = "6"
 notify = { version = "9", default-features = false }

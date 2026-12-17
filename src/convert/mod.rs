@@ -9,10 +9,12 @@
 //! and renamed to the first free `name.ext`, `name (1).ext`, ... only when
 //! complete. A cancelled or failed job leaves nothing behind.
 
+pub mod data;
 pub mod ffmpeg;
 pub mod files;
 pub mod image;
 pub mod media;
+pub mod office;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -165,26 +167,50 @@ pub const TOOLS: [Tool; 37] = [
     t("any:lock7z", "Lock 7Z", true),
 ];
 
-/// What Swift can do today. Everything else in the registry needs a
-/// library Swift doesn't include yet (PDF, HEIC/AVIF, Office, fonts...).
-pub fn available(item: &str) -> bool {
-    matches!(
-        item,
-        // images (the image crate)
-        "png" | "jpg" | "webp" | "gif" | "bmp" | "ico"
-            | "image:resize" | "image:compress" | "image:rotate" | "image:crop"
-            | "image:grayscale" | "image:strip_exif"
-            // ffmpeg
-            | "mp4" | "hevc" | "av1" | "webm" | "mkv" | "mov" | "avi" | "apng" | "mp3"
-            | "m4a" | "aac" | "opus" | "ogg" | "flac" | "wav" | "aiff" | "alac" | "wma"
-            | "srt" | "ass" | "vtt"
-            | "video:compress" | "video:trim" | "video:speed" | "video:scale" | "video:mute"
-            | "video:frame" | "video:crop" | "video:subs"
-            | "audio:trim" | "audio:normalize" | "audio:mono" | "audio:stereo"
-            // Swift's own file operations
-            | "zip" | "7z" | "archive:extract" | "folder:zip" | "folder:7z"
-            | "any:rename" | "file:hash" | "file:locks" | "file:same"
-    )
+/// What Swift can do today for files of `kind`. Everything else in the
+/// registry needs a library Swift doesn't include yet.
+pub fn available(kind: &str, item: &str) -> bool {
+    if let Some(t) = tool(item) {
+        return matches!(
+            t.id,
+            "image:resize"
+                | "image:compress"
+                | "image:rotate"
+                | "image:crop"
+                | "image:grayscale"
+                | "image:strip_exif"
+                | "video:compress"
+                | "video:trim"
+                | "video:speed"
+                | "video:scale"
+                | "video:mute"
+                | "video:frame"
+                | "video:crop"
+                | "video:subs"
+                | "audio:trim"
+                | "audio:normalize"
+                | "audio:mono"
+                | "audio:stereo"
+                | "archive:extract"
+                | "folder:zip"
+                | "folder:7z"
+                | "any:rename"
+                | "file:hash"
+                | "file:locks"
+                | "file:same"
+        );
+    }
+    if matches!(item, "zip" | "7z") {
+        return true; // Swift's own archives
+    }
+    match kind {
+        "image" => matches!(item, "png" | "jpg" | "webp" | "gif" | "bmp" | "ico"),
+        "video" | "audio" | "subtitle" => true, // ffmpeg makes every listed format
+        "data" => item != "tar.gz",
+        // The office suite on the PC (Microsoft Office or LibreOffice).
+        "document" | "spreadsheet" | "slides" => item != "tar.gz",
+        _ => false,
+    }
 }
 
 pub fn ext_of(path: &Path) -> String {
@@ -288,7 +314,11 @@ pub fn dial_items(
     } else {
         formats_for(paths)
     };
-    by_use(all.into_iter().filter(|i| available(i)).collect(), usage)
+    let kind = kind_of_all(paths);
+    by_use(
+        all.into_iter().filter(|i| available(kind, i)).collect(),
+        usage,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +409,7 @@ pub fn num(p: &Params, key: &str, default: f64) -> f64 {
 
 /// Run a dial item on `paths`. Returns the files it made.
 pub fn run(paths: &[PathBuf], item: &str, params: &Params, ctx: &Ctx) -> Result<Vec<PathBuf>> {
-    if !available(item) {
+    if !available(kind_of_all(paths), item) {
         return Err(Error::Msg(format!(
             "{} isn't in Swift yet",
             label_for(item)
@@ -413,6 +443,8 @@ pub fn run(paths: &[PathBuf], item: &str, params: &Params, ctx: &Ctx) -> Result<
         "image" => image::convert(paths, item, ctx),
         "video" | "audio" => media::convert(paths, item, ctx),
         "subtitle" => media::convert_subs(paths, item, ctx),
+        "data" => data::convert(paths, item, ctx),
+        "document" | "spreadsheet" | "slides" => office::convert(paths, item, ctx),
         _ => Err(Error::Msg(format!(
             "{} runs in Swift's own file operations",
             item.to_ascii_uppercase()

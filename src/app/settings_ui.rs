@@ -497,6 +497,17 @@ impl App {
                 Some("Off: next to the original. Nothing is ever overwritten."),
             );
             rule(ui);
+            row(
+                ui,
+                "Office files (Word, Excel, PowerPoint)",
+                Some(if crate::convert::office::available() {
+                    "Converted with Microsoft Office or LibreOffice."
+                } else {
+                    "Needs Microsoft Office or LibreOffice installed."
+                }),
+                |_| {},
+            );
+            rule(ui);
             let ff = crate::convert::ffmpeg::exe();
             row(
                 ui,
