@@ -3,6 +3,7 @@
 
 mod commander;
 mod compare;
+mod dial_ui;
 mod dual;
 mod dupes_ui;
 mod fonts;
@@ -260,6 +261,8 @@ pub struct App {
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
+    /// The dial (convert / tools) and its jobs.
+    dial: dial_ui::DialState,
 }
 
 impl App {
@@ -323,6 +326,7 @@ impl App {
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
+            dial: dial_ui::DialState::default(),
         };
         let picking = app.opts.pick.is_some();
         let pinned = if picking {
@@ -1736,6 +1740,7 @@ impl eframe::App for App {
             use std::sync::atomic::Ordering::Relaxed;
             crate::fs::ops::QUEUE_ON.store(self.settings.queue_transfers, Relaxed);
             crate::fs::ops::VERIFY.store(self.settings.verify_copies, Relaxed);
+            crate::convert::USE_SUBFOLDER.store(self.settings.convert_subfolder, Relaxed);
         }
         #[cfg(windows)]
         {
@@ -1842,6 +1847,7 @@ impl eframe::App for App {
         self.quicklook_ui(&ctx);
         self.tool_windows(&ctx);
         self.taskbar_tick();
+        self.dial_ui(&ctx);
         self.toasts_ui(&ctx);
         self.handle_actions(&ctx);
         if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {

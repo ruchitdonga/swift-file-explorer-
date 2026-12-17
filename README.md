@@ -282,6 +282,21 @@ cargo test
 - **Compare contents**: select two text files (or one in each pane) ›
   right-click › Compare contents for a side-by-side diff with line numbers
   and "Next change".
+- **Convert dial** (from Shiftdial): while dragging files in Swift, press
+  **Shift** (or F8) and a dial of formats opens under the cursor; **Ctrl+Shift**
+  (or F9) opens tools. Drop on a wedge and the dial shows the progress; the
+  result lands next to the original (never overwriting: `photo (1).png`).
+  The same is in the right-click menu: **Convert to ›** and **Tools ›**.
+  - Images: PNG, JPG, WEBP (lossless), GIF, BMP, ICO; resize, compress,
+    rotate, crop, grayscale, strip EXIF (JPEGs losslessly).
+  - Video and audio (needs ffmpeg next to swift.exe or on PATH): MP4, HEVC,
+    AV1, WEBM, MKV, MOV, AVI, GIF, APNG, MP3, M4A, AAC, OPUS, OGG, FLAC, WAV,
+    AIFF, ALAC, WMA; trim, speed, resize, mute, frame, crop, subtitles,
+    compress (by quality or to a size); normalize, mono, stereo.
+  - Subtitles: SRT, ASS, VTT. Any file: SHA-256 (copied too), Same?, In use
+    by, Rename; ZIP / 7Z; extract archives.
+  - Formats that need libraries Swift doesn't include yet (PDF, HEIC, AVIF,
+    Office, e-books, fonts, 3D, CAD) don't appear on the dial.
 - **Settings** (gear button): pages on the left (General, Appearance, Files &
   folders, Dual pane, Keyboard, Integration, Browser uploads, Cloud drives),
   each setting on one row with a short explanation and a switch or choice.

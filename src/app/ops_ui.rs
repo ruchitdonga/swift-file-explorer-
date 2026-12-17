@@ -232,7 +232,7 @@ fn plural(n: usize) -> String {
     }
 }
 
-fn file_name(p: &Path) -> String {
+pub(super) fn file_name(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| crate::fs::paths::display(p))
@@ -261,7 +261,7 @@ impl App {
     }
 
     /// Run `f` on a worker as a tracked operation.
-    fn spawn_op<F>(&mut self, title: String, mode: JMode, after: After, f: F)
+    pub(super) fn spawn_op<F>(&mut self, title: String, mode: JMode, after: After, f: F)
     where
         F: FnOnce(&Progress, &Cancel, &Asker) -> OpResult + Send + 'static,
     {
@@ -1390,7 +1390,9 @@ impl App {
                 None => self.toast(ToastKind::Info, "Open a folder to drop files into"),
             }
         }
-        let Some(drag) = &self.ops.drag else { return };
+        let Some(drag_paths) = self.ops.drag.as_ref().map(|d| d.paths.clone()) else {
+            return;
+        };
         // Leaving the window hands the drag to Windows (drop into Explorer,
         // the desktop, mail...). Blocks in OLE's modal loop until dropped.
         #[cfg(windows)]
@@ -1402,7 +1404,7 @@ impl App {
                 !released && !pos.is_some_and(|p| ctx.content_rect().shrink(2.0).contains(p))
             });
             if left {
-                let paths = drag.paths.clone();
+                let paths = drag_paths.clone();
                 self.ops.drag = None;
                 let dirs = paths
                     .iter()
@@ -1416,6 +1418,12 @@ impl App {
                 return;
             }
         }
+        // The dial (Shift / Ctrl+Shift / F8 / F9 while dragging).
+        let _ = &drag_paths;
+        if self.dial_drag(ctx, pos, released) {
+            return;
+        }
+        let Some(drag) = &self.ops.drag else { return };
         let Some(pos) = pos else { return };
         if self.ops.shelf_zone.is_some_and(|z| z.contains(pos)) {
             let paths = drag.paths.clone();
@@ -1699,6 +1707,18 @@ impl App {
             self.ops.journal.peek_undo().map(|u| u.describe()),
             self.ops.journal.peek_redo().map(|u| u.describe()),
         );
+        // Convert to / Tools (the dial's items) for the selection.
+        let conv_paths = p.selected_paths();
+        let (conv_formats, conv_tools) = if on_item && n > 0 && !in_archive && !recycle {
+            let u = &self.settings.dial_usage;
+            (
+                crate::convert::dial_items(&conv_paths, false, u),
+                crate::convert::dial_items(&conv_paths, true, u),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let mut conv_choice: Option<&'static str> = None;
         let mut cmd = None;
         let resp = egui::Area::new(egui::Id::unique("ctx-menu"))
             .fixed_pos(pos)
@@ -1815,6 +1835,20 @@ impl App {
                             item(ui, "Disk usage map", "", Cmd::DiskUsage, true);
                             item(ui, "Find duplicates", "", Cmd::FindDuplicates, true);
                         }
+                        for (title, items) in
+                            [("Convert to", &conv_formats), ("Tools", &conv_tools)]
+                        {
+                            if !items.is_empty() {
+                                super::toolbar::submenu_row(ui, None, title, 170.0, |ui| {
+                                    for it in items.iter() {
+                                        let label = crate::convert::label_for(it);
+                                        if super::toolbar::menu_row(ui, None, &label, "", true) {
+                                            conv_choice = Some(*it);
+                                        }
+                                    }
+                                });
+                            }
+                        }
                         super::toolbar::submenu_row(ui, None, "Tag", 180.0, |ui| {
                             for t in 0..crate::tags::COLORS.len() as u8 {
                                 if tag_row(ui, t) {
@@ -1887,8 +1921,24 @@ impl App {
             });
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let away = self.frames > opened && resp.response.clicked_elsewhere();
-        if cmd.is_some() || esc || app_choice.is_some() || tag_choice.is_some() {
+        if cmd.is_some()
+            || esc
+            || app_choice.is_some()
+            || tag_choice.is_some()
+            || conv_choice.is_some()
+        {
             self.ops.menu = None;
+        }
+        if let Some(item) = conv_choice {
+            *self
+                .settings
+                .dial_usage
+                .entry(item.to_string())
+                .or_default() += 1;
+            self.settings_dirty = true;
+            if let Some(job) = self.start_item(ctx, conv_paths, item) {
+                self.dial.cards.push(job);
+            }
         }
         if let Some(tag) = tag_choice {
             let paths = self.pane().selected_paths();

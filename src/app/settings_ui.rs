@@ -477,6 +477,38 @@ impl App {
                 }
             }
         });
+        card(ui, Some("Convert dial"), |ui| {
+            let s = &mut self.settings;
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.dial_shift,
+                "Shift opens the dial while dragging",
+                Some(
+                    "Shift: formats, Ctrl+Shift: tools. F8 and F9 always work. Also in the right-click menu.",
+                ),
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.convert_subfolder,
+                "Put results in a \"Converted\" folder",
+                Some("Off: next to the original. Nothing is ever overwritten."),
+            );
+            rule(ui);
+            let ff = crate::convert::ffmpeg::exe();
+            row(
+                ui,
+                "ffmpeg (audio and video)",
+                Some(if ff.is_some() {
+                    "Found."
+                } else {
+                    "Not found: put ffmpeg.exe next to swift.exe or on PATH."
+                }),
+                |_| {},
+            );
+        });
         card(ui, Some("Copying and moving"), |ui| {
             let s = &mut self.settings;
             switch_row(

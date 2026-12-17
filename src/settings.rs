@@ -263,6 +263,13 @@ pub struct Settings {
     pub dual_stacked: bool,
     /// Dual pane: share of the first pane (0.15–0.85).
     pub dual_ratio: f32,
+    /// Shift (formats) and Ctrl+Shift (tools) open the dial while dragging
+    /// files in Swift. F8 / F9 always do.
+    pub dial_shift: bool,
+    /// How often each dial item was chosen (most-used first).
+    pub dial_usage: std::collections::BTreeMap<String, u32>,
+    /// Converted files go to a "Converted" subfolder.
+    pub convert_subfolder: bool,
     /// Dual pane: the second pane's folder when it was last open (it opens
     /// there again instead of copying the first pane's folder).
     pub dual_other: Option<PathBuf>,
@@ -350,6 +357,9 @@ impl Default for Settings {
             dual_stacked: false,
             dual_ratio: 0.5,
             dual_other: None,
+            dial_shift: true,
+            dial_usage: Default::default(),
+            convert_subfolder: false,
             fkey_bar: true,
             dual_at_start: false,
             sync_nav: false,

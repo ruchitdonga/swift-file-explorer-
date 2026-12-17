@@ -1,0 +1,831 @@
+//! The dial (ported from Shiftdial): while dragging files in Swift, press
+//! Shift (or F8) for formats, Ctrl+Shift (or F9) for tools. Drop on a wedge
+//! and the dial turns into a progress gauge. The same actions are in the
+//! right-click menu (Convert to / Tools).
+
+use super::ops_ui::{After, JMode};
+use super::{App, ToastKind};
+use crate::convert::{self, Job, Params};
+use eframe::egui::{self, Color32, Pos2, RichText, Stroke, Ui, pos2, vec2};
+use std::path::PathBuf;
+use std::time::Instant;
+
+const R_IN: f32 = 52.0;
+const R_OUT: f32 = 150.0;
+const R_MAX: f32 = 230.0;
+
+/// Outer radius leaving each label about 58 px of arc.
+pub fn ring_radius(n: usize) -> f32 {
+    (18.5 * n as f32 - 50.0).round().clamp(R_OUT, R_MAX)
+}
+
+/// Wedge under offset (dx, dy) from the centre (clockwise from the top).
+pub fn wedge_at(dx: f32, dy: f32, n: usize, r_out: f32) -> Option<usize> {
+    let d = dx.hypot(dy);
+    if n == 0 || !(R_IN..=r_out).contains(&d) {
+        return None;
+    }
+    let span = 360.0 / n as f32;
+    let from_top = (90.0 - (-dy).atan2(dx).to_degrees()).rem_euclid(360.0);
+    Some((((from_top + span / 2.0).rem_euclid(360.0)) / span) as usize % n)
+}
+
+/// Point at radius `r`, `deg` clockwise from the top.
+fn polar(c: Pos2, r: f32, deg: f32) -> Pos2 {
+    let a = (deg - 90.0).to_radians();
+    pos2(c.x + r * a.cos(), c.y + r * a.sin())
+}
+
+#[derive(Default)]
+pub struct DialState {
+    pub open: Option<Dial>,
+    /// Jobs shown as small cards (finished on the dial or sent away).
+    pub cards: Vec<Job>,
+    pub tool_win: Option<ToolWin>,
+}
+
+pub struct Dial {
+    center: Pos2,
+    tools: bool,
+    paths: Vec<PathBuf>,
+    items: Vec<&'static str>,
+    hover: Option<usize>,
+    opened: Instant,
+    /// Opened by a key press but not by a drag (e.g. the menu): click picks.
+    picking: bool,
+    job: Option<Job>,
+}
+
+pub struct ToolWin {
+    paths: Vec<PathBuf>,
+    item: &'static str,
+    params: Params,
+    /// Video/audio length, for trim fields.
+    duration: Option<f64>,
+}
+
+impl App {
+    /// Called by the drag code every frame of a drag. True when the dial
+    /// took this frame (the normal drop must not run).
+    pub(super) fn dial_drag(
+        &mut self,
+        ctx: &egui::Context,
+        pos: Option<Pos2>,
+        released: bool,
+    ) -> bool {
+        let Some(paths) = self.ops.drag.as_ref().map(|d| d.paths.clone()) else {
+            return false;
+        };
+        let (shift, ctrl, f8, f9, esc) = ctx.input(|i| {
+            (
+                i.modifiers.shift,
+                i.modifiers.command,
+                i.key_pressed(egui::Key::F8),
+                i.key_pressed(egui::Key::F9),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        let busy = self.dial.open.as_ref().is_some_and(|d| d.job.is_some());
+        if esc && self.dial.open.is_some() && !busy {
+            self.dial.open = None;
+            return true;
+        }
+        // Open (or switch formats <-> tools) on the keys.
+        let want = if f9 || (self.settings.dial_shift && shift && ctrl) {
+            Some(true)
+        } else if f8 || (self.settings.dial_shift && shift) {
+            Some(false)
+        } else {
+            None
+        };
+        if let (Some(tools), Some(p)) = (want, pos)
+            && !busy
+        {
+            let same = self.dial.open.as_ref().is_some_and(|d| d.tools == tools);
+            if !same {
+                let items = convert::dial_items(&paths, tools, &self.settings.dial_usage);
+                if items.is_empty() {
+                    return false;
+                }
+                let center = self.dial.open.as_ref().map_or(p, |d| d.center);
+                self.dial.open = Some(Dial {
+                    center: clamp_center(ctx, center, ring_radius(items.len())),
+                    tools,
+                    paths: paths.clone(),
+                    items,
+                    hover: None,
+                    opened: Instant::now(),
+                    picking: false,
+                    job: None,
+                });
+            }
+        }
+        let Some(d) = self.dial.open.as_mut().filter(|d| d.job.is_none()) else {
+            return false;
+        };
+        let r_out = ring_radius(d.items.len());
+        let (hover, inside) = match pos {
+            Some(p) => {
+                let v = p - d.center;
+                (
+                    wedge_at(v.x, v.y, d.items.len(), r_out),
+                    v.length() <= r_out + 8.0,
+                )
+            }
+            None => (None, false),
+        };
+        d.hover = hover;
+        if released {
+            if let Some(i) = hover {
+                let item = d.items[i];
+                let paths = d.paths.clone();
+                self.ops.drag = None;
+                self.dial_choose(ctx, paths, item);
+                return true;
+            }
+            // Let go outside the ring: a normal drop (and the dial goes).
+            self.dial.open = None;
+            if inside {
+                self.ops.drag = None;
+                return true;
+            }
+            return false;
+        }
+        ctx.request_repaint();
+        inside
+    }
+
+    /// A wedge was chosen: run it (the dial shows progress).
+    fn dial_choose(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, item: &'static str) {
+        *self
+            .settings
+            .dial_usage
+            .entry(item.to_string())
+            .or_default() += 1;
+        self.settings_dirty = true;
+        if let Some(job) = self.start_item(ctx, paths, item) {
+            if let Some(d) = self.dial.open.as_mut() {
+                d.job = Some(job);
+                d.hover = None;
+            }
+        } else {
+            self.dial.open = None;
+        }
+    }
+
+    /// Run a dial item. File operations go to Swift's own queue; tools that
+    /// need settings open their window. Returns the conversion job, if any.
+    pub(super) fn start_item(
+        &mut self,
+        ctx: &egui::Context,
+        paths: Vec<PathBuf>,
+        item: &'static str,
+    ) -> Option<Job> {
+        if convert::is_file_op(item) {
+            self.file_op(paths, item);
+            return None;
+        }
+        if convert::tool(item).is_some_and(|t| t.window) {
+            let duration = if item.starts_with("video:") || item.starts_with("audio:") {
+                paths
+                    .first()
+                    .and_then(|p| convert::ffmpeg::probe(p).ok())
+                    .and_then(|p| p.duration)
+            } else {
+                None
+            };
+            self.dial.tool_win = Some(ToolWin {
+                params: default_params(item, duration),
+                paths,
+                item,
+                duration,
+            });
+            return None;
+        }
+        Some(self.run_job(ctx, paths, item, Params::new()))
+    }
+
+    fn run_job(
+        &mut self,
+        ctx: &egui::Context,
+        paths: Vec<PathBuf>,
+        item: &str,
+        params: Params,
+    ) -> Job {
+        let c = ctx.clone();
+        Job::start(paths, item, params, move || c.request_repaint())
+    }
+
+    /// Archives and rename: Swift's existing operations (progress, undo).
+    fn file_op(&mut self, paths: Vec<PathBuf>, item: &str) {
+        let n = paths.len();
+        let what = if n == 1 {
+            super::ops_ui::file_name(&paths[0])
+        } else {
+            format!("{n} items")
+        };
+        match item {
+            "zip" | "folder:zip" => self.spawn_op(
+                format!("Compressing {what}"),
+                JMode::Record,
+                After::Select,
+                move |p, c, _| crate::fs::archive::compress(&paths, p, c),
+            ),
+            "7z" | "folder:7z" => self.spawn_op(
+                format!("Compressing {what}"),
+                JMode::Record,
+                After::Select,
+                move |p, c, _| {
+                    crate::fs::archive::compress_as(
+                        &paths,
+                        crate::fs::archive::Format::SevenZ,
+                        p,
+                        c,
+                    )
+                },
+            ),
+            "archive:extract" => {
+                for a in paths {
+                    let title = format!("Extracting {}", super::ops_ui::file_name(&a));
+                    self.spawn_op(title, JMode::Record, After::Select, move |p, c, _| {
+                        extract_any(&a, p, c)
+                    });
+                }
+            }
+            "any:rename" => self.run_cmd(&self.ctx.clone(), super::ops_ui::Cmd::Rename),
+            _ => {}
+        }
+    }
+
+    /// Draw the open dial and the job cards; finish jobs. Every frame.
+    pub(super) fn dial_ui(&mut self, ctx: &egui::Context) {
+        self.dial_cards(ctx);
+        self.tool_window(ctx);
+        let Some(d) = self.dial.open.as_ref() else {
+            return;
+        };
+        // A job on the dial finished: report it and close.
+        if let Some(job) = d.job.as_ref()
+            && job.finished()
+        {
+            if let Some(d) = self.dial.open.take()
+                && let Some(job) = d.job
+            {
+                self.job_done(job);
+            }
+            return;
+        }
+        let pal = super::theme::pal_ctx(ctx);
+        let d = self.dial.open.as_ref().expect("checked above");
+        let n = d.items.len();
+        let r_out = ring_radius(n);
+        let t = (d.opened.elapsed().as_secs_f32() / 0.2).min(1.0);
+        let grow = if self.settings.animations {
+            0.85 + 0.15 * t
+        } else {
+            1.0
+        };
+        let fade = if self.settings.animations { t } else { 1.0 };
+        let (c, rin, rout) = (d.center, R_IN * grow, r_out * grow);
+        let mut click: Option<usize> = None;
+        let mut send_away = false;
+        egui::Area::new(egui::Id::unique("dial"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(c - vec2(rout + 8.0, rout + 8.0))
+            .interactable(d.picking || d.job.is_some())
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(
+                    vec2(2.0 * (rout + 8.0), 2.0 * (rout + 8.0)),
+                    egui::Sense::click(),
+                );
+                let p = ui.painter_at(rect);
+                let shade = |col: Color32| col.gamma_multiply(fade);
+                // Shadow and ring.
+                p.circle_filled(
+                    c + vec2(0.0, 4.0),
+                    rout + 4.0,
+                    Color32::from_black_alpha((60.0 * fade) as u8),
+                );
+                p.circle_filled(c, rout, shade(pal.chrome));
+                p.circle_stroke(c, rout, Stroke::new(1.0, shade(pal.card_stroke)));
+                if let Some(job) = d.job.as_ref() {
+                    // Progress gauge.
+                    let f = job.ctx.fraction();
+                    annulus(&p, c, rin + 14.0, rout - 14.0, 0.0, 360.0, shade(pal.field));
+                    if f > 0.0 {
+                        annulus(
+                            &p,
+                            c,
+                            rin + 14.0,
+                            rout - 14.0,
+                            0.0,
+                            360.0 * f,
+                            shade(pal.accent),
+                        );
+                    }
+                    p.circle_filled(c, rin, shade(pal.content));
+                    p.text(
+                        c,
+                        egui::Align2::CENTER_CENTER,
+                        format!("{:.0}%", f * 100.0),
+                        egui::FontId::proportional(20.0),
+                        shade(pal.text),
+                    );
+                    let stage = job.ctx.stage();
+                    p.text(
+                        c + vec2(0.0, rout + 14.0),
+                        egui::Align2::CENTER_TOP,
+                        stage,
+                        egui::FontId::proportional(12.0),
+                        shade(pal.text2),
+                    );
+                    if resp.clicked() {
+                        send_away = true;
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    return;
+                }
+                let span = 360.0 / n as f32;
+                let hover = if d.picking {
+                    resp.hover_pos().and_then(|h| {
+                        let v = h - c;
+                        wedge_at(v.x, v.y, n, rout)
+                    })
+                } else {
+                    d.hover
+                };
+                for (i, item) in d.items.iter().enumerate() {
+                    let mid = i as f32 * span;
+                    let on = hover == Some(i);
+                    if on {
+                        annulus(
+                            &p,
+                            c,
+                            rin + 3.0,
+                            rout - 3.0,
+                            mid - span / 2.0 + 0.8,
+                            mid + span / 2.0 - 0.8,
+                            shade(pal.accent),
+                        );
+                    }
+                    // Divider.
+                    p.line_segment(
+                        [
+                            polar(c, rin, mid - span / 2.0),
+                            polar(c, rout - 6.0, mid - span / 2.0),
+                        ],
+                        Stroke::new(1.0, shade(pal.divider)),
+                    );
+                    p.text(
+                        polar(c, (rin + rout) / 2.0, mid),
+                        egui::Align2::CENTER_CENTER,
+                        convert::label_for(item),
+                        egui::FontId::proportional(if on { 14.0 } else { 13.0 }),
+                        shade(if on { pal.on_accent } else { pal.text }),
+                    );
+                }
+                // Hub: what's being dragged and which dial this is.
+                p.circle_filled(c, rin, shade(pal.content));
+                p.circle_stroke(c, rin, Stroke::new(1.0, shade(pal.card_stroke)));
+                let kind = convert::kind_of_all(&d.paths);
+                let count = if d.paths.len() == 1 {
+                    "1 file".to_string()
+                } else {
+                    format!("{} items", d.paths.len())
+                };
+                p.text(
+                    c - vec2(0.0, 7.0),
+                    egui::Align2::CENTER_CENTER,
+                    if d.tools { "TOOLS" } else { kind_label(kind) },
+                    egui::FontId::proportional(12.0),
+                    shade(pal.accent),
+                );
+                p.text(
+                    c + vec2(0.0, 9.0),
+                    egui::Align2::CENTER_CENTER,
+                    count,
+                    egui::FontId::proportional(11.0),
+                    shade(pal.text3),
+                );
+                if d.picking && resp.clicked() {
+                    click = hover;
+                }
+            });
+        if d.picking
+            && !ctx.input(|i| i.pointer.any_down())
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.dial.open = None;
+            return;
+        }
+        if let Some(i) = click {
+            let (paths, item) = (d.paths.clone(), d.items[i]);
+            self.dial_choose(ctx, paths, item);
+        } else if send_away
+            && let Some(d) = self.dial.open.take()
+            && let Some(job) = d.job
+        {
+            self.dial.cards.push(job);
+        }
+        if fade < 1.0 {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Bottom-right cards for jobs that left the dial.
+    fn dial_cards(&mut self, ctx: &egui::Context) {
+        let mut done = Vec::new();
+        for (i, job) in self.dial.cards.iter().enumerate() {
+            if job.finished() {
+                done.push(i);
+            }
+        }
+        for i in done.into_iter().rev() {
+            let job = self.dial.cards.remove(i);
+            self.job_done(job);
+        }
+        if self.dial.cards.is_empty() {
+            return;
+        }
+        let pal = super::theme::pal_ctx(ctx);
+        let screen = ctx.content_rect();
+        let mut cancel = None;
+        egui::Area::new(egui::Id::unique("dial-cards"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-16.0, -40.0))
+            .show(ctx, |ui| {
+                ui.set_max_width((screen.width() * 0.4).min(340.0));
+                for (i, job) in self.dial.cards.iter().enumerate() {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(300.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(job.ctx.stage()).color(pal.text));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Cancel").clicked() {
+                                        cancel = Some(i);
+                                    }
+                                },
+                            );
+                        });
+                        ui.add(egui::ProgressBar::new(job.ctx.fraction()).desired_height(6.0));
+                    });
+                    ui.add_space(6.0);
+                }
+            });
+        if let Some(i) = cancel {
+            self.dial.cards[i].cancel();
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(150));
+    }
+
+    /// Report a finished job: toast, select the results, copy text.
+    fn job_done(&mut self, job: Job) {
+        let Some(result) = job.take() else { return };
+        if let Some(text) = job.ctx.clipboard.lock().ok().and_then(|mut c| c.take()) {
+            self.clip().set_text(text);
+        }
+        if let Some(msg) = job.ctx.message.lock().ok().and_then(|mut m| m.take()) {
+            self.toast(ToastKind::Info, msg);
+        }
+        match result {
+            Ok(outputs) if outputs.is_empty() => {}
+            Ok(outputs) => {
+                let dirs: Vec<PathBuf> = outputs
+                    .iter()
+                    .filter_map(|o| o.parent().map(PathBuf::from))
+                    .collect();
+                self.refresh_dirs(&dirs);
+                let here = self.pane().path().map(PathBuf::from);
+                let names: Vec<_> = outputs
+                    .iter()
+                    .filter(|o| o.parent().map(PathBuf::from) == here)
+                    .filter_map(|o| {
+                        o.file_name()
+                            .map(|n| n.to_string_lossy().into_owned().into())
+                    })
+                    .collect();
+                if !names.is_empty() {
+                    self.pane_mut().pending_select = names;
+                }
+                let msg = if outputs.len() == 1 {
+                    format!("Saved {}", super::ops_ui::file_name(&outputs[0]))
+                } else {
+                    format!("Saved {} files", outputs.len())
+                };
+                let msg = if job.item == "file:hash" {
+                    format!("{msg} · SHA-256 copied")
+                } else {
+                    msg
+                };
+                self.toast(ToastKind::Info, msg);
+            }
+            Err(convert::Error::Cancelled) => self.toast(ToastKind::Info, "Cancelled"),
+            Err(e) => self.toast(ToastKind::Error, e.to_string()),
+        }
+    }
+
+    /// Settings for tools that need them (resize, trim, ...).
+    fn tool_window(&mut self, ctx: &egui::Context) {
+        let Some(w) = self.dial.tool_win.as_mut() else {
+            return;
+        };
+        let mut open = true;
+        let mut go = false;
+        let title = format!("{} · {}", convert::label_for(w.item), files_label(&w.paths));
+        egui::Window::new(title)
+            .id(egui::Id::unique("convert-tool"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .show(ctx, |ui| {
+                ui.set_min_width(320.0);
+                tool_fields(ui, w);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("  Run  ").strong()).clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    {
+                        go = true;
+                    }
+                });
+            });
+        if go && let Some(w) = self.dial.tool_win.take() {
+            let job = self.run_job(ctx, w.paths, w.item, w.params);
+            self.dial.cards.push(job);
+        } else if !open {
+            self.dial.tool_win = None;
+        }
+    }
+}
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "image" => "IMAGES",
+        "video" => "VIDEO",
+        "audio" => "AUDIO",
+        "subtitle" => "SUBTITLES",
+        "archive" => "ARCHIVES",
+        "folder" => "FOLDERS",
+        "pdf" => "PDF",
+        _ => "FILES",
+    }
+}
+
+fn files_label(paths: &[PathBuf]) -> String {
+    if paths.len() == 1 {
+        super::ops_ui::file_name(&paths[0])
+    } else {
+        format!("{} files", paths.len())
+    }
+}
+
+/// Keep the whole ring on screen.
+fn clamp_center(ctx: &egui::Context, c: Pos2, r: f32) -> Pos2 {
+    let s = ctx.content_rect();
+    let m = r + 10.0;
+    pos2(
+        c.x.clamp(s.left() + m, (s.right() - m).max(s.left() + m)),
+        c.y.clamp(s.top() + m, (s.bottom() - m).max(s.top() + m)),
+    )
+}
+
+/// A ring segment from `a0` to `a1` degrees (clockwise from the top).
+fn annulus(p: &egui::Painter, c: Pos2, r0: f32, r1: f32, a0: f32, a1: f32, col: Color32) {
+    let steps = (((a1 - a0).abs() / 4.0).ceil() as usize).max(2);
+    let mut mesh = egui::Mesh::default();
+    for k in 0..=steps {
+        let a = a0 + (a1 - a0) * k as f32 / steps as f32;
+        mesh.colored_vertex(polar(c, r0, a), col);
+        mesh.colored_vertex(polar(c, r1, a), col);
+        if k > 0 {
+            let i = (2 * k) as u32;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i + 1, i);
+        }
+    }
+    p.add(mesh);
+}
+
+fn default_params(item: &str, duration: Option<f64>) -> Params {
+    let mut p = Params::new();
+    let mut set = |k: &str, v: String| {
+        p.insert(k.to_string(), v);
+    };
+    match item {
+        "image:resize" => {
+            set("mode", "percent".into());
+            set("value", "50".into());
+            set("width", "1920".into());
+            set("height", "1080".into());
+            set("keep", "true".into());
+        }
+        "image:compress" => set("quality", "75".into()),
+        "image:rotate" => set("op", "right".into()),
+        "image:crop" | "video:crop" => set("box", "0.1,0.1,0.9,0.9".into()),
+        "video:trim" | "audio:trim" => {
+            set("start", "0".into());
+            set("end", format!("{:.1}", duration.unwrap_or(10.0)));
+        }
+        "video:speed" => set("factor", "2".into()),
+        "video:scale" => set("height", "720".into()),
+        "video:frame" => set("time", format!("{:.1}", duration.map_or(0.0, |d| d / 2.0))),
+        "video:compress" => {
+            set("mode", "crf".into());
+            set("crf", "28".into());
+            set("target_mb", "25".into());
+        }
+        _ => {}
+    }
+    p
+}
+
+fn field(ui: &mut Ui, p: &mut Params, key: &str, label: &str) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let v = p.entry(key.to_string()).or_default();
+        ui.add(egui::TextEdit::singleline(v).desired_width(90.0));
+    });
+}
+
+fn choice(ui: &mut Ui, p: &mut Params, key: &str, opts: &[(&str, &str)]) {
+    ui.horizontal_wrapped(|ui| {
+        for (v, label) in opts {
+            let on = p.get(key).is_some_and(|x| x == v);
+            if ui.selectable_label(on, *label).clicked() {
+                p.insert(key.to_string(), v.to_string());
+            }
+        }
+    });
+}
+
+fn tool_fields(ui: &mut Ui, w: &mut ToolWin) {
+    let p = &mut w.params;
+    if let Some(d) = w.duration {
+        ui.weak(format!("Length: {d:.1} s"));
+    }
+    match w.item {
+        "image:resize" => {
+            choice(
+                ui,
+                p,
+                "mode",
+                &[
+                    ("percent", "Percent"),
+                    ("max_side", "Longest side"),
+                    ("size", "Width × height"),
+                ],
+            );
+            match p.get("mode").map(String::as_str) {
+                Some("size") => {
+                    field(ui, p, "width", "Width (px)");
+                    field(ui, p, "height", "Height (px)");
+                    let mut keep = p.get("keep").is_none_or(|v| v != "false");
+                    if ui.checkbox(&mut keep, "Keep proportions").changed() {
+                        p.insert("keep".into(), keep.to_string());
+                    }
+                }
+                Some("max_side") => field(ui, p, "value", "Longest side (px)"),
+                _ => field(ui, p, "value", "Percent"),
+            }
+        }
+        "image:compress" => {
+            let mut q: f64 = convert::num(p, "quality", 75.0);
+            ui.add(egui::Slider::new(&mut q, 10.0..=95.0).text("JPG quality"));
+            p.insert("quality".into(), format!("{q:.0}"));
+            ui.weak("PNG stays PNG (best compression); other formats become JPG.");
+        }
+        "image:rotate" => choice(
+            ui,
+            p,
+            "op",
+            &[
+                ("right", "Right"),
+                ("left", "Left"),
+                ("180", "180°"),
+                ("flip_h", "Flip ↔"),
+                ("flip_v", "Flip ↕"),
+            ],
+        ),
+        "image:crop" | "video:crop" => {
+            ui.weak("Fractions of the picture, 0 to 1: left, top, right, bottom.");
+            field(ui, p, "box", "Box");
+        }
+        "video:trim" | "audio:trim" => {
+            field(ui, p, "start", "Start (s)");
+            field(ui, p, "end", "End (s)");
+        }
+        "video:speed" => {
+            choice(
+                ui,
+                p,
+                "factor",
+                &[("0.5", "0.5×"), ("1.5", "1.5×"), ("2", "2×"), ("4", "4×")],
+            );
+            field(ui, p, "factor", "Speed");
+        }
+        "video:scale" => choice(
+            ui,
+            p,
+            "height",
+            &[
+                ("480", "480p"),
+                ("720", "720p"),
+                ("1080", "1080p"),
+                ("1440", "1440p"),
+                ("2160", "4K"),
+            ],
+        ),
+        "video:frame" => field(ui, p, "time", "At (s)"),
+        "video:compress" => {
+            choice(
+                ui,
+                p,
+                "mode",
+                &[("crf", "By quality"), ("size", "To a size")],
+            );
+            if p.get("mode").is_some_and(|m| m == "size") {
+                choice(
+                    ui,
+                    p,
+                    "target_mb",
+                    &[
+                        ("8", "8 MB"),
+                        ("10", "10 MB"),
+                        ("25", "25 MB"),
+                        ("50", "50 MB"),
+                    ],
+                );
+                field(ui, p, "target_mb", "Size (MB)");
+            } else {
+                let mut c: f64 = convert::num(p, "crf", 28.0);
+                ui.add(egui::Slider::new(&mut c, 18.0..=40.0).text("18 best · 40 smallest"));
+                p.insert("crf".into(), format!("{c:.0}"));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extract any archive Swift can read into a new folder beside it.
+fn extract_any(
+    archive: &std::path::Path,
+    p: &crate::fs::ops::Progress,
+    c: &crate::jobs::Cancel,
+) -> crate::fs::ops::OpResult {
+    let name = archive
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if crate::fs::archive::is_zip(&name) {
+        return crate::fs::archive::extract(archive, p, c);
+    }
+    let mut res = crate::fs::ops::OpResult::default();
+    let items = match crate::fs::archive_view::read_items(archive) {
+        Ok(i) => i,
+        Err(e) => {
+            res.errors.push(e);
+            return res;
+        }
+    };
+    let names: Vec<String> = crate::fs::archive_view::children(&items, "")
+        .iter()
+        .map(|e| e.name.to_string())
+        .collect();
+    let folder = archive.parent().unwrap_or(std::path::Path::new("."));
+    let (stem, _) = convert::split_ext(&name);
+    let dest = crate::fs::paths::unique_path(folder, &stem);
+    if let Err(e) = std::fs::create_dir_all(&dest) {
+        res.errors.push(e.to_string());
+        return res;
+    }
+    let mut r = crate::fs::archive_view::extract(archive, "", &names, &dest, p, c);
+    r.changed.insert(0, dest);
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wedges_clockwise_from_top() {
+        let r = ring_radius(4);
+        assert_eq!(wedge_at(0.0, -100.0, 4, r), Some(0)); // top
+        assert_eq!(wedge_at(100.0, 0.0, 4, r), Some(1)); // right
+        assert_eq!(wedge_at(0.0, 100.0, 4, r), Some(2)); // bottom
+        assert_eq!(wedge_at(-100.0, 0.0, 4, r), Some(3)); // left
+        assert_eq!(wedge_at(0.0, -20.0, 4, r), None, "hub");
+        assert_eq!(wedge_at(0.0, -400.0, 4, r), None, "outside");
+    }
+
+    #[test]
+    fn ring_grows_with_items() {
+        assert_eq!(ring_radius(4), R_OUT);
+        assert!(ring_radius(14) > R_OUT);
+        assert_eq!(ring_radius(40), R_MAX);
+    }
+}
