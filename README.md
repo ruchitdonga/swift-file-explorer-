@@ -622,6 +622,8 @@ bench/                 test-data generator and benchmark notes
 
 ## License
 
-MIT. RAR reading uses the `unrar` crate, which bundles RARLAB's unrar
+MIT (see `LICENSE`). The convert dial is ported from Shiftdial, which was
+AGPL; its author (the same as Swift's) relicensed the ported code under MIT
+for Swift. RAR reading uses the `unrar` crate, which bundles RARLAB's unrar
 source. Its licence allows extracting RAR files but not creating them,
 which is all Swift does. Build with `--no-default-features` to leave it out.
