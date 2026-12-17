@@ -356,7 +356,7 @@ cargo test
 
 **Look and feel**
 - Glass look, dark and light: the toolbar, sidebar, files and Inspector
-  are separate frosted cards over a soft orange and graphite glow
+  are separate frosted cards over a calm orange-to-graphite blend
   (Settings › Appearance › Glass). On Windows 11 you can use Windows' own
   Mica behind them instead (applies at the next start).
   Line icons throughout; the selection is a soft accent tint with an accent

@@ -1818,15 +1818,15 @@ impl eframe::App for App {
         egui::Panel::top("toolbar")
             .frame(
                 theme::card_frame(&pal)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .outer_margin(m(10, 10, 4, 0)),
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .outer_margin(m(8, 8, 4, 0)),
             )
             .show_separator_line(false)
             .show(ui, |ui| {
-                let r = ui.max_rect().expand2(egui::vec2(12.0, 8.0));
+                let r = ui.max_rect().expand2(egui::vec2(10.0, 6.0));
                 theme::card_highlight(ui.painter(), r, &pal);
                 self.toolbar(ui);
-                ui.add_space(10.0);
+                ui.add_space(4.0);
                 self.command_row(ui);
             });
         egui::Panel::bottom("status")
@@ -1848,8 +1848,8 @@ impl eframe::App for App {
         egui::Panel::left("sidebar")
             .frame(
                 theme::card_frame(&pal)
-                    .inner_margin(m(2, 2, 8, 8))
-                    .outer_margin(m(10, 0, 8, 0)),
+                    .inner_margin(m(2, 2, 6, 6))
+                    .outer_margin(m(8, 0, 6, 0)),
             )
             .show_separator_line(false)
             .resizable(true)
@@ -1863,7 +1863,7 @@ impl eframe::App for App {
         let mut open = self.settings.preview_open;
         {
             egui::Panel::right("preview")
-                .frame(theme::card_frame(&pal).outer_margin(m(8, 10, 8, 0)))
+                .frame(theme::card_frame(&pal).outer_margin(m(6, 8, 6, 0)))
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
@@ -1910,9 +1910,9 @@ impl eframe::App for App {
             }
         }
         // The files float as a rounded card below the top bar.
-        let right = if self.settings.preview_open { 0 } else { 10 };
+        let right = if self.settings.preview_open { 0 } else { 8 };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(m(8, right, 8, 0)))
+            .frame(egui::Frame::new().inner_margin(m(6, right, 6, 0)))
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);

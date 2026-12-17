@@ -30,62 +30,34 @@ pub fn glass() -> bool {
     GLASS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One soft glow of the backdrop: x, y, radius, colour, strength.
-type Glow = (f32, f32, f32, Color32, f32);
-
-/// The window backdrop for the glass look: warm orange and graphite glows
-/// melting into each other (a vertex-coloured mesh, so it is smooth at any
-/// size and costs next to nothing). Translucent cards over it read as
-/// frosted glass, because the backdrop itself is already soft.
+/// The window backdrop for the glass look: one calm diagonal blend, warm
+/// orange in the top-left half and graphite grey in the bottom-right half,
+/// in equal parts. Translucent cards over it read as frosted glass.
 pub fn paint_backdrop(ctx: &egui::Context, rect: egui::Rect, dark: bool) {
-    // (x, y, radius, colour, strength), in units of the window's longer side.
-    let (base, blobs): (Color32, [Glow; 4]) = if dark {
-        (
-            rgb(0x151517),
-            [
-                (0.95, -0.1, 0.55, rgb(0xFF8A1F), 0.30),
-                (0.1, 1.0, 0.6, rgb(0x4A4B50), 0.55),
-                (0.45, 0.55, 0.35, rgb(0x5A3A1E), 0.35),
-                (-0.1, 0.05, 0.4, rgb(0x2E2F33), 0.6),
-            ],
-        )
+    let (warm, grey) = if dark {
+        (rgb(0x3A2816), rgb(0x232427))
     } else {
-        (
-            rgb(0xE7E1D8),
-            [
-                (0.0, 0.0, 0.55, rgb(0xF5A04A), 0.55),
-                (1.0, 1.0, 0.6, rgb(0x8E8F94), 0.45),
-                (0.5, 0.85, 0.35, rgb(0xF2C04C), 0.35),
-                (0.95, 0.05, 0.35, rgb(0xF3EEE7), 0.6),
-            ],
-        )
+        (rgb(0xF0D2B0), rgb(0xCFCDCA))
     };
-    let (cols, rows) = (32usize, 20usize);
-    let side = rect.width().max(rect.height()).max(1.0);
+    // A small grid; each vertex coloured by how far along the diagonal it
+    // is, eased so each half keeps its tone and the middle is 50/50.
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (cols, rows) = (16u32, 10u32);
+    let diag = (rect.width() + rect.height()).max(1.0);
     let mut mesh = egui::Mesh::default();
     for j in 0..=rows {
         for i in 0..=cols {
-            let u = i as f32 / cols as f32;
-            let v = j as f32 / rows as f32;
-            let pos = rect.min + egui::vec2(u * rect.width(), v * rect.height());
-            let (px, py) = (u * rect.width() / side, v * rect.height() / side);
-            let mut c = [base.r() as f32, base.g() as f32, base.b() as f32];
-            for (bx, by, r, col, k) in blobs {
-                let (dx, dy) = (
-                    px - bx * rect.width() / side,
-                    py - by * rect.height() / side,
-                );
-                let t = (-(dx * dx + dy * dy) / (r * r)).exp() * k;
-                c[0] += (col.r() as f32 - c[0]) * t;
-                c[1] += (col.g() as f32 - c[1]) * t;
-                c[2] += (col.b() as f32 - c[2]) * t;
-            }
-            mesh.colored_vertex(pos, Color32::from_rgb(c[0] as u8, c[1] as u8, c[2] as u8));
+            let off = egui::vec2(
+                rect.width() * i as f32 / cols as f32,
+                rect.height() * j as f32 / rows as f32,
+            );
+            let t = ease((off.x + off.y) / diag);
+            mesh.colored_vertex(rect.min + off, mix(warm, grey, t));
         }
     }
-    let w = (cols + 1) as u32;
-    for j in 0..rows as u32 {
-        for i in 0..cols as u32 {
+    let w = cols + 1;
+    for j in 0..rows {
+        for i in 0..cols {
             let a = j * w + i;
             mesh.add_triangle(a, a + 1, a + w);
             mesh.add_triangle(a + 1, a + w + 1, a + w);
