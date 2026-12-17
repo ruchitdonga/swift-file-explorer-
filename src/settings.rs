@@ -315,9 +315,9 @@ pub enum Density {
 impl Density {
     pub fn row_height(self) -> f32 {
         match self {
-            Density::Compact => 23.0,
-            Density::Comfortable => 28.0,
-            Density::Roomy => 34.0,
+            Density::Compact => 26.0,
+            Density::Comfortable => 34.0,
+            Density::Roomy => 40.0,
         }
     }
 }

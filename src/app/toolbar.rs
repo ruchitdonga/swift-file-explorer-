@@ -352,8 +352,8 @@ impl App {
             let right_w = if narrow { 0.0 } else { 214.0 } + 3.0 * 32.0 + 24.0;
             let search_w = 260.0_f32.min(ui.available_width() * 0.28);
             let path_w = (ui.available_width() - search_w - right_w - 12.0).max(80.0);
-            ui.allocate_ui(vec2(path_w, 30.0), |ui| self.path_bar(ui));
-            ui.allocate_ui(vec2(search_w, 30.0), |ui| self.search_box(ui));
+            ui.allocate_ui(vec2(path_w, 34.0), |ui| self.path_bar(ui));
+            ui.allocate_ui(vec2(search_w, 34.0), |ui| self.search_box(ui));
             let view = self.pane().view;
             if !narrow
                 && let Some(v) = segmented_text(
@@ -395,7 +395,7 @@ impl App {
     /// the right, a hairline under it where the files begin.
     pub(super) fn command_row(&mut self, ui: &mut Ui) {
         let pal = theme::pal(ui);
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), egui::Sense::hover());
         let mut right = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(r)
@@ -416,7 +416,7 @@ impl App {
                 egui::pos2(end, r.bottom()),
             ),
             &title,
-            theme::semibold(15.0),
+            theme::semibold(19.0),
             pal.text,
             false,
         );
@@ -652,7 +652,7 @@ impl App {
         let pal = theme::pal(ui);
         let mut edit = false;
         let (rect, bg) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), 34.0), egui::Sense::click());
         theme::paint_field(ui, rect, bg.hovered(), false, egui::Id::unique("pathbar"));
         let mut inner = ui.new_child(
             egui::UiBuilder::new()
@@ -1018,12 +1018,9 @@ fn chevron(ui: &mut Ui, pal: &theme::Pal) {
     );
 }
 
-fn vsep(ui: &mut Ui, pal: &theme::Pal) {
-    ui.add_space(4.0);
-    let (r, _) = ui.allocate_exact_size(vec2(1.0, 16.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(r, CornerRadius::ZERO, pal.text3.gamma_multiply(0.4));
-    ui.add_space(4.0);
+/// A gap between command groups (space, not a line: calmer).
+fn vsep(ui: &mut Ui, _pal: &theme::Pal) {
+    ui.add_space(12.0);
 }
 
 /// A boxed group of icon buttons with dividers. Returns the clicked index.
@@ -1056,14 +1053,14 @@ fn flat_icon(
     } else {
         egui::Sense::hover()
     };
-    let (r, resp) = ui.allocate_exact_size(vec2(32.0, 30.0), sense);
+    let (r, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), sense);
     let id = ui.scope_id().with(("flat", salt));
     let hov = super::fx::fade(ui.ctx(), id.with("h"), enabled && resp.hovered(), 0.12);
     let on_t = super::fx::fade(ui.ctx(), id.with("o"), on, 0.16);
     let p = ui.painter();
-    let cr = CornerRadius::same(theme::RADIUS);
+    let cr = CornerRadius::same(8);
     if on_t > 0.0 {
-        p.rect_filled(r, cr, pal.selected.gamma_multiply(on_t));
+        p.rect_filled(r, cr, pal.accent.gamma_multiply(0.14 * on_t));
     }
     if enabled && resp.is_pointer_button_down_on() {
         p.rect_filled(r, cr, pal.pressed);
@@ -1098,7 +1095,7 @@ fn segmented_text(ui: &mut Ui, pal: &theme::Pal, items: &[(&str, bool)]) -> Opti
         })
         .collect();
     let total: f32 = widths.iter().sum();
-    let (rect, _) = ui.allocate_exact_size(vec2(total, 30.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(total, 34.0), egui::Sense::hover());
     let p = ui.painter().clone();
     // A sunken track; a raised thumb slides to the active choice.
     p.rect_filled(

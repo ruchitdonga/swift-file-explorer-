@@ -1820,16 +1820,16 @@ impl eframe::App for App {
                 egui::Frame::new()
                     .fill(pal.content)
                     .inner_margin(egui::Margin {
-                        left: 10,
-                        right: 10,
-                        top: 8,
-                        bottom: 4,
+                        left: 14,
+                        right: 14,
+                        top: 10,
+                        bottom: 8,
                     }),
             )
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.toolbar(ui);
-                ui.add_space(6.0);
+                ui.add_space(10.0);
                 self.command_row(ui);
             });
         egui::Panel::bottom("status")
@@ -1862,16 +1862,19 @@ impl eframe::App for App {
         let mut open = self.settings.preview_open;
         {
             egui::Panel::right("preview")
-                .frame(
-                    egui::Frame::new()
-                        .fill(pal.content)
-                        .stroke(egui::Stroke::new(1.0, pal.divider)),
-                )
+                .frame(egui::Frame::new().fill(pal.content))
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .size_range(220.0..=700.0)
                 .show_collapsible(ui, &mut open, |ui| {
+                    // A hairline on the left instead of a box.
+                    let r = ui.max_rect();
+                    ui.painter().vline(
+                        r.left(),
+                        (r.top() + 8.0)..=(r.bottom() - 8.0),
+                        egui::Stroke::new(1.0, pal.divider),
+                    );
                     theme::panel_header(ui, Some(icons::Glyph::Preview), "Inspector", |_| {});
                     egui::Frame::new()
                         .inner_margin(egui::Margin::same(12))

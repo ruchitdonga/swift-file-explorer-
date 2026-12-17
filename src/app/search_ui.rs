@@ -42,7 +42,7 @@ impl App {
         let id = egui::Id::unique(SEARCH_ID);
         let folder = self.pane().loc.title();
         let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
         let focused = ui.memory(|m| m.has_focus(id));
         let hovered = ui.rect_contains_pointer(rect);
         theme::paint_field(ui, rect, hovered, focused, id);

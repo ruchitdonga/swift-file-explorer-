@@ -415,35 +415,24 @@ pub fn mono(size: f32) -> FontId {
 /// darker bottom edge, and an accent underline while focused (it fades).
 pub fn paint_field(ui: &Ui, rect: egui::Rect, hovered: bool, focused: bool, id: egui::Id) {
     let p = pal(ui);
-    let r = CornerRadius::same(RADIUS);
+    let r = CornerRadius::same(8);
+    // A soft filled pill, no outline; a touch lighter on hover, the field
+    // colour while typing.
+    let base = mix(p.content, p.text, if p.dark { 0.07 } else { 0.05 });
     let fill = if focused {
         p.field
     } else if hovered {
-        mix(p.field, p.text, if p.dark { 0.04 } else { 0.02 })
-    } else if p.dark {
-        p.field
+        mix(p.content, p.text, if p.dark { 0.1 } else { 0.075 })
     } else {
-        mix(p.field, p.content, 0.5)
+        base
     };
-    ui.painter().rect(
-        rect,
-        r,
-        fill,
-        Stroke::new(1.0, p.field_stroke.gamma_multiply(0.8)),
-        egui::StrokeKind::Inside,
-    );
-    // Bottom edge a touch darker (the Fluent "underline" look).
-    ui.painter().hline(
-        (rect.left() + 3.0)..=(rect.right() - 3.0),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, p.text3.gamma_multiply(0.45)),
-    );
+    ui.painter().rect_filled(rect, r, fill);
     let t = super::fx::fade(ui.ctx(), id.with("focusline"), focused, 0.15);
     if t > 0.0 {
         let w = rect.width() * (0.4 + 0.6 * t);
         let line = egui::Rect::from_center_size(
             egui::pos2(rect.center().x, rect.bottom() - 1.0),
-            egui::vec2(w - 2.0, 2.0),
+            egui::vec2(w - 16.0, 2.0),
         );
         ui.painter()
             .rect_filled(line, CornerRadius::same(1), p.accent.gamma_multiply(t));

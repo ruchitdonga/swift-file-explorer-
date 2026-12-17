@@ -505,21 +505,13 @@ fn paint_selection(
                 offset: [0, 0],
                 blur: 14,
                 spread: 0,
-                color: pal.accent.gamma_multiply(0.22 * t),
+                color: pal.accent.gamma_multiply(0.14 * t),
             }
             .as_shape(r, corner),
         );
     }
     if let Some(bg) = row_colors(ui, true, hovered, focused) {
         p.rect_filled(r, corner, bg.gamma_multiply(t));
-    }
-    if pal.dark && focused {
-        p.rect_stroke(
-            r,
-            corner,
-            Stroke::new(1.0, pal.accent.gamma_multiply(0.55 * t)),
-            StrokeKind::Inside,
-        );
     }
 }
 
@@ -554,15 +546,6 @@ pub fn type_color(e: &Entry) -> Color32 {
         Kind::Executable => Color32::from_rgb(0xD9, 0x53, 0x4F),
         _ => Color32::from_rgb(0x8D, 0x8E, 0x91),
     }
-}
-
-/// Size as a bar length 0..1 on a log scale (1 KB .. 10 GB).
-fn size_fraction(size: u64) -> f32 {
-    if size == 0 {
-        return 0.0;
-    }
-    let l = (size as f32).log10();
-    ((l - 3.0) / 7.0).clamp(0.04, 1.0)
 }
 
 fn group_header(ui: &Ui, p: &egui::Painter, rect: Rect, pane: &Pane, g: u16, hovered: bool) {
@@ -908,14 +891,7 @@ fn row_body(
                                         DirSize::Bytes(b) => Some(b),
                                         DirSize::Pending => {
                                             let r = cell.shrink2(vec2(8.0, 0.0));
-                                            paint_text(
-                                                &p,
-                                                r,
-                                                "…",
-                                                super::theme::mono(11.5),
-                                                weak,
-                                                true,
-                                            );
+                                            paint_text(&p, r, "…", font.clone(), weak, true);
                                             None
                                         }
                                         DirSize::Blank => None,
@@ -925,28 +901,7 @@ fn row_body(
                                 };
                                 if let Some(size) = size {
                                     let txt = crate::util::fmt_size(size);
-                                    // A thin, quiet size meter before the number.
-                                    let bar = Rect::from_min_size(
-                                        pos2(cell.left() + 8.0, cell.center().y - 2.0),
-                                        vec2(40.0, 4.0),
-                                    );
-                                    p.rect_filled(bar, CornerRadius::same(2), pal.divider);
-                                    p.rect_filled(
-                                        Rect::from_min_size(
-                                            bar.min,
-                                            vec2(bar.width() * size_fraction(size), bar.height()),
-                                        ),
-                                        CornerRadius::same(2),
-                                        if solid {
-                                            pal.accent
-                                        } else {
-                                            pal.text3.gamma_multiply(0.7)
-                                        },
-                                    );
-                                    let r = Rect::from_min_max(
-                                        pos2(bar.right() + 6.0, cell.top()),
-                                        pos2(cell.right() - 8.0, cell.bottom()),
-                                    );
+                                    let r = cell.shrink2(vec2(10.0, 0.0));
                                     paint_text(&p, r, &txt, font.clone(), weak, true);
                                 }
                             }
