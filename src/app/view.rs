@@ -213,11 +213,6 @@ fn header(
         line,
     );
     let header_hovered = resp.hovered() || ui.rect_contains_pointer(rect);
-    p.rect_filled(
-        rect,
-        CornerRadius::ZERO,
-        super::theme::mix(pal.content, pal.header, 0.5),
-    );
     p.line_segment(
         [
             rect.left_bottom() - vec2(0.0, 0.5),
@@ -225,7 +220,7 @@ fn header(
         ],
         Stroke::new(1.0, pal.divider),
     );
-    let font = FontId::proportional(11.5);
+    let font = FontId::proportional(12.5);
     for (i, &(col, x0, x1)) in cols.iter().enumerate() {
         let r = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
         let id = ui.scope_id().with(("col", pane.id, i));
@@ -245,21 +240,30 @@ fn header(
         );
         if let Some(k) = sort_key_for(col) {
             if pane.sort.key == k {
-                let c = pos2(r.center().x, r.top() + 4.0);
-                let (a, b, d) = if pane.sort.ascending {
-                    (c + vec2(-4.0, 3.0), c + vec2(4.0, 3.0), c + vec2(0.0, -1.0))
-                } else {
-                    (
-                        c + vec2(-4.0, -1.0),
-                        c + vec2(4.0, -1.0),
-                        c + vec2(0.0, 3.0),
+                // A small chevron right beside the column's name.
+                let tw = p
+                    .layout_no_wrap(
+                        col_title(col, cx.recycle).to_string(),
+                        font.clone(),
+                        text_col,
                     )
+                    .size()
+                    .x;
+                let x = if right {
+                    r.right() - 8.0 - tw - 10.0
+                } else {
+                    r.left() + 8.0 + tw + 10.0
                 };
-                p.add(egui::Shape::convex_polygon(
-                    vec![a, b, d],
-                    text_col,
-                    Stroke::NONE,
-                ));
+                super::icons::glyph(
+                    &p,
+                    Rect::from_center_size(pos2(x, rect.center().y), vec2(10.0, 10.0)),
+                    if pane.sort.ascending {
+                        super::icons::Glyph::ChevronUp
+                    } else {
+                        super::icons::Glyph::ChevronDown
+                    },
+                    pal.accent,
+                );
             }
             if cresp.clicked() {
                 actions.push(Action::SortBy(k));

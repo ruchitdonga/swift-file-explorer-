@@ -333,6 +333,7 @@ pub enum Glyph {
     Delete,
     NewFolder,
     ChevronDown,
+    ChevronUp,
     ChevronRight,
     Sort,
     Preview,
@@ -388,6 +389,7 @@ fn glyph_els(g: Glyph) -> &'static [El] {
              M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6",
         )],
         Glyph::ChevronDown => &[Path("M6 9l6 6 6-6")],
+        Glyph::ChevronUp => &[Path("M6 15l6-6 6 6")],
         Glyph::ChevronRight => &[Path("M9 18l6-6-6-6")],
         Glyph::Sort => &[Path("M3 8l4-4 4 4 M7 4v16 M21 16l-4 4-4-4 M17 20V4")],
         Glyph::More => &[

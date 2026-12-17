@@ -69,7 +69,7 @@ pub fn paint_backdrop(ctx: &egui::Context, rect: egui::Rect, dark: bool) {
 /// A card's fill: translucent in the glass look.
 pub fn card_fill(p: &Pal) -> Color32 {
     if glass() {
-        p.content.gamma_multiply(if p.dark { 0.72 } else { 0.7 })
+        p.content.gamma_multiply(if p.dark { 0.62 } else { 0.56 })
     } else {
         p.content
     }
@@ -98,9 +98,31 @@ pub fn paint_card(painter: &egui::Painter, r: egui::Rect, p: &Pal) {
     card_highlight(painter, r, p);
 }
 
-/// The bright line along a card's top edge.
+/// Light on glass: a sheen fading down from a card's top, and a bright
+/// line along its top edge.
 pub fn card_highlight(painter: &egui::Painter, r: egui::Rect, p: &Pal) {
     let inset = CARD_RADIUS as f32;
+    if glass() {
+        let top = white(if p.dark { 16 } else { 90 });
+        let mid = white(if p.dark { 10 } else { 55 });
+        let h = (r.height() * 0.5).min(90.0);
+        let mut m = egui::Mesh::default();
+        let rows = [
+            (r.top() + 1.0, inset, top),
+            (r.top() + inset, 0.0, mid),
+            (r.top() + h, 0.0, Color32::TRANSPARENT),
+        ];
+        for (y, dx, c) in rows {
+            m.colored_vertex(egui::pos2(r.left() + 1.0 + dx, y), c);
+            m.colored_vertex(egui::pos2(r.right() - 1.0 - dx, y), c);
+        }
+        for k in 0..2u32 {
+            let a = k * 2;
+            m.add_triangle(a, a + 1, a + 2);
+            m.add_triangle(a + 1, a + 3, a + 2);
+        }
+        painter.add(m);
+    }
     painter.hline(
         (r.left() + inset)..=(r.right() - inset),
         r.top() + 0.5,
@@ -134,8 +156,6 @@ pub struct Pal {
     pub chrome: Color32,
     /// The file list.
     pub content: Color32,
-    /// Panel header strips and the status bar.
-    pub header: Color32,
     /// The 1 px gaps between panels (window background).
     pub gap: Color32,
     pub card_stroke: Color32,
@@ -227,7 +247,6 @@ fn base_palette(dark: bool) -> Pal {
             dark,
             chrome: rgb(0x2A2A2D),
             content: rgb(0x2C2D30),
-            header: rgb(0x2C2D30),
             gap: rgb(0x1F1F21),
             card_stroke: rgb(0x3A3B3F),
             field: rgb(0x323336),
@@ -241,8 +260,8 @@ fn base_palette(dark: bool) -> Pal {
             on_accent: rgb(0x18191B),
             hover: white(12),
             pressed: white(6),
-            selected: rgb(0x55391F),
-            selected_hover: rgb(0x634224),
+            selected: rgb(0x47331F),
+            selected_hover: rgb(0x523B23),
             divider: rgb(0x38393C),
             danger: rgb(0xFF6B6B),
         }
@@ -251,7 +270,6 @@ fn base_palette(dark: bool) -> Pal {
             dark,
             chrome: rgb(0xF6F3EF),
             content: rgb(0xFBFAF8),
-            header: rgb(0xFBFAF8),
             gap: rgb(0xEDE7E0),
             card_stroke: rgb(0xDCD7D1),
             field: rgb(0xFFFFFF),
@@ -526,12 +544,11 @@ pub fn paint_field(ui: &Ui, rect: egui::Rect, hovered: bool, focused: bool, id: 
     let r = CornerRadius::same(8);
     // A soft translucent pill on the backdrop (works over Mica too), a
     // little brighter on hover, solid while typing.
-    let fill = if focused {
+    // Solid, so text reads clearly on the glass; a touch brighter on hover.
+    let fill = if focused || !hovered {
         p.field
-    } else if p.dark {
-        Color32::from_white_alpha(if hovered { 22 } else { 13 })
     } else {
-        Color32::from_white_alpha(if hovered { 235 } else { 175 })
+        p.field_hover
     };
     ui.painter().rect_filled(rect, r, fill);
     if !focused {

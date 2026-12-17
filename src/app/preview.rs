@@ -327,6 +327,31 @@ impl App {
             rows.push(("Status", "Online-only".into()));
         }
         inspector_rows(ui, &rows);
+        // Quick actions for the item.
+        ui.add_space(14.0);
+        let pal = super::theme::pal(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let w = ((ui.available_width() - 8.0) / 2.0).max(60.0);
+            let open = egui::Button::new(egui::RichText::new("Open").strong().color(pal.on_accent))
+                .fill(pal.accent)
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(super::theme::RADIUS)
+                .min_size(vec2(w, 34.0));
+            if ui.add(open).clicked() {
+                self.actions
+                    .push(super::Action::Cmd(super::ops_ui::Cmd::Open));
+            }
+            let copy = egui::Button::new("Copy path")
+                .fill(pal.field)
+                .stroke(egui::Stroke::new(1.0, super::theme::card_edge(&pal)))
+                .corner_radius(super::theme::RADIUS)
+                .min_size(vec2(w, 34.0));
+            if ui.add(copy).clicked() {
+                self.actions
+                    .push(super::Action::Cmd(super::ops_ui::Cmd::CopyPath));
+            }
+        });
     }
 
     pub(super) fn show_properties(&mut self) {

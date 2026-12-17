@@ -1113,13 +1113,6 @@ fn more_button(ui: &mut Ui, pal: &theme::Pal) -> egui::Response {
         resp.hovered(),
         0.12,
     );
-    let base = if pal.dark {
-        Color32::from_white_alpha(14)
-    } else {
-        Color32::from_black_alpha(10)
-    };
-    ui.painter()
-        .rect_filled(r, CornerRadius::same(theme::RADIUS), base);
     if hov > 0.0 {
         ui.painter().rect_filled(
             r,
