@@ -751,20 +751,23 @@ impl App {
                 }
             }
             Cmd::FindDuplicates => {
+                // One folder (or nothing) selected: everything in it.
+                // Otherwise: copies of the selected files and folders,
+                // anywhere under the current folder.
                 let p = self.pane();
-                let target = p
+                let sel: Vec<PathBuf> = p
                     .selected()
-                    .first()
-                    .and_then(|i| {
-                        p.list
-                            .entries
-                            .get(*i as usize)
-                            .filter(|e| e.is_dir())
-                            .and_then(|_| p.list.path_of(*i))
-                    })
-                    .or_else(|| p.path().map(Path::to_path_buf));
+                    .iter()
+                    .filter_map(|i| p.list.path_of(*i))
+                    .collect();
+                let here = p.path().map(Path::to_path_buf);
+                let target = match sel.as_slice() {
+                    [one] if one.is_dir() => Some(Location::Duplicates(one.clone(), Vec::new())),
+                    [] => here.map(|h| Location::Duplicates(h, Vec::new())),
+                    _ => here.map(|h| Location::Duplicates(h, sel)),
+                };
                 if let Some(t) = target {
-                    self.actions.push(Action::Navigate(Location::Duplicates(t)));
+                    self.actions.push(Action::Navigate(t));
                 }
             }
             Cmd::DiskUsage => {
@@ -941,6 +944,7 @@ impl App {
             let x = ((origin.x + pos.x) * ppp) as i32;
             let y = ((origin.y + pos.y) * ppp) as i32;
             let extended = ctx.input(|i| i.modifiers.shift);
+            crate::platform::windows::titlebar::menu_theme(super::theme::pal_ctx(ctx).dark);
             let out = self.out.clone();
             let dirs: Vec<PathBuf> = items
                 .iter()
@@ -1331,6 +1335,10 @@ impl App {
 
     /// Folder a drop at `pos` would go into, with a label for it.
     fn drop_target(&self, pos: Pos2, dragged: &[PathBuf]) -> Option<PathBuf> {
+        // A folder in the sidebar.
+        if let Some(dir) = self.side_tree.zone_at(pos) {
+            return (!dragged.contains(dir)).then(|| dir.clone());
+        }
         for (pane, rect, idx) in self.ops.drop_zones.iter().rev() {
             if !rect.contains(pos) {
                 continue;
@@ -1647,6 +1655,7 @@ impl App {
         self.rename_tick();
         self.dnd_ui(ctx);
         self.ops.drop_zones.clear();
+        self.side_tree.zones.clear();
         self.context_menu(ctx);
         self.conflict_dialog(ctx);
         self.dialogs(ctx);
@@ -1833,8 +1842,8 @@ impl App {
                         }
                         if single_dir {
                             item(ui, "Disk usage map", "", Cmd::DiskUsage, true);
-                            item(ui, "Find duplicates", "", Cmd::FindDuplicates, true);
                         }
+                        item(ui, "Find duplicates", "", Cmd::FindDuplicates, true);
                         for (title, items) in
                             [("Convert to", &conv_formats), ("Tools", &conv_tools)]
                         {
@@ -1906,6 +1915,13 @@ impl App {
                         item(ui, "Refresh", "F5", Cmd::Refresh, true);
                         item(ui, "Copy folder path", "", Cmd::CopyPath, true);
                         item(ui, "Open terminal here", "", Cmd::Terminal, in_folder);
+                        item(
+                            ui,
+                            "Find duplicates here",
+                            "",
+                            Cmd::FindDuplicates,
+                            in_folder,
+                        );
                         if cfg!(windows) {
                             ui.separator();
                             item(

@@ -49,7 +49,7 @@ fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
 fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let p = ui.painter_at(rect);
-    row_bg(&p, ui, rect, selected, resp.hovered());
+    row_bg(&p, ui, rect, selected, &resp);
     let ir = Rect::from_min_size(
         pos2(rect.left() + 20.0, rect.center().y - 7.0),
         vec2(14.0, 14.0),
@@ -75,28 +75,39 @@ fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Respo
 }
 
 /// Hover / selection background shared by sidebar rows.
-fn row_bg(p: &egui::Painter, ui: &Ui, rect: Rect, selected: bool, hovered: bool) {
+pub(super) fn row_bg(
+    p: &egui::Painter,
+    ui: &Ui,
+    rect: Rect,
+    selected: bool,
+    resp: &egui::Response,
+) {
     let pal = super::theme::pal(ui);
     let pill = rect.shrink2(vec2(6.0, 1.0));
     let r = CornerRadius::same(super::theme::RADIUS);
-    let hov = super::fx::fade(
-        ui.ctx(),
-        ui.scope_id().with(("sidehov", rect.min.y as i32)),
-        hovered,
-        0.12,
-    );
+    // Keyed by the row, not its position, so scrolling keeps the fade.
+    let hov = super::fx::fade(ui.ctx(), resp.id.with("sidehov"), resp.hovered(), 0.12);
     if selected {
         // The pill and accent marker are drawn once per frame, gliding.
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::unique("swift-side-sel"), Some(pill)));
+        // The first selected row wins (a folder can show up twice).
+        ui.ctx().data_mut(|d| {
+            let id = egui::Id::unique("swift-side-sel");
+            if d.get_temp::<Option<Rect>>(id).flatten().is_none() {
+                d.insert_temp(id, Some(pill));
+            }
+        });
     } else if hov > 0.0 {
         p.rect_filled(pill, r, pal.hover.gamma_multiply(hov));
     }
 }
 
 /// The selection marker: slides to the selected row.
-fn paint_marker(ui: &Ui) {
+fn paint_marker(ui: &Ui, view: Rect) {
     let pal = super::theme::pal(ui);
+    let origin = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(egui::Id::unique("swift-side-origin")))
+        .unwrap_or(0.0);
     let Some(target) = ui.ctx().data_mut(|d| {
         let id = egui::Id::unique("swift-side-sel");
         let v = d.get_temp::<Option<Rect>>(id).flatten();
@@ -105,17 +116,18 @@ fn paint_marker(ui: &Ui) {
     }) else {
         return;
     };
-    let y = super::fx::glide(
-        ui.ctx(),
-        super::fx::id("side-marker-y"),
-        target.center().y,
-        0.18,
-    );
+    let y = origin
+        + super::fx::glide(
+            ui.ctx(),
+            super::fx::id("side-marker-y"),
+            target.center().y - origin,
+            0.18,
+        );
     let m = Rect::from_center_size(pos2(target.left() + 3.0, y), vec2(3.0, 16.0));
     if let Some(idx) = ui
         .ctx()
         .data(|d| d.get_temp::<egui::layers::ShapeIdx>(egui::Id::unique("swift-side-pill")))
-        && ui.clip_rect().contains(m.center())
+        && view.contains(m.center())
     {
         let r = Rect::from_center_size(pos2(target.center().x, y), target.size());
         ui.painter().set(
@@ -131,8 +143,8 @@ fn paint_marker(ui: &Ui) {
             ),
         );
     }
-    if ui.clip_rect().contains(m.center()) {
-        ui.painter()
+    if view.contains(m.center()) {
+        ui.painter_at(view)
             .rect_filled(m, CornerRadius::same(2), pal.accent);
     }
 }
@@ -184,18 +196,23 @@ impl App {
         let mut run_saved: Option<usize> = None;
         let mut remove_saved: Option<usize> = None;
         ui.spacing_mut().item_spacing.y = 0.0;
-        // Room for the gliding selection pill, painted under the rows.
-        let pill = ui.painter().add(egui::Shape::Noop);
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::unique("swift-side-pill"), pill));
-        egui::ScrollArea::vertical()
+        let scroll = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Room for the gliding selection pill, painted under the
+                // rows and clipped to the scrolled view. The content's top
+                // lets the pill glide in content space, so it moves with
+                // the rows while scrolling instead of trailing behind.
+                let pill = ui.painter().add(egui::Shape::Noop);
+                let origin = ui.max_rect().top();
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique("swift-side-pill"), pill);
+                    d.insert_temp(egui::Id::unique("swift-side-origin"), origin);
+                });
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add_space(4.0);
-                let any_drag = self.ops.drag.is_some();
                 let dual = self.tabs[self.active].panes.len() > 1;
-                self.shelf_ui(ui, any_drag);
+                self.shelf_ui(ui);
                 if item(
                     ui,
                     SideIcon::Line(icons::line::HOME, hue(0xF07A0C)),
@@ -217,12 +234,6 @@ impl App {
                     nav = Some(Location::Gallery);
                 }
 
-                let zone_top = ui.cursor().top();
-                let folder_drag = self
-                    .ops
-                    .drag
-                    .as_ref()
-                    .is_some_and(|d| d.paths.iter().take(16).any(|p| p.is_dir()));
                 section(ui, "Quick access");
                 for (k, p) in self.settings.pinned.clone().into_iter().enumerate() {
                     let label = Location::Folder(p.clone()).title();
@@ -233,6 +244,7 @@ impl App {
                         &label,
                         sel,
                     );
+                    self.side_drop_row(ui, r.rect, &p);
                     if r.clicked() {
                         nav = Some(Location::Folder(p.clone()));
                     }
@@ -248,39 +260,6 @@ impl App {
                             ui.close();
                         }
                     });
-                }
-                self.ops.pin_zone = None;
-                if folder_drag {
-                    let pal = super::theme::pal(ui);
-                    let (r, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 30.0),
-                        egui::Sense::hover(),
-                    );
-                    let zone = egui::Rect::from_x_y_ranges(r.x_range(), zone_top..=r.bottom());
-                    let over = ui
-                        .ctx()
-                        .pointer_latest_pos()
-                        .is_some_and(|p| zone.contains(p));
-                    let box_r = r.shrink2(egui::vec2(8.0, 2.0));
-                    ui.painter().rect(
-                        box_r,
-                        egui::CornerRadius::same(6),
-                        if over {
-                            pal.hover
-                        } else {
-                            egui::Color32::TRANSPARENT
-                        },
-                        egui::Stroke::new(1.0, if over { pal.accent } else { pal.text3 }),
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.painter().text(
-                        box_r.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "Drop here to pin",
-                        egui::FontId::proportional(12.5),
-                        if over { pal.accent } else { pal.text3 },
-                    );
-                    self.ops.pin_zone = Some(zone);
                 }
                 let u = self.user.clone();
                 let folders = [
@@ -305,10 +284,11 @@ impl App {
                     let Some(path) = path else { continue };
                     let sel = cur.path() == Some(path.as_path());
                     let r = item(ui, SideIcon::Line(line, h), name, sel);
-                    r.context_menu(|ui| other_pane_item(ui, &mut self.actions, &path, dual));
+                    self.side_drop_row(ui, r.rect, &path);
                     if r.clicked() {
-                        nav = Some(Location::Folder(path));
+                        nav = Some(Location::Folder(path.clone()));
                     }
+                    r.context_menu(|ui| other_pane_item(ui, &mut self.actions, &path, dual));
                 }
 
                 let tags = crate::tags::tag_counts();
@@ -367,6 +347,7 @@ impl App {
                     if let Some(loc) = self.drive_item(ui, d, &cur) {
                         nav = Some(loc);
                     }
+                    self.side_children(ui, &d.root, 0, &cur, &mut nav);
                 }
                 self.gdrive_sidebar_row(ui);
 
@@ -382,7 +363,8 @@ impl App {
                     nav = Some(Location::RecycleBin);
                 }
             });
-        paint_marker(ui);
+        paint_marker(ui, scroll.inner_rect);
+        self.drag_drop_strip(ui, scroll.inner_rect);
         if let Some(p) = unpin {
             self.settings.pinned.retain(|x| *x != p);
             self.settings_dirty = true;
@@ -400,6 +382,67 @@ impl App {
             p.search_text = s.text;
             p.search_dirty_at = Some(std::time::Instant::now());
         }
+    }
+
+    /// While dragging: "Drop here to pin" (folders only) and "Drop to put
+    /// on shelf", floating over the bottom of the sidebar so the rows above
+    /// never move when a drag starts.
+    fn drag_drop_strip(&mut self, ui: &Ui, view: Rect) {
+        self.ops.pin_zone = None;
+        self.ops.shelf_zone = None;
+        let Some(drag) = &self.ops.drag else { return };
+        let folders = drag.paths.iter().take(16).any(|p| p.is_dir());
+        let pal = super::theme::pal(ui);
+        let n = if folders { 2.0 } else { 1.0 };
+        let box_h = 34.0;
+        let strip = Rect::from_min_max(
+            pos2(view.left(), view.bottom() - n * (box_h + 6.0) - 8.0),
+            view.max,
+        );
+        let p = ui.painter_at(view);
+        p.rect_filled(strip, CornerRadius::ZERO, pal.chrome);
+        p.hline(
+            strip.x_range(),
+            strip.top(),
+            egui::Stroke::new(1.0, pal.divider),
+        );
+        let pos = ui.ctx().pointer_latest_pos();
+        let mut y = strip.top() + 8.0;
+        let mut boxes: Vec<(&str, bool)> = Vec::new();
+        if folders {
+            boxes.push(("Drop here to pin", true));
+        }
+        boxes.push(("Drop to put on shelf", false));
+        for (label, pin) in boxes {
+            let b =
+                Rect::from_min_size(pos2(view.left() + 8.0, y), vec2(view.width() - 16.0, box_h));
+            y += box_h + 6.0;
+            let over = pos.is_some_and(|q| b.contains(q));
+            p.rect(
+                b,
+                CornerRadius::same(super::theme::RADIUS),
+                if over { pal.hover } else { pal.chrome },
+                egui::Stroke::new(1.0, if over { pal.accent } else { pal.text3 }),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                b.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(12.5),
+                if over { pal.accent } else { pal.text3 },
+            );
+            if pin {
+                self.ops.pin_zone = Some(b);
+            } else {
+                self.ops.shelf_zone = Some(b);
+            }
+        }
+        // Rows under the strip don't take drops.
+        for (r, _) in &mut self.side_tree.zones {
+            r.max.y = r.max.y.min(strip.top());
+        }
+        self.side_tree.zones.retain(|(r, _)| r.height() > 0.0);
     }
 
     fn drive_item(&mut self, ui: &mut Ui, d: &DriveInfo, cur: &Location) -> Option<Location> {
@@ -432,9 +475,9 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         let p = ui.painter_at(rect);
         let v = ui.visuals().clone();
-        row_bg(&p, ui, rect, sel, resp.hovered());
+        row_bg(&p, ui, rect, sel, &resp);
         let mut resp_tip: Option<String> = None;
-        let ir = Rect::from_min_size(pos2(rect.left() + 18.0, rect.top() + 6.0), vec2(16.0, 16.0));
+        let ir = Rect::from_min_size(pos2(rect.left() + 24.0, rect.top() + 6.0), vec2(16.0, 16.0));
         icons::drive(&p, ir, d.kind, d.google_drive);
         if d.google_drive {
             // Status dot on the icon's corner.
@@ -540,7 +583,9 @@ impl App {
                 self.eject(d.root.clone());
             }
         }
-        if resp.clicked() && !ejected {
+        let chev = self.side_chevron(ui, pos2(rect.left() + 13.0, rect.top() + 14.0), &d.root);
+        self.side_drop_row(ui, rect, &d.root);
+        if resp.clicked() && !ejected && !chev {
             nav = Some(Location::Folder(d.root.clone()));
         }
         let mut tip = format!("{} ({})", crate::fs::paths::display(&d.root), d.fs);
@@ -578,7 +623,7 @@ impl App {
 }
 
 /// Sidebar folder menu entry: show this folder in the other pane.
-fn other_pane_item(
+pub(super) fn other_pane_item(
     ui: &mut egui::Ui,
     actions: &mut Vec<super::Action>,
     path: &std::path::Path,

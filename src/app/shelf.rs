@@ -19,14 +19,13 @@ impl App {
         self.shelf.len() - before
     }
 
-    /// Sidebar section; also registers the drop zone.
-    pub(super) fn shelf_ui(&mut self, ui: &mut Ui, dragging: bool) {
-        self.ops.shelf_zone = None;
-        if self.shelf.is_empty() && !dragging {
+    /// Sidebar section listing what's on the shelf. Its drop box floats at
+    /// the bottom of the sidebar while dragging (see `drag_drop_strip`).
+    pub(super) fn shelf_ui(&mut self, ui: &mut Ui) {
+        if self.shelf.is_empty() {
             return;
         }
         let pal = super::theme::pal(ui);
-        let top = ui.cursor().top();
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.add_space(14.0);
@@ -92,37 +91,6 @@ impl App {
                     self.shelf.clear();
                 }
             });
-        }
-        if dragging {
-            let (r, _) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::hover());
-            let over = ui
-                .ctx()
-                .pointer_latest_pos()
-                .is_some_and(|p| r.expand(4.0).contains(p));
-            let b = r.shrink2(egui::vec2(8.0, 2.0));
-            ui.painter().rect(
-                b,
-                egui::CornerRadius::same(6),
-                if over {
-                    pal.hover
-                } else {
-                    egui::Color32::TRANSPARENT
-                },
-                egui::Stroke::new(1.0, if over { pal.accent } else { pal.text3 }),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().text(
-                b.center(),
-                egui::Align2::CENTER_CENTER,
-                "Drop to put on shelf",
-                egui::FontId::proportional(12.5),
-                if over { pal.accent } else { pal.text3 },
-            );
-            self.ops.shelf_zone = Some(egui::Rect::from_x_y_ranges(
-                r.x_range(),
-                (top - 12.0)..=(r.bottom() + 4.0),
-            ));
         }
         if let Some(mode) = action
             && let Some(dest) = self.target_dir()

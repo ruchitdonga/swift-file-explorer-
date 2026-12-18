@@ -25,6 +25,7 @@ pub mod setup_ui;
 mod shelf;
 mod shortcuts;
 mod sidebar;
+mod sidetree;
 mod sysicons;
 mod theme;
 mod toolbar;
@@ -260,6 +261,7 @@ pub struct App {
     saved_search_name: String,
     /// The shelf (session only).
     shelf: Vec<PathBuf>,
+    side_tree: sidetree::SideTree,
     remotes: remotes_ui::Remotes,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
@@ -330,6 +332,7 @@ impl App {
             ws_name: String::new(),
             saved_search_name: String::new(),
             shelf: Vec::new(),
+            side_tree: sidetree::SideTree::default(),
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
@@ -1361,7 +1364,7 @@ impl App {
                 view::show(ui, pane, &mut cx, &mut self.actions);
             }
             Location::Home => self.home_ui(ui),
-            Location::Duplicates(_) => {
+            Location::Duplicates(..) => {
                 let pane = &mut self.tabs[tab].panes[idx];
                 if let Some(paths) = dupes_ui::show(ui, pane, &mut self.actions) {
                     // Drop them from the view now; the bin keeps them.
@@ -1371,6 +1374,7 @@ impl App {
                             .iter()
                             .map(|s| crate::fs::dupes::DupSet {
                                 size: s.size,
+                                folders: s.folders,
                                 files: s
                                     .files
                                     .iter()

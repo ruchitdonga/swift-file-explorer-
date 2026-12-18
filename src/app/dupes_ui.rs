@@ -1,4 +1,4 @@
-//! The duplicate finder's view: sets of identical files with tick boxes,
+//! The duplicate finder's view: sets of identical files and folders with tick boxes,
 //! "keep oldest" selection, and delete to the Recycle Bin.
 
 use super::pane::{Location, Pane};
@@ -38,7 +38,7 @@ pub fn show(ui: &mut Ui, pane: &mut Pane, actions: &mut Vec<Action>) -> Option<V
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(if sets.is_empty() {
-                        "No duplicate files found.".to_string()
+                        "No duplicates found.".to_string()
                     } else {
                         format!(
                             "{} sets of duplicates  ·  {} could be freed",
@@ -67,7 +67,7 @@ pub fn show(ui: &mut Ui, pane: &mut Pane, actions: &mut Vec<Action>) -> Option<V
                 }
                 if ui
                     .add_enabled(n > 0, egui::Button::new(format!("Delete selected ({n})")))
-                    .on_hover_text("Moves the ticked files to the Recycle Bin (undo with Ctrl+Z)")
+                    .on_hover_text("Moves the ticked items to the Recycle Bin (undo with Ctrl+Z)")
                     .clicked()
                 {
                     delete = Some(pane.dup_checked.iter().cloned().collect());
@@ -102,8 +102,13 @@ fn set_ui(
             ui.set_width(ui.available_width());
             ui.label(
                 RichText::new(format!(
-                    "{} copies  ·  {} each",
+                    "{} {}  ·  {} each",
                     set.files.len(),
+                    if set.folders {
+                        "identical folders"
+                    } else {
+                        "copies"
+                    },
                     crate::util::fmt_size(set.size)
                 ))
                 .font(theme::semibold(12.5))
@@ -127,12 +132,22 @@ fn set_ui(
                         .parent()
                         .map(crate::fs::paths::display)
                         .unwrap_or_default();
+                    if set.folders {
+                        let ir = ui
+                            .allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover())
+                            .0;
+                        super::icons::folder(ui.painter(), ir, false);
+                    }
                     let r = ui
                         .add(
                             egui::Label::new(RichText::new(name).color(pal.text))
                                 .sense(egui::Sense::click()),
                         )
-                        .on_hover_text("Click to show in its folder");
+                        .on_hover_text(if set.folders {
+                            "Click to open this folder"
+                        } else {
+                            "Click to show in its folder"
+                        });
                     ui.label(
                         RichText::new(folder)
                             .font(theme::mono(11.5))
@@ -148,10 +163,15 @@ fn set_ui(
                             ui.label(RichText::new("oldest").color(pal.accent));
                         }
                     });
-                    if r.clicked()
-                        && let Some(d) = p.parent()
-                    {
-                        actions.push(Action::Navigate(Location::Folder(d.to_path_buf())));
+                    if r.clicked() {
+                        let d = if set.folders {
+                            Some(p.as_path())
+                        } else {
+                            p.parent()
+                        };
+                        if let Some(d) = d {
+                            actions.push(Action::Navigate(Location::Folder(d.to_path_buf())));
+                        }
                     }
                     let _ = k;
                 });

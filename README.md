@@ -166,6 +166,8 @@ cargo test
 - System file icons, the native context menu ("Show more options",
   Shift+right-click or Shift+F10, including Send to and Open with), native
   Properties and Previous Versions pages, and `.lnk` shortcuts to folders.
+  The native menu follows Swift's theme (dark menus in dark mode, through
+  the same uxtheme setting File Explorer uses).
 - Map and disconnect network drives (right-click "This PC").
 - Optional: make Swift the default for opening folders (see
   [Registry keys](#registry-keys)).
@@ -188,8 +190,20 @@ cargo test
 - **Compare folders**: in dual pane, Compare marks files that exist only on
   one side (green), are newer (blue) or are older (orange). "Copy N →"
   copies the differences across.
-- **Duplicate finder**: groups identical files (size, then hash) and can
-  tick every copy except the oldest. Deleting sends them to the Recycle Bin.
+- **Duplicate finder**: groups identical files of every type (size, then
+  hash) and identical folders (same names and same bytes inside), and can
+  tick every copy except the oldest. Right-click empty space › *Find
+  duplicates here* for the whole folder, a folder › *Find duplicates* for
+  that folder, or any files and folders › *Find duplicates* to look for
+  copies of just those under the current folder. Online-only cloud files
+  are skipped, never downloaded. Deleting sends them to the Recycle Bin.
+- **Sidebar drives expand like File Explorer**: the arrow next to a drive
+  shows its folders (folders only), nested as deep as you like; they are
+  read on a worker so a slow drive never freezes the window. Drag files
+  onto any sidebar folder or drive (or a folder in the tree) to move them
+  there (Ctrl copies); holding over a closed folder opens it. While
+  dragging, *Drop here to pin* and *Drop to put on shelf* float at the
+  bottom of the sidebar, so the rows don't jump.
 - **Colour tags**: tag files and folders with one of 7 colours (right-click
   › Tag). Each tag gets a sidebar entry listing everything tagged with it.
   Tags are stored in `tags.toml` next to `settings.toml`; files themselves

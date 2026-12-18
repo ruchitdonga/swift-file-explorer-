@@ -26,7 +26,9 @@ pub enum Location {
     /// Everything with a colour tag.
     Tagged(u8),
     /// Duplicate files under a folder.
-    Duplicates(PathBuf),
+    /// Duplicates under the folder; when the list isn't empty, only sets
+    /// with one of those items (or something inside those folders).
+    Duplicates(PathBuf, Vec<PathBuf>),
     /// Inside an archive: `inner` is the folder path in it ("" = root).
     Archive {
         file: PathBuf,
@@ -45,7 +47,7 @@ impl Location {
             Location::Gallery => "Gallery".into(),
             Location::RecycleBin => "Recycle Bin".into(),
             Location::Tagged(t) => format!("{} tag", crate::tags::name(*t)),
-            Location::Duplicates(p) => format!(
+            Location::Duplicates(p, _) => format!(
                 "Duplicates · {}",
                 p.file_name()
                     .map(|n| n.to_string_lossy().into_owned())
@@ -462,8 +464,8 @@ impl Pane {
                 });
             return;
         }
-        if let Location::Duplicates(root) = &self.loc {
-            let root = root.clone();
+        if let Location::Duplicates(root, focus) = &self.loc {
+            let (root, focus) = (root.clone(), focus.clone());
             self.list = Listing::default();
             self.dups = None;
             self.dup_checked.clear();
@@ -476,7 +478,7 @@ impl Pane {
             let _ = std::thread::Builder::new()
                 .name("dupes".into())
                 .spawn(move || {
-                    let sets = crate::fs::dupes::find(&root, &cancel, &stats);
+                    let sets = crate::fs::dupes::find(&root, &focus, &cancel, &stats);
                     if !cancel.is_cancelled() {
                         out.send(Msg::Dups {
                             pane,

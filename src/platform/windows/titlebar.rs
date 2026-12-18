@@ -23,3 +23,30 @@ pub fn round_corners(hwnd: isize) {
         );
     }
 }
+
+/// Dark or light Windows menus (the native right-click menu, "Show more
+/// options") to match Swift's theme. Uses the same uxtheme entry points
+/// File Explorer uses (Windows 10 1903+); older Windows keeps light menus.
+pub fn menu_theme(dark: bool) {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::core::{PCSTR, w};
+    // SAFETY: uxtheme.dll is a system library; ordinals 135
+    // (SetPreferredAppMode) and 136 (FlushMenuThemes) are only called when
+    // present, with the signatures they have had since 1903.
+    unsafe {
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
+        let set = GetProcAddress(ux, PCSTR(135usize as *const u8));
+        let flush = GetProcAddress(ux, PCSTR(136usize as *const u8));
+        if let Some(set) = set {
+            let set: extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            // 2 = force dark, 3 = force light.
+            set(if dark { 2 } else { 3 });
+        }
+        if let Some(flush) = flush {
+            let flush: extern "system" fn() = std::mem::transmute(flush);
+            flush();
+        }
+    }
+}
