@@ -202,6 +202,14 @@ fn run_ui(
             width: 64,
             height: 64,
         }));
+    // Windows: tabs in the title bar like File Explorer (Swift draws the
+    // title bar; SWIFT_CUSTOM_FRAME=1 tries it elsewhere).
+    let custom_frame = pick.is_none()
+        && (cfg!(windows) || std::env::var("SWIFT_CUSTOM_FRAME").is_ok_and(|v| v == "1"));
+    if custom_frame {
+        viewport = viewport.with_decorations(false);
+        app::set_custom_frame(true);
+    }
     if pick.is_some() {
         // Started by the browser, which may keep the foreground: show above
         // it at first (lowered again after the first frames).

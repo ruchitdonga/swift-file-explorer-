@@ -1588,6 +1588,56 @@ impl App {
     }
 }
 
+/// Swift draws the title bar itself (tabs in it, like File Explorer).
+static CUSTOM_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_custom_frame(on: bool) {
+    CUSTOM_FRAME.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn custom_frame() -> bool {
+    CUSTOM_FRAME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Swift's own title bar: resize from the window's edges and corners.
+fn window_edges(ctx: &egui::Context) {
+    use egui::{CursorIcon, ResizeDirection as D};
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let r = ctx.content_rect();
+    let e = 5.0;
+    let (l, rt, t, b) = (
+        p.x - r.left() < e,
+        r.right() - p.x < e,
+        p.y - r.top() < e,
+        r.bottom() - p.y < e,
+    );
+    let dir = match (l, rt, t, b) {
+        (true, _, true, _) => D::NorthWest,
+        (_, true, true, _) => D::NorthEast,
+        (true, _, _, true) => D::SouthWest,
+        (_, true, _, true) => D::SouthEast,
+        (true, ..) => D::West,
+        (_, true, ..) => D::East,
+        (_, _, true, _) => D::North,
+        (_, _, _, true) => D::South,
+        _ => return,
+    };
+    ctx.set_cursor_icon(match dir {
+        D::NorthWest | D::SouthEast => CursorIcon::ResizeNwSe,
+        D::NorthEast | D::SouthWest => CursorIcon::ResizeNeSw,
+        D::West | D::East => CursorIcon::ResizeHorizontal,
+        D::North | D::South => CursorIcon::ResizeVertical,
+    });
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+    }
+}
+
 /// The even space between (and around) the sidebar, files and Inspector.
 const PANE_GAP: i8 = 8;
 /// Their corner radius.
@@ -1811,11 +1861,12 @@ impl eframe::App for App {
         // The top bars and status bar sit on the window background; the
         // sidebar, files and Inspector are rounded panels with an even gap.
         let pg = PANE_GAP;
+        let (tab_r, tab_t) = if custom_frame() { (0, 0) } else { (pg, 6) };
         egui::Panel::top("tabs")
             .frame(
                 egui::Frame::new()
                     .fill(pal.gap)
-                    .inner_margin(m(pg, pg, 6, 2)),
+                    .inner_margin(m(pg, tab_r, tab_t, 2)),
             )
             .show_separator_line(false)
             .show(ui, |ui| self.tab_bar(ui));
@@ -1910,13 +1961,11 @@ impl eframe::App for App {
         if self.hwnd == 0 {
             self.hwnd = platform::windows::shell::main_window();
         }
-        // Title bar like File Explorer: no title text, same colour as the
-        // tab row (again whenever the theme changes).
+        // Swift draws the title bar: ask Windows 11 for rounded corners.
         #[cfg(windows)]
-        if self.hwnd != 0 && self.titlebar_dark != Some(pal.dark) {
+        if custom_frame() && self.hwnd != 0 && self.titlebar_dark != Some(pal.dark) {
             self.titlebar_dark = Some(pal.dark);
-            let g = pal.gap;
-            platform::windows::titlebar::apply(self.hwnd, pal.dark, [g.r(), g.g(), g.b()]);
+            platform::windows::titlebar::round_corners(self.hwnd);
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(pal.gap).inner_margin(egui::Margin {
@@ -1930,6 +1979,9 @@ impl eframe::App for App {
         self.settings_window(&ctx);
         self.palette_ui(&ctx);
         self.quicklook_ui(&ctx);
+        if custom_frame() {
+            window_edges(&ctx);
+        }
         self.tool_windows(&ctx);
         self.taskbar_tick();
         self.dial_ui(&ctx);

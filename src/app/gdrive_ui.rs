@@ -25,6 +25,8 @@ pub struct GDriveUi {
     /// "Sign out" was clicked once: waiting for the confirmation.
     confirm_signout: bool,
     signing_out: bool,
+    /// A sign-in failed or was cancelled: show the own-client steps open.
+    show_own_client: bool,
 }
 
 pub fn dot_color(d: Dot) -> Color32 {
@@ -237,11 +239,25 @@ impl App {
         self.gdrive.cancel = None;
         match res {
             Ok(()) => self.toast(ToastKind::Info, "Google account connected"),
-            Err(e) if e == gdrive::CANCELLED => self.toast(ToastKind::Info, "Sign-in cancelled"),
-            Err(e) => self.toast(
-                ToastKind::Error,
-                format!("Google sign-in did not finish: {e}"),
-            ),
+            Err(e) => {
+                // Google often limits rclone's shared sign-in app ("limit
+                // reached", "Access blocked"): point to the fix.
+                self.gdrive.show_own_client = true;
+                if e == gdrive::CANCELLED {
+                    self.toast(ToastKind::Info, "Sign-in cancelled");
+                } else if gdrive::rate_limited(&e) {
+                    self.toast(
+                        ToastKind::Error,
+                        "Google limited rclone's shared sign-in. Use your own free client ID: \
+                         steps in Settings › Cloud drives.",
+                    );
+                } else {
+                    self.toast(
+                        ToastKind::Error,
+                        format!("Google sign-in did not finish: {e}"),
+                    );
+                }
+            }
         }
         // Check again either way (the status follows what rclone has).
         self.gdrive_detect(false);
@@ -506,18 +522,36 @@ impl App {
                 {
                     self.gdrive_connect(false);
                 }
-                egui::CollapsingHeader::new("Google says \"rate limit\" or \"Access blocked\"?")
-                    .id_salt("gd-own-client")
-                    .show(ui, |ui| {
+                egui::CollapsingHeader::new(
+                    "Google says \"limit reached\", \"rate limit\" or \"Access blocked\"?",
+                )
+                .id_salt("gd-own-client")
+                .open(self.gdrive.show_own_client.then_some(true))
+                .show(ui, |ui| {
                         ui.label(
-                            "rclone signs in with one Google app shared by every rclone user, and Google sometimes \
-                             throttles it. Either try again later, or make your own free client ID (about 5 minutes \
-                             in Google Cloud Console) and paste it here before clicking Connect:",
+                            "rclone signs in through one Google app shared by every rclone user in the world, \
+                             and Google caps how much it can be used. Your own free client ID (about 5 minutes) \
+                             avoids that limit:",
                         );
-                        ui.hyperlink_to(
-                            "How to make your own client ID (rclone guide)",
-                            "https://rclone.org/drive/#making-your-own-client-id",
-                        );
+                        for step in [
+                            "1. Open Google Cloud Console and create a project (any name).",
+                            "2. APIs & Services › Library: enable \"Google Drive API\".",
+                            "3. OAuth consent screen: choose External, fill in the app name and your email, \
+                             and add your own Google account under Test users.",
+                            "4. Credentials › Create credentials › OAuth client ID › Desktop app.",
+                            "5. Copy the Client ID and Client secret into the boxes below, then click Connect.",
+                        ] {
+                            ui.label(step);
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Open Google Cloud Console").clicked() {
+                                let _ = opener::open("https://console.cloud.google.com/apis/credentials");
+                            }
+                            ui.hyperlink_to(
+                                "rclone's guide",
+                                "https://rclone.org/drive/#making-your-own-client-id",
+                            );
+                        });
                         egui::Grid::new("gd-client").num_columns(2).show(ui, |ui| {
                             ui.label("Client ID");
                             ui.add(

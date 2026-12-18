@@ -437,6 +437,10 @@ Open Settings (the gear button), then go to *Google Drive*:
    runs `rclone config create gdrive drive scope=drive`. rclone opens
    Google's own sign-in page in your browser, and the token is stored in
    rclone's own config file. Swift discards that command's output.
+   If Google says "limit reached" or "Access blocked", rclone's shared
+   sign-in app has hit Google's cap: make your own free client ID (Swift
+   shows the five steps and opens Google Cloud Console) and paste it in
+   before clicking Connect.
    *Cancel* stops waiting for Google. If the sign-in fails or is cancelled,
    Swift removes the half-made remote (`rclone config delete gdrive`), so it
    never shows as connected. Swift also checks the sign-in with a read-only

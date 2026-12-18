@@ -45,6 +45,10 @@ impl App {
         let mut dragging: Option<usize> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
+            if super::custom_frame() {
+                // As tall as the window buttons, so the tabs sit centred.
+                ui.set_min_height(42.0);
+            }
             // The active tab's background is part of the content layer below
             // and slides to whichever tab is active (painted under the tabs).
             let active_bg = ui.painter().add(egui::Shape::Noop);
@@ -244,6 +248,9 @@ impl App {
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| self.workspace_menu(ui));
             self.update_pill(ui);
+            if super::custom_frame() {
+                title_bar_rest(ui, &pal);
+            }
         });
         if let Some(i) = activate {
             self.active = i;
@@ -1108,6 +1115,84 @@ fn flat_icon(
 /// A boxed square toggle with an icon (accent when on).
 fn boxed_toggle(ui: &mut Ui, pal: &theme::Pal, g: Glyph, on: bool, tip: &str) -> egui::Response {
     flat_icon(ui, pal, g, true, on, tip, ("toggle", tip))
+}
+
+/// With Swift's own title bar: the empty space after the tabs drags the
+/// window (double-click maximises), then minimise, maximise and close.
+fn title_bar_rest(ui: &mut Ui, pal: &theme::Pal) {
+    let ctx = ui.ctx().clone();
+    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let btn = vec2(46.0, 42.0);
+    let drag_w = (ui.available_width() - btn.x * 3.0).max(0.0);
+    let (_, drag) = ui.allocate_exact_size(vec2(drag_w, btn.y), egui::Sense::click_and_drag());
+    if drag.drag_started() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if drag.double_clicked() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+    }
+    ui.spacing_mut().item_spacing.x = 0.0;
+    let tips = [
+        "Minimize",
+        if maximized { "Restore" } else { "Maximize" },
+        "Close",
+    ];
+    for (k, tip) in tips.into_iter().enumerate() {
+        let (r, resp) = ui.allocate_exact_size(btn, egui::Sense::click());
+        let hov = super::fx::fade(&ctx, ui.scope_id().with(("winbtn", k)), resp.hovered(), 0.1);
+        let close = k == 2;
+        if hov > 0.0 {
+            let bg = if close {
+                Color32::from_rgb(0xC4, 0x2B, 0x1C)
+            } else {
+                pal.hover
+            };
+            ui.painter()
+                .rect_filled(r, CornerRadius::ZERO, bg.gamma_multiply(hov));
+        }
+        let c = if close && hov > 0.5 {
+            Color32::WHITE
+        } else {
+            pal.text
+        };
+        let s = egui::Stroke::new(1.0, c);
+        let m = r.center();
+        let p = ui.painter();
+        match k {
+            0 => {
+                p.hline((m.x - 5.0)..=(m.x + 5.0), m.y + 0.5, s);
+            }
+            1 if maximized => {
+                p.rect_stroke(
+                    Rect::from_center_size(m + vec2(-1.5, 1.5), vec2(8.0, 8.0)),
+                    CornerRadius::same(1),
+                    s,
+                    egui::StrokeKind::Middle,
+                );
+                p.line_segment([m + vec2(0.5, -4.5), m + vec2(5.5, -4.5)], s);
+                p.line_segment([m + vec2(5.5, -4.5), m + vec2(5.5, 0.5)], s);
+            }
+            1 => {
+                p.rect_stroke(
+                    Rect::from_center_size(m, vec2(10.0, 10.0)),
+                    CornerRadius::same(1),
+                    s,
+                    egui::StrokeKind::Middle,
+                );
+            }
+            _ => {
+                p.line_segment([m + vec2(-5.0, -5.0), m + vec2(5.0, 5.0)], s);
+                p.line_segment([m + vec2(5.0, -5.0), m + vec2(-5.0, 5.0)], s);
+            }
+        }
+        if resp.on_hover_text(tip).clicked() {
+            ctx.send_viewport_cmd(match k {
+                0 => egui::ViewportCommand::Minimized(true),
+                1 => egui::ViewportCommand::Maximized(!maximized),
+                _ => egui::ViewportCommand::Close,
+            });
+        }
+    }
 }
 
 /// Three view icons in a bordered group; a raised thumb slides to the

@@ -568,6 +568,21 @@ pub fn sign_in_refused(stderr: &str) -> bool {
     .any(|k| e.contains(k))
 }
 
+/// Did Google refuse because rclone's shared app hit its limit?
+pub fn rate_limited(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    [
+        "rate limit",
+        "ratelimit",
+        "limit reached",
+        "quota",
+        "access blocked",
+        "403",
+    ]
+    .iter()
+    .any(|k| e.contains(k))
+}
+
 /// Arguments that remove the remote, and with it rclone's saved sign-in
 /// (Sign out). Files in Google Drive are not touched.
 pub fn delete_args(remote: &str) -> Vec<String> {
@@ -1140,6 +1155,10 @@ mod tests {
             "oauth2: cannot fetch token: 400 invalid_grant"
         ));
         assert!(!sign_in_refused("context deadline exceeded"));
+        assert!(rate_limited(
+            "googleapi: Error 403: User Rate Limit Exceeded, userRateLimitExceeded"
+        ));
+        assert!(!rate_limited("connection reset"));
     }
 
     #[test]
