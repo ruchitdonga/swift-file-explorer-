@@ -16,6 +16,8 @@ pub enum DriveKind {
     Optical,
     /// Google Drive for desktop, rclone mounts, OneDrive...
     Cloud,
+    /// A phone, camera or tablet (MTP) over USB or Wi-Fi.
+    Phone,
     #[cfg_attr(not(windows), allow(dead_code))]
     Ram,
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -68,6 +70,19 @@ impl DriveInfo {
 
     pub fn ejectable(&self) -> bool {
         self.kind == DriveKind::Removable || self.kind == DriveKind::Optical || self.image
+    }
+
+    /// A device storage only the Shell can open (Windows phones): it has no
+    /// path Swift can list, so clicking it opens File Explorer there.
+    pub fn shell_only(&self) -> bool {
+        #[cfg(windows)]
+        {
+            windows::devices::is_device(&self.root)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
     }
 }
 

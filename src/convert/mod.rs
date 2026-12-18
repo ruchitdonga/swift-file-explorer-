@@ -282,6 +282,62 @@ pub fn formats_for(paths: &[PathBuf]) -> Vec<&'static str> {
     v
 }
 
+/// The extension every path shares (lower case), if they all share one.
+fn common_ext(paths: &[PathBuf]) -> Option<String> {
+    let mut it = paths.iter().map(|p| {
+        p.extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default()
+    });
+    let first = it.next()?;
+    (!first.is_empty() && it.all(|e| e == first)).then_some(first)
+}
+
+fn same_format(ext: &str, format: &str) -> bool {
+    let norm = |s: &str| match s {
+        "jpeg" | "jpe" => "jpg".to_string(),
+        "tif" => "tiff".to_string(),
+        "htm" => "html".to_string(),
+        other => other.to_string(),
+    };
+    norm(ext) == norm(format)
+}
+
+/// One or two words under a format on the dial: what it's good for.
+pub fn hint_for(item: &str) -> &'static str {
+    match item {
+        "jpg" => "photos",
+        "png" => "lossless",
+        "webp" => "small, web",
+        "avif" => "smallest",
+        "gif" => "animation",
+        "bmp" => "uncompressed",
+        "tiff" => "print",
+        "ico" => "icon",
+        "pdf" => "document",
+        "zip" => "archive",
+        "7z" => "small archive",
+        "tar.gz" => "Linux archive",
+        "mp4" => "plays anywhere",
+        "webm" => "web video",
+        "mkv" => "keeps tracks",
+        "mov" => "Apple",
+        "mp3" => "plays anywhere",
+        "m4a" | "aac" => "small",
+        "flac" => "lossless",
+        "wav" => "uncompressed",
+        "ogg" | "opus" => "small, open",
+        "txt" => "plain text",
+        "md" => "Markdown",
+        "html" => "web page",
+        "docx" => "Word",
+        "csv" => "spreadsheet",
+        "json" => "data",
+        "archive:extract" => "here",
+        _ => "",
+    }
+}
+
 pub fn tools_for(paths: &[PathBuf]) -> Vec<&'static str> {
     let kind = kind_of_all(paths);
     let any_dir = paths.iter().any(|p| p.is_dir());
@@ -327,8 +383,13 @@ pub fn dial_items(
         formats_for(paths)
     };
     let kind = kind_of_all(paths);
+    // Offering the format the files already have is pointless on the dial.
+    let same = common_ext(paths);
     by_use(
-        all.into_iter().filter(|i| available(kind, i)).collect(),
+        all.into_iter()
+            .filter(|i| available(kind, i))
+            .filter(|f| !same.as_deref().is_some_and(|e| same_format(e, f)))
+            .collect(),
         usage,
     )
 }
@@ -709,6 +770,8 @@ mod tests {
         usage.insert("webp".to_string(), 3);
         let items = dial_items(&[p("a.png")], false, &usage);
         assert_eq!(items[0], "webp");
+        assert!(!items.contains(&"png"), "no png -> png on the dial");
+        assert!(!dial_items(&[p("a.JPEG")], false, &usage).contains(&"jpg"));
         assert_eq!(
             items.contains(&"avif"),
             ffmpeg::exe().is_some(),

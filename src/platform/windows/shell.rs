@@ -365,6 +365,7 @@ pub fn native_context_menu(
             None,
         )
         .map_err(|e| e.to_string())?;
+        super::titlebar::allow_dark(win.0 as isize);
         let res = (|| {
             let (cm, _pidls) = ui_object::<IContextMenu>(Some(win), &paths)
                 .ok_or_else(|| "Windows has no menu for these items".to_string())?;

@@ -27,9 +27,19 @@ pub fn round_corners(hwnd: isize) {
 /// Dark or light Windows menus (the native right-click menu, "Show more
 /// options") to match Swift's theme. Uses the same uxtheme entry points
 /// File Explorer uses (Windows 10 1903+); older Windows keeps light menus.
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static APPLIED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 pub fn menu_theme(dark: bool) {
+    use std::sync::atomic::Ordering;
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::core::{PCSTR, w};
+    DARK.store(dark, Ordering::Relaxed);
+    // Only when it changes (called every frame from the app).
+    let want = if dark { 2 } else { 1 };
+    if APPLIED.swap(want, Ordering::Relaxed) == want {
+        return;
+    }
     // SAFETY: uxtheme.dll is a system library; ordinals 135
     // (SetPreferredAppMode) and 136 (FlushMenuThemes) are only called when
     // present, with the signatures they have had since 1903.
@@ -47,6 +57,24 @@ pub fn menu_theme(dark: bool) {
         if let Some(flush) = flush {
             let flush: extern "system" fn() = std::mem::transmute(flush);
             flush();
+        }
+    }
+}
+
+/// Lets a window (the native menu's owner) use dark menus when Swift is
+/// dark (uxtheme AllowDarkModeForWindow, ordinal 133).
+pub fn allow_dark(hwnd: isize) {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::core::{PCSTR, w};
+    let dark = DARK.load(std::sync::atomic::Ordering::Relaxed);
+    // SAFETY: as in menu_theme; the window belongs to this process.
+    unsafe {
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
+        if let Some(f) = GetProcAddress(ux, PCSTR(133usize as *const u8)) {
+            let f: extern "system" fn(isize, i32) -> i32 = std::mem::transmute(f);
+            f(hwnd, dark as i32);
         }
     }
 }

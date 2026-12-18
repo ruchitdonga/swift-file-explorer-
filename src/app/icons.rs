@@ -203,6 +203,30 @@ pub fn drive(p: &Painter, r: Rect, kind: DriveKind, google: bool) {
         );
         return;
     }
+    if kind == DriveKind::Phone {
+        // A phone: rounded body, screen, home dot.
+        let body = Rect::from_center_size(r.center(), vec2(w * 0.56, h * 0.92));
+        p.rect_filled(
+            body,
+            CornerRadius::same(3),
+            Color32::from_rgb(0x8B, 0x95, 0xA5),
+        );
+        let screen = Rect::from_min_max(
+            pos2(body.left() + w * 0.07, body.top() + h * 0.1),
+            pos2(body.right() - w * 0.07, body.bottom() - h * 0.18),
+        );
+        p.rect_filled(
+            screen,
+            CornerRadius::same(1),
+            Color32::from_rgb(0x3B, 0x82, 0xF6),
+        );
+        p.circle_filled(
+            pos2(body.center().x, body.bottom() - h * 0.09),
+            (w * 0.05).max(1.0),
+            Color32::from_rgb(0xE5, 0xE7, 0xEB),
+        );
+        return;
+    }
     let body = Rect::from_min_max(
         pos2(r.left() + w * 0.06, r.top() + h * 0.30),
         pos2(r.right() - w * 0.06, r.bottom() - h * 0.22),

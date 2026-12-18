@@ -119,6 +119,7 @@ pub fn list_drives() -> Vec<DriveInfo> {
     let content = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     let home = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf());
     let mut v = parse_mounts(&content, home.as_deref());
+    v.extend(gvfs_devices());
     if v.is_empty() {
         v.push(DriveInfo::new(
             PathBuf::from("/"),
@@ -128,6 +129,65 @@ pub fn list_drives() -> Vec<DriveInfo> {
         ));
     }
     v
+}
+
+/// Phones and cameras the desktop mounted through gvfs (MTP, PTP, iPhone),
+/// one entry per storage, e.g. "Pixel 8 · Internal shared storage".
+fn gvfs_devices() -> Vec<DriveInfo> {
+    let Some(run) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(Path::new(&run).join("gvfs")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let Some(dev) = device_label(&n) else {
+            continue;
+        };
+        let storages: Vec<_> = std::fs::read_dir(e.path())
+            .map(|r| r.flatten().filter(|s| s.path().is_dir()).collect())
+            .unwrap_or_default();
+        if storages.is_empty() || n.starts_with("gphoto2:") {
+            out.push(DriveInfo::new(
+                e.path(),
+                dev,
+                DriveKind::Phone,
+                "gvfs".into(),
+            ));
+            continue;
+        }
+        for s in storages {
+            let label = format!("{dev} · {}", s.file_name().to_string_lossy());
+            out.push(DriveInfo::new(
+                s.path(),
+                label,
+                DriveKind::Phone,
+                "gvfs".into(),
+            ));
+        }
+    }
+    out
+}
+
+/// "mtp:host=SAMSUNG_Android_R58N" -> "SAMSUNG Android". None if not a device.
+fn device_label(gvfs_name: &str) -> Option<String> {
+    let rest = ["mtp:host=", "gphoto2:host=", "afc:host="]
+        .iter()
+        .find_map(|p| gvfs_name.strip_prefix(p))?;
+    let rest = rest.split(',').next().unwrap_or(rest);
+    let mut words: Vec<&str> = rest.split('_').filter(|w| !w.is_empty()).collect();
+    // Drop a trailing serial number (long, has digits).
+    if words.len() > 1
+        && words
+            .last()
+            .is_some_and(|w| w.len() >= 8 && w.chars().any(|c| c.is_ascii_digit()))
+    {
+        words.pop();
+    }
+    let s = words.join(" ");
+    Some(if s.is_empty() { "Phone".into() } else { s })
 }
 
 #[repr(C)]
@@ -440,5 +500,19 @@ pub mod install {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn phone_labels() {
+        use crate::platform::linux::device_label;
+        assert_eq!(
+            device_label("mtp:host=SAMSUNG_Android_R58N1234ABC").as_deref(),
+            Some("SAMSUNG Android")
+        );
+        assert_eq!(
+            device_label("mtp:host=Google_Pixel_8").as_deref(),
+            Some("Google Pixel 8")
+        );
+        assert_eq!(device_label("smb-share:server=x,share=y"), None);
     }
 }

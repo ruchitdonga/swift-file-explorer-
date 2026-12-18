@@ -3,6 +3,7 @@
 
 pub mod clipboard;
 pub mod default_fm;
+pub mod devices;
 pub mod dialogs;
 pub mod hotkey;
 pub mod install;
@@ -215,18 +216,85 @@ pub fn list_drives() -> Vec<DriveInfo> {
                 DriveKind::Optical => "DVD Drive",
                 DriveKind::Ram => "RAM Disk",
                 DriveKind::Cloud => "Cloud Drive",
+                DriveKind::Phone => "Phone",
                 DriveKind::Unknown => "Drive",
             }
             .into();
+        }
+        // External SSDs and hard disks on USB report "fixed": show them as
+        // removable (USB icon, Eject), like Explorer's tray does.
+        if kind == DriveKind::Fixed && letter != system_letter() && on_usb(letter) {
+            kind = DriveKind::Removable;
         }
         let mut d = DriveInfo::new(root, format!("{label} ({letter}:)"), kind, fs);
         d.google_drive = google;
         out.push(d);
     }
+    out.extend(devices::list());
     out
 }
 
+fn system_letter() -> char {
+    std::env::var("SystemDrive")
+        .ok()
+        .and_then(|s| s.chars().next())
+        .map_or('C', |c| c.to_ascii_uppercase())
+}
+
+/// Is the volume on a USB bus? Asks the storage driver; false on any error.
+fn on_usb(letter: char) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::{
+        IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR,
+        STORAGE_PROPERTY_QUERY, StorageDeviceProperty,
+    };
+    let path = wide(format!("\\\\.\\{letter}:"));
+    // SAFETY: valid string; no access rights needed for this query; the
+    // handle is closed below; buffers are sized for the call.
+    unsafe {
+        let Ok(h) = CreateFileW(
+            PCWSTR(path.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        ) else {
+            return false;
+        };
+        let q = STORAGE_PROPERTY_QUERY {
+            PropertyId: StorageDeviceProperty,
+            QueryType: PropertyStandardQuery,
+            AdditionalParameters: [0],
+        };
+        let mut desc = STORAGE_DEVICE_DESCRIPTOR::default();
+        let mut got = 0u32;
+        let ok = DeviceIoControl(
+            h,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(&q as *const _ as *const _),
+            std::mem::size_of_val(&q) as u32,
+            Some(&mut desc as *mut _ as *mut _),
+            std::mem::size_of_val(&desc) as u32,
+            Some(&mut got),
+            None,
+        )
+        .is_ok();
+        let _ = CloseHandle(h);
+        // BusTypeUsb = 7
+        ok && desc.BusType.0 == 7
+    }
+}
+
 pub fn capacity(root: &Path) -> Option<(u64, u64)> {
+    if devices::is_device(root) {
+        return devices::capacity(root);
+    }
     let w = wide(root);
     let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
     // SAFETY: out pointers are valid.

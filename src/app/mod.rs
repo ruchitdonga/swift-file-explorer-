@@ -1821,6 +1821,9 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.pump();
+        // Native menus (Show more options) follow Swift's theme.
+        #[cfg(windows)]
+        crate::platform::windows::titlebar::menu_theme(theme::pal_ctx(&ctx).dark);
         if self.opts.pick.is_some() && self.frames < 3 {
             ctx.request_repaint();
         }

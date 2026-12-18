@@ -333,7 +333,11 @@ impl App {
                         shade(pal.text),
                     );
                     let stage = job.ctx.stage();
-                    p.text(
+                    ctx.layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        egui::Id::unique("dial-stage"),
+                    ))
+                    .text(
                         c + vec2(0.0, rout + 14.0),
                         egui::Align2::CENTER_TOP,
                         stage,
@@ -355,59 +359,131 @@ impl App {
                 } else {
                     d.hover
                 };
+                // Inner track, a shade off the ring, so the wedges read as
+                // a band around the hub.
+                annulus(&p, c, rin, rout - 4.0, 0.0, 360.0, shade(pal.content));
                 for (i, item) in d.items.iter().enumerate() {
                     let mid = i as f32 * span;
                     let on = hover == Some(i);
-                    if on {
+                    let f = super::fx::fade(ctx, super::fx::id(("dial-wedge", i)), on, 0.12);
+                    if f > 0.0 {
+                        // The hovered wedge pops out a little.
                         annulus(
                             &p,
                             c,
-                            rin + 3.0,
-                            rout - 3.0,
-                            mid - span / 2.0 + 0.8,
-                            mid + span / 2.0 - 0.8,
-                            shade(pal.accent),
+                            rin + 2.0,
+                            rout - 4.0 + 6.0 * f,
+                            mid - span / 2.0 + 0.6,
+                            mid + span / 2.0 - 0.6,
+                            shade(pal.accent.gamma_multiply(f)),
                         );
                     }
-                    // Divider.
                     p.line_segment(
                         [
-                            polar(c, rin, mid - span / 2.0),
-                            polar(c, rout - 6.0, mid - span / 2.0),
+                            polar(c, rin + 8.0, mid - span / 2.0),
+                            polar(c, rout - 12.0, mid - span / 2.0),
                         ],
-                        Stroke::new(1.0, shade(pal.divider)),
+                        Stroke::new(1.0, shade(pal.divider.gamma_multiply(0.7))),
                     );
+                    let hint = if d.tools { "" } else { convert::hint_for(item) };
+                    let at = polar(c, (rin + rout) / 2.0 + 2.0 * f, mid);
+                    let main_col = if on { pal.on_accent } else { pal.text };
+                    let lift = if hint.is_empty() { 0.0 } else { 6.0 };
                     p.text(
-                        polar(c, (rin + rout) / 2.0, mid),
+                        at - vec2(0.0, lift),
                         egui::Align2::CENTER_CENTER,
                         convert::label_for(item),
-                        egui::FontId::proportional(if on { 14.0 } else { 13.0 }),
-                        shade(if on { pal.on_accent } else { pal.text }),
+                        super::theme::semibold(if on { 14.0 } else { 13.0 }),
+                        shade(main_col),
                     );
+                    if !hint.is_empty() {
+                        p.text(
+                            at + vec2(0.0, 8.0),
+                            egui::Align2::CENTER_CENTER,
+                            hint,
+                            egui::FontId::proportional(10.0),
+                            shade(if on {
+                                pal.on_accent.gamma_multiply(0.8)
+                            } else {
+                                pal.text3
+                            }),
+                        );
+                    }
                 }
-                // Hub: what's being dragged and which dial this is.
-                p.circle_filled(c, rin, shade(pal.content));
+                // Hub: what's dragged, or what letting go will do.
+                p.circle_filled(c, rin, shade(pal.chrome));
                 p.circle_stroke(c, rin, Stroke::new(1.0, shade(pal.card_stroke)));
                 let kind = convert::kind_of_all(&d.paths);
-                let count = if d.paths.len() == 1 {
-                    "1 file".to_string()
-                } else {
-                    format!("{} items", d.paths.len())
+                let (top, main) = match hover {
+                    Some(i) if d.tools => ("Run".to_string(), convert::label_for(d.items[i])),
+                    Some(i) => ("Convert to".to_string(), convert::label_for(d.items[i])),
+                    None => (
+                        if d.tools { "TOOLS" } else { kind_label(kind) }.to_string(),
+                        if d.paths.len() == 1 {
+                            "1 file".to_string()
+                        } else {
+                            format!("{} items", d.paths.len())
+                        },
+                    ),
                 };
                 p.text(
-                    c - vec2(0.0, 7.0),
+                    c - vec2(0.0, 8.0),
                     egui::Align2::CENTER_CENTER,
-                    if d.tools { "TOOLS" } else { kind_label(kind) },
-                    egui::FontId::proportional(12.0),
-                    shade(pal.accent),
+                    top,
+                    egui::FontId::proportional(10.5),
+                    shade(if hover.is_some() {
+                        pal.text3
+                    } else {
+                        pal.accent
+                    }),
                 );
+                let main_font = if hover.is_some() {
+                    super::theme::semibold(12.5)
+                } else {
+                    egui::FontId::proportional(11.0)
+                };
+                let main_w = p
+                    .layout_no_wrap(main.clone(), main_font.clone(), pal.text)
+                    .size()
+                    .x;
                 p.text(
-                    c + vec2(0.0, 9.0),
+                    c + vec2(0.0, 8.0),
                     egui::Align2::CENTER_CENTER,
-                    count,
-                    egui::FontId::proportional(11.0),
-                    shade(pal.text3),
+                    if main_w > rin * 1.8 {
+                        main.chars().take(12).collect::<String>() + "…"
+                    } else {
+                        main
+                    },
+                    main_font,
+                    shade(if hover.is_some() { pal.text } else { pal.text3 }),
                 );
+                // How to use it, under the ring.
+                let help = match (d.picking, d.tools) {
+                    (true, _) => "Click a wedge  ·  Esc to cancel",
+                    (false, false) => "Let go on a format  ·  Ctrl+Shift for tools  ·  Esc",
+                    (false, true) => "Let go on a tool  ·  Shift for formats  ·  Esc",
+                };
+                let hp = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("dial-help"),
+                ));
+                let g = hp.layout_no_wrap(
+                    help.to_string(),
+                    egui::FontId::proportional(11.5),
+                    shade(pal.text2),
+                );
+                let pill = egui::Rect::from_center_size(
+                    c + vec2(0.0, rout + 22.0),
+                    g.size() + vec2(20.0, 10.0),
+                );
+                hp.rect(
+                    pill,
+                    egui::CornerRadius::same(255),
+                    shade(pal.chrome),
+                    Stroke::new(1.0, shade(pal.card_stroke)),
+                    egui::StrokeKind::Inside,
+                );
+                hp.galley(pill.center() - g.size() / 2.0, g, pal.text2);
                 if d.picking && resp.clicked() {
                     click = hover;
                 }

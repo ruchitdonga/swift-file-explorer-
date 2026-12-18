@@ -583,12 +583,27 @@ impl App {
                 self.eject(d.root.clone());
             }
         }
-        let chev = self.side_chevron(ui, pos2(rect.left() + 13.0, rect.top() + 14.0), &d.root);
-        self.side_drop_row(ui, rect, &d.root);
-        if resp.clicked() && !ejected && !chev {
-            nav = Some(Location::Folder(d.root.clone()));
+        let shell_only = d.shell_only();
+        let chev = !shell_only
+            && self.side_chevron(ui, pos2(rect.left() + 13.0, rect.top() + 14.0), &d.root);
+        if !shell_only {
+            self.side_drop_row(ui, rect, &d.root);
         }
-        let mut tip = format!("{} ({})", crate::fs::paths::display(&d.root), d.fs);
+        if resp.clicked() && !ejected && !chev {
+            if shell_only {
+                #[cfg(windows)]
+                if let Err(e) = crate::platform::windows::devices::open(&d.root) {
+                    self.toast(super::ToastKind::Error, e);
+                }
+            } else {
+                nav = Some(Location::Folder(d.root.clone()));
+            }
+        }
+        let mut tip = if shell_only {
+            format!("{}\nOpens in File Explorer", d.label)
+        } else {
+            format!("{} ({})", crate::fs::paths::display(&d.root), d.fs)
+        };
         if let Some(t) = resp_tip {
             tip = format!("{tip}\n{t}");
         } else if d.google_drive {

@@ -197,6 +197,14 @@ cargo test
   that folder, or any files and folders › *Find duplicates* to look for
   copies of just those under the current folder. Online-only cloud files
   are skipped, never downloaded. Deleting sends them to the Recycle Bin.
+- **Phones, USB drives and SSDs in the sidebar**: every drive letter
+  (internal disks, USB sticks, SD cards, external SSDs and hard disks) shows
+  its free space; drives on USB get the USB icon and Eject. Phones, tablets
+  and cameras connected over USB or Wi-Fi (MTP) show each storage
+  ("Internal shared storage", "SD card") with its free space too. On
+  Windows they are read through the Shell like Explorer's "This PC" and
+  open in File Explorer when clicked (Swift can't list their files yet); on
+  Linux, phones the desktop mounted (gvfs) open right in Swift.
 - **Sidebar drives expand like File Explorer**: the arrow next to a drive
   shows its folders (folders only), nested as deep as you like; they are
   read on a worker so a slow drive never freezes the window. Drag files
@@ -346,6 +354,10 @@ cargo test
     (hayro and lopdf, MIT/Apache).
   - Formats that need libraries Swift doesn't include (e-books, fonts, 3D,
     CAD, OCR, background removal) don't appear on the dial.
+  Each wedge names the format and what it's good for ("WEBP · small,
+  web"), the hovered wedge pops out, the middle says what letting go will
+  do ("Convert to JPG"), and a hint under the ring lists the keys. The
+  format the files already have isn't offered.
 - **Settings** (gear button): pages on the left (General, Appearance, Files &
   folders, Dual pane, Keyboard, Integration, Browser uploads, Cloud drives),
   each setting on one row with a short explanation and a switch or choice.
