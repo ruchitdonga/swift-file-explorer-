@@ -184,6 +184,9 @@ impl App {
         let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
             return;
         };
+        if !self.sign_in_can_start() {
+            return;
+        }
         self.gdrive.connecting = true;
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.gdrive.cancel = Some(cancel.clone());
@@ -296,6 +299,10 @@ impl App {
                     });
                 out.send(Msg::GDriveSignedOut(res));
             });
+    }
+
+    pub(super) fn gdrive_connecting(&self) -> bool {
+        self.gdrive.connecting
     }
 
     pub(super) fn on_gdrive_signed_out(&mut self, res: Result<(), String>) {

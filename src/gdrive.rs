@@ -568,6 +568,17 @@ pub fn sign_in_refused(stderr: &str) -> bool {
     .any(|k| e.contains(k))
 }
 
+/// The port rclone's sign-in helper listens on (the browser comes back
+/// to http://localhost:53682 after signing in).
+pub const AUTH_PORT: u16 = 53682;
+
+/// Is rclone's sign-in port free? If another rclone is still waiting for a
+/// sign-in there, a second sign-in can't receive its answer ("localhost
+/// refused to connect").
+pub fn auth_port_free() -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", AUTH_PORT)).is_ok()
+}
+
 /// Did Google refuse because rclone's shared app hit its limit?
 pub fn rate_limited(err: &str) -> bool {
     let e = err.to_ascii_lowercase();
@@ -1159,6 +1170,11 @@ mod tests {
             "googleapi: Error 403: User Rate Limit Exceeded, userRateLimitExceeded"
         ));
         assert!(!rate_limited("connection reset"));
+        // While something holds rclone's sign-in port, a new sign-in won't start.
+        if let Ok(held) = std::net::TcpListener::bind(("127.0.0.1", AUTH_PORT)) {
+            assert!(!auth_port_free());
+            drop(held);
+        }
     }
 
     #[test]

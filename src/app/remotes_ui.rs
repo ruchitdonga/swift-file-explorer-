@@ -13,6 +13,10 @@ pub struct Remotes {
     handles: HashMap<String, gdrive::Handle>,
     status: HashMap<String, Status>,
     connecting: bool,
+    /// Set by the sign-in's Cancel button.
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// "Sign out" clicked for this remote: waiting for the confirmation.
+    confirm_remove: Option<String>,
 }
 
 /// Providers offered for one-click connect (rclone backend type).
@@ -102,6 +106,9 @@ impl App {
         let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
             return;
         };
+        if !self.sign_in_can_start() {
+            return;
+        }
         let existing = self
             .gdrive
             .detect
@@ -119,6 +126,8 @@ impl App {
             .find(|n| !existing.contains(n))
             .unwrap_or_else(|| kind.to_string());
         self.remotes.connecting = true;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.remotes.cancel = Some(cancel.clone());
         let (out, label) = (self.out.clone(), label.to_string());
         let kind = kind.to_string();
         let _ = std::thread::Builder::new()
@@ -128,7 +137,13 @@ impl App {
                 let r = gdrive::RcloneRunner { exe };
                 let args: Vec<String> = vec!["config".into(), "create".into(), name.clone(), kind];
                 let res = r
-                    .run(&args, &[], true, std::time::Duration::from_secs(600))
+                    .run_cancellable(
+                        &args,
+                        &[],
+                        true,
+                        std::time::Duration::from_secs(600),
+                        &cancel,
+                    )
                     .and_then(|o| {
                         if o.ok {
                             Ok(())
@@ -136,18 +151,95 @@ impl App {
                             Err(o.stderr.lines().last().unwrap_or("failed").to_string())
                         }
                     });
-                let text = match res {
-                    Ok(()) => format!("{label} connected as \"{name}\". Click Mount to use it."),
-                    Err(e) => format!("Connecting {label} failed: {e}"),
+                if res.is_err() {
+                    // Never leave a half-made remote that looks connected.
+                    let _ = r.run(
+                        &gdrive::delete_args(&name),
+                        &[],
+                        true,
+                        std::time::Duration::from_secs(20),
+                    );
+                }
+                let (kind, text) = match res {
+                    Ok(()) => (
+                        ToastKind::Info,
+                        format!("{label} connected as \"{name}\". Click Mount to use it."),
+                    ),
+                    Err(e) if e == gdrive::CANCELLED => {
+                        (ToastKind::Info, format!("{label} sign-in cancelled"))
+                    }
+                    Err(e) => (ToastKind::Error, format!("Connecting {label} failed: {e}")),
                 };
-                out.send(Msg::Toast(ToastKind::Info, text));
+                out.send(Msg::Toast(kind, text));
                 out.send(Msg::RemoteConnected);
             });
     }
 
     pub(super) fn on_remote_connected(&mut self) {
         self.remotes.connecting = false;
+        self.remotes.cancel = None;
         self.gdrive_detect(false);
+    }
+
+    /// Only one sign-in at a time, and only when rclone's sign-in port is
+    /// free (otherwise the browser's answer can't reach the new one).
+    pub(super) fn sign_in_can_start(&mut self) -> bool {
+        if self.remotes.connecting || self.gdrive_connecting() {
+            self.toast(
+                ToastKind::Info,
+                "Another sign-in is still running: finish it or press Cancel first",
+            );
+            return false;
+        }
+        if !gdrive::auth_port_free() {
+            self.toast(
+                ToastKind::Error,
+                format!(
+                    "Port {} is busy: another rclone is still waiting for a sign-in. \
+                     Close it (or wait a minute), then try again.",
+                    gdrive::AUTH_PORT
+                ),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Sign out of another remote: unmount, then delete it from rclone.
+    fn remote_remove(&mut self, name: &str) {
+        let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
+            return;
+        };
+        self.remote_unmount(name);
+        let (out, name) = (self.out.clone(), name.to_string());
+        let _ = std::thread::Builder::new()
+            .name("remote-remove".into())
+            .spawn(move || {
+                use gdrive::Runner;
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                let r = gdrive::RcloneRunner { exe };
+                let ok = r
+                    .run(
+                        &gdrive::delete_args(&name),
+                        &[],
+                        true,
+                        std::time::Duration::from_secs(20),
+                    )
+                    .is_ok_and(|o| o.ok);
+                out.send(Msg::Toast(
+                    if ok {
+                        ToastKind::Info
+                    } else {
+                        ToastKind::Error
+                    },
+                    if ok {
+                        format!("Signed out of \"{name}\"")
+                    } else {
+                        format!("Could not sign out of \"{name}\"")
+                    },
+                ));
+                out.send(Msg::RemoteConnected);
+            });
     }
 
     /// Settings section, under Google Drive.
@@ -173,6 +265,7 @@ impl App {
             .collect();
         let mut mount = None;
         let mut unmount = None;
+        let mut remove = None;
         for (i, name) in others.iter().enumerate() {
             let status = self
                 .remotes
@@ -204,6 +297,23 @@ impl App {
                 {
                     mount = Some((name.clone(), i));
                 }
+                if self.remotes.confirm_remove.as_deref() == Some(name.as_str()) {
+                    ui.label(RichText::new("Sign out? Your files stay online.").small());
+                    if ui.small_button("Sign out").clicked() {
+                        remove = Some(name.clone());
+                    }
+                    if ui.small_button("Cancel").clicked() {
+                        self.remotes.confirm_remove = None;
+                    }
+                } else if ui
+                    .small_button("Sign out…")
+                    .on_hover_text(
+                        "Unmount and remove this remote (and its saved sign-in) from rclone",
+                    )
+                    .clicked()
+                {
+                    self.remotes.confirm_remove = Some(name.clone());
+                }
             });
         }
         if others.is_empty() {
@@ -213,10 +323,19 @@ impl App {
             if self.remotes.connecting {
                 ui.spinner();
                 ui.label("Finish signing in in your browser…");
+                if ui.button("Cancel").clicked()
+                    && let Some(c) = &self.remotes.cancel
+                {
+                    c.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             } else {
                 ui.label("Connect:");
+                let busy = self.gdrive_connecting();
                 for (label, kind) in PROVIDERS {
-                    if ui.button(format!("{label}…")).clicked() {
+                    if ui
+                        .add_enabled(!busy, egui::Button::new(format!("{label}…")))
+                        .clicked()
+                    {
                         self.remote_connect(label, kind);
                     }
                 }
@@ -233,6 +352,10 @@ impl App {
         }
         if let Some(n) = unmount {
             self.remote_unmount(&n);
+        }
+        if let Some(n) = remove {
+            self.remotes.confirm_remove = None;
+            self.remote_remove(&n);
         }
     }
 }
