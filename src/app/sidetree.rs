@@ -301,7 +301,7 @@ impl App {
 
 /// Left offset of a tree row at `depth` (0 = first level under a sidebar row).
 fn indent(depth: usize) -> f32 {
-    24.0 + 14.0 * depth.min(12) as f32
+    34.0 + 14.0 * depth.min(12) as f32
 }
 
 /// Phones' own pictures (with their wallpaper, like Explorer's "This PC"),

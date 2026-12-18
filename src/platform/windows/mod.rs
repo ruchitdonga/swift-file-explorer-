@@ -231,6 +231,14 @@ pub fn list_drives() -> Vec<DriveInfo> {
         out.push(d);
     }
     out.extend(devices::list());
+    for d in devices::sync_roots()
+        .into_iter()
+        .chain(devices::wsl_distros())
+    {
+        if !out.iter().any(|o| o.root == d.root) {
+            out.push(d);
+        }
+    }
     out
 }
 
@@ -294,6 +302,12 @@ fn on_usb(letter: char) -> bool {
 pub fn capacity(root: &Path) -> Option<(u64, u64)> {
     if devices::is_device(root) {
         return devices::capacity(root);
+    }
+    // WSL and sync roots: the free space would be the host disk's, which
+    // is shown on that disk already.
+    let s = root.to_string_lossy();
+    if s.starts_with(r"\\wsl") || devices::is_sync_root(root) {
+        return None;
     }
     let w = wide(root);
     let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);

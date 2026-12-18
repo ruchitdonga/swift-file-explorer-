@@ -474,16 +474,24 @@ impl App {
             d
         };
         let sel = cur.path() == Some(d.root.as_path());
-        let h = if d.has_capacity { 46.0 } else { 28.0 };
+        let bar_row = d.has_capacity && d.total > 0;
+        let h = if bar_row { 52.0 } else { 34.0 };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         let p = ui.painter_at(rect);
         let v = ui.visuals().clone();
         row_bg(&p, ui, rect, sel, &resp);
         let mut resp_tip: Option<String> = None;
-        let ir = Rect::from_min_size(pos2(rect.left() + 24.0, rect.top() + 6.0), vec2(16.0, 16.0));
+        // Same left edge for the icon as the other sidebar rows; the expand
+        // arrow sits between it and the selection marker.
+        let line_y = if bar_row {
+            rect.top() + 16.0
+        } else {
+            rect.center().y
+        };
+        let ir = Rect::from_center_size(pos2(rect.left() + 38.0, line_y), vec2(16.0, 16.0));
         // A phone shows its own picture (with its wallpaper) when Windows
         // has one, like "This PC" in File Explorer.
-        let phone_pic = (d.kind == crate::platform::DriveKind::Phone && d.shell_only())
+        let phone_pic = (d.kind == crate::platform::DriveKind::Phone)
             .then(|| self.device_icons.get(ui.ctx(), &d.root))
             .flatten();
         if let Some(tex) = phone_pic {
@@ -506,28 +514,34 @@ impl App {
             p.circle_filled(c, 3.0, self.gdrive_drive_dot());
         }
         let eject_w = if d.ejectable() { 22.0 } else { 0.0 };
+        let pal = super::theme::pal(ui);
         let text_r = Rect::from_min_max(
-            pos2(ir.right() + 8.0, rect.top() + 2.0),
-            pos2(rect.right() - 6.0 - eject_w, rect.top() + 26.0),
+            pos2(ir.right() + 10.0, line_y - 10.0),
+            pos2(rect.right() - 8.0 - eject_w, line_y + 10.0),
         );
         super::view::paint_text(
             &p,
             text_r,
             &d.label,
             if sel {
-                super::theme::semibold(14.0)
+                super::theme::semibold(13.0)
             } else {
-                FontId::proportional(14.0)
+                FontId::proportional(13.0)
             },
-            v.text_color(),
+            if sel { pal.text } else { pal.text2 },
             false,
         );
-        if d.has_capacity && d.total > 0 {
+        if bar_row {
             let bar = Rect::from_min_max(
-                pos2(text_r.left(), rect.top() + 27.0),
-                pos2(rect.right() - 8.0, rect.top() + 31.0),
+                pos2(text_r.left(), rect.top() + 29.0),
+                pos2(rect.right() - 14.0, rect.top() + 33.0),
             );
-            p.rect_filled(bar, CornerRadius::same(2), super::theme::pal(ui).field);
+            // A visible track, so the bar reads as a meter, not an underline.
+            p.rect_filled(
+                bar,
+                CornerRadius::same(2),
+                super::theme::mix(pal.chrome, pal.text, 0.14),
+            );
             let used = Rect::from_min_max(
                 bar.min,
                 pos2(bar.left() + bar.width() * d.used_fraction(), bar.bottom()),
@@ -544,8 +558,8 @@ impl App {
                 util::fmt_size(d.total)
             );
             let txt_r = Rect::from_min_max(
-                pos2(text_r.left(), rect.top() + 32.0),
-                pos2(rect.right() - 6.0, rect.bottom()),
+                pos2(text_r.left(), rect.top() + 35.0),
+                pos2(rect.right() - 6.0, rect.bottom() - 2.0),
             );
             // Narrow sidebar: "913 GB / 5.00 TB" so the total is never cut off.
             let fits = p
@@ -574,10 +588,7 @@ impl App {
         }
         let mut ejected = false;
         if d.ejectable() {
-            let er = Rect::from_center_size(
-                pos2(rect.right() - 16.0, rect.top() + 14.0),
-                vec2(20.0, 20.0),
-            );
+            let er = Rect::from_center_size(pos2(rect.right() - 16.0, line_y), vec2(20.0, 20.0));
             let eresp = ui.interact(er, ui.scope_id().with(("eject", &d.root)), Sense::click());
             let c = if eresp.hovered() {
                 v.strong_text_color()
@@ -604,8 +615,7 @@ impl App {
             }
         }
         let shell_only = d.shell_only();
-        let chev = !shell_only
-            && self.side_chevron(ui, pos2(rect.left() + 13.0, rect.top() + 14.0), &d.root);
+        let chev = !shell_only && self.side_chevron(ui, pos2(rect.left() + 19.0, line_y), &d.root);
         if !shell_only {
             self.side_drop_row(ui, rect, &d.root);
         }

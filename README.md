@@ -197,6 +197,12 @@ cargo test
   that folder, or any files and folders › *Find duplicates* to look for
   copies of just those under the current folder. Online-only cloud files
   are skipped, never downloaded. Deleting sends them to the Recycle Bin.
+- **Phones over Wi-Fi, OneDrive and Linux**: phones connected wirelessly
+  through Windows 11's "Mobile devices" / Phone Link (shown in Explorer as
+  "Connected › Ruchit's S24 Ultra"), OneDrive and other cloud folders that
+  sync through Windows' cloud files API, and WSL Linux distributions show
+  up in the sidebar and This PC, and open right in Swift. Online-only files
+  keep the cloud badge and are never downloaded by search.
 - **This PC and Network**, like File Explorer: *This PC* (sidebar) shows
   your folders, every drive and device with how full it is, and network
   locations. *Network* lists network drives and the computers and devices
@@ -696,6 +702,14 @@ entries; your Swift settings are kept.
 the path in `HKCU\Control Panel\Desktop\Wallpaper`.
 
 Swift reads (never writes) these keys to check the state above.
+
+**Read only, never written** (to fill the sidebar like File Explorer):
+
+- `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager`:
+  the folders apps sync through Windows' cloud files API: OneDrive, phones
+  connected wirelessly ("Mobile devices" / Phone Link), Dropbox, iCloud…
+- `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Lxss`: the
+  names of installed WSL Linux distributions (`\\wsl.localhost\<name>`).
 
 ## Benchmarks
 

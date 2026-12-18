@@ -97,7 +97,10 @@ fn enumerate() -> Option<Vec<DriveInfo>> {
     let mut out = Vec::new();
     for dev in children(&pc) {
         // SAFETY: live item.
-        let attrs = unsafe { dev.GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER) }.ok()?;
+        // One unreadable item must not end the whole list.
+        let Ok(attrs) = (unsafe { dev.GetAttributes(SFGAO_FILESYSTEM | SFGAO_FOLDER) }) else {
+            continue;
+        };
         if attrs.contains(SFGAO_FILESYSTEM) || !attrs.contains(SFGAO_FOLDER) {
             continue; // drive letters are listed already
         }
@@ -166,8 +169,13 @@ pub fn open(root: &Path) -> Result<(), String> {
 /// Worker only. `None` when Windows has none.
 pub fn device_image(storage: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
     super::shell::com_init();
-    // The storage's parsing name is the device's plus "\\SID-{…}".
-    let dev = storage.parent().filter(|d| is_device(d))?;
+    // An MTP storage's parsing name is the device's plus "\\SID-{…}"; a
+    // wireless phone (sync root) is a plain folder with the phone's icon.
+    let dev = if is_device(storage) {
+        storage.parent().filter(|d| is_device(d))?
+    } else {
+        storage
+    };
     let img = super::shell::shell_image(dev, px)?;
     // A fully transparent result means "no picture".
     img.0.chunks(4).any(|p| p[3] > 0).then_some(img)
@@ -193,4 +201,105 @@ pub fn network() -> Vec<(String, PathBuf)> {
             Some((shown, PathBuf::from(parse)))
         })
         .collect()
+}
+
+/// Folders apps sync through Windows' cloud files API, as File Explorer's
+/// navigation pane shows them: OneDrive ("Ruchit - Personal"), phones
+/// connected wirelessly with Phone Link / "Mobile devices" ("Ruchit's S24
+/// Ultra"), Dropbox, iCloud... Read from the registry (read only), where
+/// Windows lists every sync root. Their files may be online-only: Swift
+/// shows them with the cloud badge and never downloads them while searching.
+pub fn sync_roots() -> Vec<DriveInfo> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    let Ok(mgr) = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager")
+    else {
+        return Vec::new();
+    };
+    let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let mut out: Vec<DriveInfo> = Vec::new();
+    for id in mgr.enum_keys().flatten() {
+        let Ok(k) = mgr.open_subkey(&id) else {
+            continue;
+        };
+        let Ok(users) = k.open_subkey("UserSyncRoots") else {
+            continue;
+        };
+        let display: String = k.get_value("DisplayNameResource").unwrap_or_default();
+        for (_, v) in users.enum_values().flatten() {
+            let path = PathBuf::from(v.to_string().trim_end_matches('\0'));
+            // This user's roots only (others' profiles aren't readable).
+            if !profile.as_ref().is_none_or(|p| path.starts_with(p)) || !path.is_dir() {
+                continue;
+            }
+            if out.iter().any(|d| d.root == path) {
+                continue;
+            }
+            let mut label = resolve(&display);
+            if label.is_empty() {
+                label = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| id.clone());
+            }
+            let lower = id.to_ascii_lowercase();
+            let phone = ["crossdevice", "mobile", "phone", "yourphone"]
+                .iter()
+                .any(|w| lower.contains(w));
+            let kind = if phone {
+                DriveKind::Phone
+            } else {
+                DriveKind::Cloud
+            };
+            out.push(DriveInfo::new(path, label, kind, "SyncRoot".into()));
+        }
+    }
+    out
+}
+
+/// "@C:\x.dll,-101" resource strings to text; plain text as is.
+fn resolve(s: &str) -> String {
+    let s = s.trim_end_matches('\0');
+    if !s.starts_with('@') {
+        return s.to_string();
+    }
+    let src = HSTRING::from(s);
+    let mut buf = [0u16; 512];
+    // SAFETY: valid string and buffer.
+    if unsafe { windows::Win32::UI::Shell::SHLoadIndirectString(&src, &mut buf, None) }.is_err() {
+        return String::new();
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// Linux distributions installed in WSL, as `\\wsl.localhost\<name>`
+/// (File Explorer's "Linux"). Read from the registry (read only).
+pub fn wsl_distros() -> Vec<DriveInfo> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let Ok(lxss) = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Lxss")
+    else {
+        return Vec::new();
+    };
+    lxss.enum_keys()
+        .flatten()
+        .filter_map(|g| lxss.open_subkey(g).ok())
+        .filter_map(|k| k.get_value::<String, _>("DistributionName").ok())
+        .map(|name| {
+            DriveInfo::new(
+                PathBuf::from(format!(r"\\wsl.localhost\{name}")),
+                format!("{name} (Linux)"),
+                DriveKind::Network,
+                "WSL".into(),
+            )
+        })
+        .collect()
+}
+
+/// Is this one of the sync roots listed by `sync_roots`?
+pub fn is_sync_root(root: &Path) -> bool {
+    sync_roots().iter().any(|d| d.root == root)
 }

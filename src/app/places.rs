@@ -141,7 +141,7 @@ impl App {
     fn drive_card(&mut self, ui: &mut Ui, pal: &theme::Pal, d: &DriveInfo) -> bool {
         let (r, resp) = card(ui, pal, vec2(272.0, 76.0));
         let ir = Rect::from_min_size(pos2(r.left() + 16.0, r.center().y - 16.0), vec2(32.0, 32.0));
-        let pic = (d.kind == DriveKind::Phone && d.shell_only())
+        let pic = (d.kind == DriveKind::Phone)
             .then(|| self.device_icons.get(ui.ctx(), &d.root))
             .flatten();
         if let Some(tex) = pic {
