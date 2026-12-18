@@ -478,7 +478,24 @@ impl App {
         row_bg(&p, ui, rect, sel, &resp);
         let mut resp_tip: Option<String> = None;
         let ir = Rect::from_min_size(pos2(rect.left() + 24.0, rect.top() + 6.0), vec2(16.0, 16.0));
-        icons::drive(&p, ir, d.kind, d.google_drive);
+        // A phone shows its own picture (with its wallpaper) when Windows
+        // has one, like "This PC" in File Explorer.
+        let phone_pic = (d.kind == crate::platform::DriveKind::Phone && d.shell_only())
+            .then(|| self.device_icons.get(ui.ctx(), &d.root))
+            .flatten();
+        if let Some(tex) = phone_pic {
+            let sz = tex.resolution_vec2();
+            let scale = (28.0 / sz.y.max(1.0)).min(22.0 / sz.x.max(1.0));
+            let r = Rect::from_center_size(ir.center() + vec2(0.0, 2.0), sz * scale);
+            p.image(
+                tex.id(),
+                r,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            icons::drive(&p, ir, d.kind, d.google_drive);
+        }
         if d.google_drive {
             // Status dot on the icon's corner.
             let c = pos2(ir.right() - 1.0, ir.bottom() - 1.0);

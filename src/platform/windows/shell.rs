@@ -201,6 +201,33 @@ unsafe fn bitmap_to_rgba(
     }
 }
 
+/// The picture Explorer shows for a Shell item (a phone shows its own
+/// image, often with its wallpaper), at most `px` square: its thumbnail
+/// when it has one, else its icon. Worker only (COM initialised).
+pub fn shell_image(parsing: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::UI::Shell::{
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+        SIIGBF_RESIZETOFIT,
+    };
+    let w = wide(parsing);
+    // SAFETY: plain COM calls; the bitmap is deleted below.
+    unsafe {
+        let f: IShellItemImageFactory =
+            SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
+        let size = SIZE {
+            cx: px as i32,
+            cy: px as i32,
+        };
+        let bmp = f
+            .GetImage(size, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK)
+            .ok()?;
+        let out = bitmap_to_rgba(bmp, 1024);
+        let _ = DeleteObject(HGDIOBJ(bmp.0));
+        out
+    }
+}
+
 /// The thumbnail Explorer would show (PDF first page, video frame, Office
 /// document…), at most `px` square. `None` when the type only has an icon.
 /// Worker only (COM initialised).

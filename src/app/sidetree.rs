@@ -303,3 +303,49 @@ impl App {
 fn indent(depth: usize) -> f32 {
     24.0 + 14.0 * depth.min(12) as f32
 }
+
+/// Phones' own pictures (with their wallpaper, like Explorer's "This PC"),
+/// loaded once per device on a worker. Windows only; elsewhere none.
+#[derive(Default)]
+pub struct DeviceIcons {
+    ready: Arc<Mutex<HashMap<PathBuf, Option<egui::ColorImage>>>>,
+    tex: HashMap<PathBuf, Option<egui::TextureHandle>>,
+}
+
+impl DeviceIcons {
+    /// The picture for a phone storage, if Windows has one. The first call
+    /// starts loading it; `None` until it's ready (or if there is none).
+    pub fn get(&mut self, ctx: &egui::Context, storage: &Path) -> Option<egui::TextureHandle> {
+        let landed = self.ready.lock().ok().and_then(|mut r| r.remove(storage));
+        if let Some(img) = landed {
+            let t = img.map(|img| {
+                ctx.load_texture(
+                    format!("device-{}", storage.display()),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+            self.tex.insert(storage.to_path_buf(), t);
+        }
+        if let Some(t) = self.tex.get(storage) {
+            return t.clone();
+        }
+        // Not asked for yet: mark it (no picture until it lands) and load.
+        self.tex.insert(storage.to_path_buf(), None);
+        #[cfg(windows)]
+        {
+            let (ready, ctx, storage) = (self.ready.clone(), ctx.clone(), storage.to_path_buf());
+            let _ = std::thread::Builder::new()
+                .name("device-icon".into())
+                .spawn(move || {
+                    let img = crate::platform::windows::devices::device_image(&storage, 96)
+                        .map(|(px, s)| egui::ColorImage::from_rgba_unmultiplied(s, &px));
+                    if let Ok(mut r) = ready.lock() {
+                        r.insert(storage, img);
+                    }
+                    ctx.request_repaint();
+                });
+        }
+        None
+    }
+}

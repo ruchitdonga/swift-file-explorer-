@@ -262,6 +262,7 @@ pub struct App {
     /// The shelf (session only).
     shelf: Vec<PathBuf>,
     side_tree: sidetree::SideTree,
+    device_icons: sidetree::DeviceIcons,
     remotes: remotes_ui::Remotes,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
@@ -333,6 +334,7 @@ impl App {
             saved_search_name: String::new(),
             shelf: Vec::new(),
             side_tree: sidetree::SideTree::default(),
+            device_icons: sidetree::DeviceIcons::default(),
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,

@@ -202,6 +202,8 @@ cargo test
   its free space; drives on USB get the USB icon and Eject. Phones, tablets
   and cameras connected over USB or Wi-Fi (MTP) show each storage
   ("Internal shared storage", "SD card") with its free space too. On
+  Windows the phone shows its own picture (often with its wallpaper), the
+  same one File Explorer shows in "This PC", when the phone provides one. On
   Windows they are read through the Shell like Explorer's "This PC" and
   open in File Explorer when clicked (Swift can't list their files yet); on
   Linux, phones the desktop mounted (gvfs) open right in Swift.

@@ -161,3 +161,14 @@ pub fn open(root: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| format!("Could not open the device: {e}"))
 }
+
+/// The phone's own picture (as in "This PC"), for a storage of it.
+/// Worker only. `None` when Windows has none.
+pub fn device_image(storage: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
+    super::shell::com_init();
+    // The storage's parsing name is the device's plus "\\SID-{…}".
+    let dev = storage.parent().filter(|d| is_device(d))?;
+    let img = super::shell::shell_image(dev, px)?;
+    // A fully transparent result means "no picture".
+    img.0.chunks(4).any(|p| p[3] > 0).then_some(img)
+}
