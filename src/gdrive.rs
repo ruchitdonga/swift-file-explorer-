@@ -596,6 +596,66 @@ pub fn rate_limited(err: &str) -> bool {
 
 /// Arguments that remove the remote, and with it rclone's saved sign-in
 /// (Sign out). Files in Google Drive are not touched.
+/// rclone's scripted setup (`config create … --non-interactive`, then
+/// `config update … --continue --state S --result R`) prints each question
+/// as JSON. Returns the next (state, answer) to send, `None` when setup is
+/// done, or rclone's error. Every question gets rclone's default answer
+/// (first choice when there is none), so OneDrive picks the account's own
+/// drive and the web-browser sign-in is used.
+pub fn next_step(stdout: &str) -> Result<Option<(String, String)>, String> {
+    let t = stdout.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let start = t
+        .find('{')
+        .ok_or_else(|| "rclone's answer could not be read".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&t[start..])
+        .map_err(|_| "rclone's answer could not be read".to_string())?;
+    if let Some(e) = v["Error"].as_str().filter(|e| !e.is_empty()) {
+        return Err(e.to_string());
+    }
+    let state = v["State"].as_str().unwrap_or("");
+    if state.is_empty() {
+        return Ok(None);
+    }
+    let opt = &v["Option"];
+    let answer = if opt["Name"].as_str() == Some("config_is_local") {
+        "true".to_string()
+    } else {
+        match &opt["Default"] {
+            serde_json::Value::String(s) if !s.is_empty() => s.clone(),
+            serde_json::Value::Bool(b) => b.to_string(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => opt["Examples"]
+                .as_array()
+                .and_then(|e| e.first())
+                .and_then(|e| e["Value"].as_str())
+                .unwrap_or("")
+                .to_string(),
+        }
+    };
+    Ok(Some((state.to_string(), answer)))
+}
+
+/// Arguments to answer one setup question.
+pub fn continue_args(remote: &str, state: &str, answer: &str) -> Vec<String> {
+    [
+        "config",
+        "update",
+        remote,
+        "--continue",
+        "--non-interactive",
+        "--state",
+        state,
+        "--result",
+        answer,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
 pub fn delete_args(remote: &str) -> Vec<String> {
     vec!["config".into(), "delete".into(), remote.into()]
 }
@@ -1295,5 +1355,25 @@ mod tests {
         mg.tick(&m, t0 + Duration::from_secs(31), false);
         assert_eq!(mg.status, Status::Connecting { attempt: 1 });
         let _ = std::fs::remove_dir_all(settings().mount_point);
+    }
+
+    #[test]
+    fn scripted_setup_answers() {
+        let q = r#"{"State":"*oauth-islocal,,","Option":{"Name":"config_is_local","Default":true,"Examples":[{"Value":"true"}]},"Error":""}"#;
+        assert_eq!(
+            next_step(q).unwrap(),
+            Some(("*oauth-islocal,,".into(), "true".into()))
+        );
+        let pick = r#"{"State":"choose_type","Option":{"Name":"config_type","Default":"","Examples":[{"Value":"onedrive"},{"Value":"sharepoint"}]},"Error":""}"#;
+        assert_eq!(next_step(pick).unwrap().unwrap().1, "onedrive");
+        let def = r#"{"State":"driveid_final","Option":{"Name":"config_driveid","Default":"b!abc"},"Error":""}"#;
+        assert_eq!(next_step(def).unwrap().unwrap().1, "b!abc");
+        assert_eq!(
+            next_step(r#"{"State":"","Option":null,"Error":""}"#).unwrap(),
+            None
+        );
+        assert_eq!(next_step("").unwrap(), None);
+        assert!(next_step(r#"{"State":"x","Error":"failed to get token"}"#).is_err());
+        assert_eq!(continue_args("od", "s", "r")[2], "od");
     }
 }

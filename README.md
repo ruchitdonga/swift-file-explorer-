@@ -294,8 +294,11 @@ cargo test
   and pCloud. Connect as many accounts as you like, even several of the
   same kind: type a name (for example `work`) or Swift picks a free one
   (`gdrive2`, `onedrive2`…). Each account has its own Mount, an
-  *At startup* checkbox and Sign out…. Extra Google accounts use your own
-  client ID too when one is set. Like Google Drive, search never downloads
+  *At startup* checkbox and Sign out…. Google often limits rclone's shared sign-in
+  for a second account ("Error 403: rate_limit_exceeded"), so *Google
+  Drive…* first offers to use your own free client ID (steps shown).
+  OneDrive's follow-up questions (which drive) are answered for you, and
+  each new account is checked before it is listed. Like Google Drive, search never downloads
   their files.
 - **Address bar commands**: like Explorer, type `cmd`, `powershell`, `wt`,
   `code .` or any program in the address bar to run it in the current

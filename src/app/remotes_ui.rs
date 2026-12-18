@@ -19,6 +19,10 @@ pub struct Remotes {
     confirm_remove: Option<String>,
     /// Optional name for the next account ("work", "personal"…).
     new_name: String,
+    /// "Google Drive…" clicked without an own client ID: offer one first.
+    google_ask: bool,
+    /// Set by the worker when a Google sign-in was rate-limited or given up.
+    google_limited: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Providers offered for one-click connect (rclone backend type). Each
@@ -195,6 +199,8 @@ impl App {
         self.remotes.cancel = Some(cancel.clone());
         let (out, label) = (self.out.clone(), label.to_string());
         let kind = kind.to_string();
+        let shared_google = kind == "drive" && extra.len() == 1;
+        let limited = self.remotes.google_limited.clone();
         let _ = std::thread::Builder::new()
             .name("remote-connect".into())
             .spawn(move || {
@@ -203,21 +209,61 @@ impl App {
                 let mut args: Vec<String> =
                     vec!["config".into(), "create".into(), name.clone(), kind];
                 args.extend(extra);
-                let res = r
-                    .run_cancellable(
-                        &args,
-                        &[],
-                        true,
-                        std::time::Duration::from_secs(600),
-                        &cancel,
-                    )
-                    .and_then(|o| {
-                        if o.ok {
-                            Ok(())
-                        } else {
-                            Err(o.stderr.lines().last().unwrap_or("failed").to_string())
+                args.push("--non-interactive".into());
+                // rclone asks its setup questions one by one (web sign-in,
+                // OneDrive's "which drive"...): answer each with its default.
+                // stdout holds only the questions; it is parsed, never logged.
+                let mut res: Result<(), String> = Err("rclone did not finish".into());
+                for _ in 0..12 {
+                    let step = r
+                        .run_cancellable(
+                            &args,
+                            &[],
+                            false,
+                            std::time::Duration::from_secs(600),
+                            &cancel,
+                        )
+                        .and_then(|o| {
+                            if o.ok {
+                                gdrive::next_step(&o.stdout)
+                            } else {
+                                Err(o.stderr.lines().last().unwrap_or("failed").to_string())
+                            }
+                        });
+                    match step {
+                        Ok(None) => {
+                            res = Ok(());
+                            break;
                         }
-                    });
+                        Ok(Some((state, answer))) => {
+                            args = gdrive::continue_args(&name, &state, &answer);
+                        }
+                        Err(e) => {
+                            res = Err(e);
+                            break;
+                        }
+                    }
+                }
+                // Signed in for real? A read-only look at the account.
+                if res.is_ok() {
+                    let about: Vec<String> =
+                        vec!["about".into(), format!("{name}:"), "--json".into()];
+                    res = match r.run(&about, &[], true, std::time::Duration::from_secs(60)) {
+                        Ok(o) if o.ok => Ok(()),
+                        Ok(o) => Err(format!(
+                            "signed in, but the account can't be read: {}",
+                            o.stderr.lines().last().unwrap_or("unknown error")
+                        )),
+                        Err(e) => Err(e),
+                    };
+                }
+                if shared_google
+                    && res
+                        .as_ref()
+                        .is_err_and(|e| e == gdrive::CANCELLED || gdrive::rate_limited(e))
+                {
+                    limited.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 if res.is_err() {
                     // Never leave a half-made remote that looks connected.
                     let _ = r.run(
@@ -249,7 +295,97 @@ impl App {
             });
     }
 
+    /// Another Google account: rclone's shared sign-in app is often
+    /// rate-limited by Google ("Error 403: rate_limit_exceeded"), above all
+    /// for a second account. Your own client ID avoids that.
+    fn google_client_panel(&mut self, ui: &mut Ui) {
+        let pal = super::theme::pal(ui);
+        egui::Frame::new()
+            .fill(pal.field)
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("Another Google account")
+                        .strong()
+                        .color(pal.text),
+                );
+                ui.label(
+                    "Google limits rclone's shared sign-in app (\"rate_limit_exceeded\"), \
+                     most often for a second account. With your own free client ID \
+                     (about 5 minutes) it works every time:",
+                );
+                for step in [
+                    "1. Google Cloud Console: create a project, then enable \"Google Drive API\".",
+                    "2. OAuth consent screen: External; add your Google accounts under Test users.",
+                    "3. Credentials › Create credentials › OAuth client ID › Desktop app.",
+                    "4. Paste the Client ID and secret here and connect.",
+                ] {
+                    ui.label(RichText::new(step).color(pal.text2));
+                }
+                egui::Grid::new("more-gd-client").num_columns(2).show(ui, |ui| {
+                    ui.label("Client ID");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gdrive.client_id)
+                            .hint_text("….apps.googleusercontent.com")
+                            .desired_width(300.0),
+                    );
+                    ui.end_row();
+                    ui.label("Client secret");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gdrive.client_secret)
+                            .password(true)
+                            .desired_width(300.0),
+                    );
+                    ui.end_row();
+                });
+                ui.horizontal_wrapped(|ui| {
+                    let own = !self.gdrive.client_id.trim().is_empty()
+                        && !self.gdrive.client_secret.trim().is_empty();
+                    if ui
+                        .add_enabled(own, egui::Button::new("Connect with my client ID"))
+                        .clicked()
+                    {
+                        self.remotes.google_ask = false;
+                        self.remote_connect("Google Drive", "drive");
+                    }
+                    if ui.button("Open Google Cloud Console").clicked() {
+                        let _ = opener::open("https://console.cloud.google.com/apis/credentials");
+                    }
+                    if ui
+                        .button("Try rclone's shared app")
+                        .on_hover_text("May work when Google isn't limiting it right now")
+                        .clicked()
+                    {
+                        self.remotes.google_ask = false;
+                        self.remote_connect("Google Drive", "drive");
+                    }
+                    if ui.button("Close").clicked() {
+                        self.remotes.google_ask = false;
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "If Google shows the limit page in your browser, close it and press \
+                         Cancel here. Swift doesn't save these: rclone keeps them with the sign-in.",
+                    )
+                    .small()
+                    .color(pal.text3),
+                );
+            });
+    }
+
     pub(super) fn on_remote_connected(&mut self) {
+        if self
+            .remotes
+            .google_limited
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            // Google blocked (or the user gave up on) the shared sign-in:
+            // offer the own client ID right here.
+            self.remotes.google_ask = true;
+        }
         self.remotes.connecting = false;
         self.remotes.cancel = None;
         self.gdrive_detect(false);
@@ -426,11 +562,20 @@ impl App {
                         .add_enabled(!busy, egui::Button::new(format!("{label}…")))
                         .clicked()
                     {
-                        self.remote_connect(label, kind);
+                        let own = !self.gdrive.client_id.trim().is_empty()
+                            && !self.gdrive.client_secret.trim().is_empty();
+                        if kind == "drive" && !own {
+                            self.remotes.google_ask = true;
+                        } else {
+                            self.remote_connect(label, kind);
+                        }
                     }
                 }
             }
         });
+        if self.remotes.google_ask && !self.remotes.connecting {
+            self.google_client_panel(ui);
+        }
         ui.label(
             RichText::new(
                 "For SFTP, S3 and others, run `rclone config` in a terminal, then Re-check.",
