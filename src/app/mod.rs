@@ -381,7 +381,9 @@ impl App {
             }
         }
         // "Mount when Swift starts" (the user ticked it): detect, then mount.
-        if app.settings.gdrive.configured && app.settings.gdrive.mount_at_startup {
+        if (app.settings.gdrive.configured && app.settings.gdrive.mount_at_startup)
+            || !app.settings.cloud_auto_mount.is_empty()
+        {
             app.gdrive_detect(true);
         }
         app

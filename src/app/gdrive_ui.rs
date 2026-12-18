@@ -26,7 +26,7 @@ pub struct GDriveUi {
     confirm_signout: bool,
     signing_out: bool,
     /// A sign-in failed or was cancelled: show the own-client steps open.
-    show_own_client: bool,
+    pub show_own_client: bool,
 }
 
 pub fn dot_color(d: Dot) -> Color32 {
@@ -126,9 +126,18 @@ impl App {
             self.settings_dirty = true;
         }
         let ready = d.ready_to_mount() && d.desktop_drive.is_none();
+        let others = self.other_remotes(&d);
         self.gdrive.detect = Some(d);
-        if auto && ready {
+        if auto && ready && self.settings.gdrive.mount_at_startup {
             self.gdrive_mount();
+        }
+        if auto {
+            // Other accounts ticked "Mount at startup".
+            for (i, name) in others.iter().enumerate() {
+                if self.settings.cloud_auto_mount.contains(name) {
+                    self.remote_mount(name, i);
+                }
+            }
         }
     }
 

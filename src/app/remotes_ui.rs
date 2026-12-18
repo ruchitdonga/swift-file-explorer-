@@ -17,14 +17,49 @@ pub struct Remotes {
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// "Sign out" clicked for this remote: waiting for the confirmation.
     confirm_remove: Option<String>,
+    /// Optional name for the next account ("work", "personal"…).
+    new_name: String,
 }
 
-/// Providers offered for one-click connect (rclone backend type).
-const PROVIDERS: [(&str, &str); 3] = [
+/// Providers offered for one-click connect (rclone backend type). Each
+/// Connect adds another account, so several of the same kind are fine.
+const PROVIDERS: [(&str, &str); 5] = [
+    ("Google Drive", "drive"),
     ("OneDrive", "onedrive"),
     ("Dropbox", "dropbox"),
     ("Box", "box"),
+    ("pCloud", "pcloud"),
 ];
+
+/// A remote name from what the user typed: letters, digits, - and _.
+pub fn clean_name(s: &str) -> String {
+    s.trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+/// The first free name: `base`, then base2, base3…
+pub fn free_name(base: &str, taken: &[String]) -> String {
+    (1..)
+        .map(|i| {
+            if i == 1 {
+                base.to_string()
+            } else {
+                format!("{base}{i}")
+            }
+        })
+        .find(|n| !taken.iter().any(|t| t.eq_ignore_ascii_case(n)))
+        .unwrap_or_else(|| base.to_string())
+}
 
 impl App {
     /// Mount settings for another remote: next free drive letter (Windows)
@@ -54,7 +89,17 @@ impl App {
         }
     }
 
-    fn remote_mount(&mut self, name: &str, idx: usize) {
+    /// Every rclone remote except the main Google Drive, in rclone's order
+    /// (the index picks each one's own control port).
+    pub(super) fn other_remotes(&self, d: &gdrive::Detect) -> Vec<String> {
+        d.remotes
+            .iter()
+            .filter(|r| **r != self.settings.gdrive.remote)
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn remote_mount(&mut self, name: &str, idx: usize) {
         let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
             self.toast(ToastKind::Error, "rclone was not found");
             return;
@@ -115,16 +160,36 @@ impl App {
             .as_ref()
             .map(|d| d.remotes.clone())
             .unwrap_or_default();
-        let name = (1..)
-            .map(|i| {
-                if i == 1 {
-                    kind.to_string()
-                } else {
-                    format!("{kind}{i}")
-                }
-            })
-            .find(|n| !existing.contains(n))
-            .unwrap_or_else(|| kind.to_string());
+        let typed = clean_name(&self.remotes.new_name);
+        let base = if typed.is_empty() {
+            // Google's rclone type is "drive"; call its remotes gdrive2…
+            if kind == "drive" {
+                "gdrive".to_string()
+            } else {
+                kind.to_string()
+            }
+        } else {
+            typed
+        };
+        let mut taken = existing.clone();
+        taken.push(self.settings.gdrive.remote.clone());
+        let name = free_name(&base, &taken);
+        self.remotes.new_name.clear();
+        // More Google accounts: full Drive access, and the user's own
+        // client ID when they entered one (avoids Google's shared limit).
+        let mut extra: Vec<String> = Vec::new();
+        if kind == "drive" {
+            extra.push("scope=drive".into());
+            if !self.gdrive.client_id.trim().is_empty()
+                && !self.gdrive.client_secret.trim().is_empty()
+            {
+                extra.push(format!("client_id={}", self.gdrive.client_id.trim()));
+                extra.push(format!(
+                    "client_secret={}",
+                    self.gdrive.client_secret.trim()
+                ));
+            }
+        }
         self.remotes.connecting = true;
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.remotes.cancel = Some(cancel.clone());
@@ -135,7 +200,9 @@ impl App {
             .spawn(move || {
                 use gdrive::Runner;
                 let r = gdrive::RcloneRunner { exe };
-                let args: Vec<String> = vec!["config".into(), "create".into(), name.clone(), kind];
+                let mut args: Vec<String> =
+                    vec!["config".into(), "create".into(), name.clone(), kind];
+                args.extend(extra);
                 let res = r
                     .run_cancellable(
                         &args,
@@ -168,6 +235,13 @@ impl App {
                     Err(e) if e == gdrive::CANCELLED => {
                         (ToastKind::Info, format!("{label} sign-in cancelled"))
                     }
+                    Err(e) if gdrive::rate_limited(&e) => (
+                        ToastKind::Error,
+                        format!(
+                            "{label} limited rclone's shared sign-in. For Google, enter your own \
+                             client ID in the Google Drive section first, then connect again."
+                        ),
+                    ),
                     Err(e) => (ToastKind::Error, format!("Connecting {label} failed: {e}")),
                 };
                 out.send(Msg::Toast(kind, text));
@@ -252,17 +326,13 @@ impl App {
         }
         ui.label(
             RichText::new(
-                "OneDrive, Dropbox, Box, SFTP servers, S3… anything set up in rclone can be mounted here. \
-                 Search never downloads their files.",
+                "Add as many accounts as you like: more Google Drives, OneDrive, Dropbox, Box, pCloud, \
+                 and anything else set up in rclone. Each gets its own drive. Search never downloads \
+                 their files.",
             )
             .small(),
         );
-        let others: Vec<String> = d
-            .remotes
-            .iter()
-            .filter(|r| **r != self.settings.gdrive.remote)
-            .cloned()
-            .collect();
+        let others = self.other_remotes(&d);
         let mut mount = None;
         let mut unmount = None;
         let mut remove = None;
@@ -297,6 +367,18 @@ impl App {
                 {
                     mount = Some((name.clone(), i));
                 }
+                let mut auto = self.settings.cloud_auto_mount.contains(name);
+                if ui
+                    .checkbox(&mut auto, RichText::new("At startup").small())
+                    .on_hover_text("Mount this account when Swift starts")
+                    .changed()
+                {
+                    self.settings.cloud_auto_mount.retain(|n| n != name);
+                    if auto {
+                        self.settings.cloud_auto_mount.push(name.clone());
+                    }
+                    self.settings_dirty = true;
+                }
                 if self.remotes.confirm_remove.as_deref() == Some(name.as_str()) {
                     ui.label(RichText::new("Sign out? Your files stay online.").small());
                     if ui.small_button("Sign out").clicked() {
@@ -329,7 +411,15 @@ impl App {
                     c.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             } else {
-                ui.label("Connect:");
+                ui.label("Add an account:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.remotes.new_name)
+                        .hint_text("name (optional)")
+                        .desired_width(120.0),
+                )
+                .on_hover_text(
+                    "e.g. work or personal; left empty, Swift picks gdrive2, onedrive2…",
+                );
                 let busy = self.gdrive_connecting();
                 for (label, kind) in PROVIDERS {
                     if ui
@@ -355,7 +445,24 @@ impl App {
         }
         if let Some(n) = remove {
             self.remotes.confirm_remove = None;
+            self.settings.cloud_auto_mount.retain(|x| x != &n);
+            self.settings_dirty = true;
             self.remote_remove(&n);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_names() {
+        assert_eq!(clean_name(" Work Drive! "), "Work-Drive");
+        assert_eq!(clean_name("   "), "");
+        let taken = vec!["gdrive".to_string(), "gdrive2".to_string()];
+        assert_eq!(free_name("gdrive", &taken), "gdrive3");
+        assert_eq!(free_name("work", &taken), "work");
+        assert_eq!(free_name("GDRIVE", &taken), "GDRIVE3");
     }
 }

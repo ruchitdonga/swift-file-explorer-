@@ -250,10 +250,15 @@ cargo test
   the Recycle Bin and shows the next picture.
 - **Compress to 7z** next to Compress to ZIP (7-Zip, WinRAR and Windows 11
   open it).
-- **Other cloud drives**: Settings › Google Drive › Other cloud drives
+- **More cloud accounts**: Settings › Cloud drives › Other cloud drives
   mounts any rclone remote (OneDrive, Dropbox, Box, SFTP, S3…) and has
-  one-click Connect for OneDrive, Dropbox and Box. Like Google Drive,
-  search never downloads their files.
+  one-click Connect for more Google Drive accounts, OneDrive, Dropbox, Box
+  and pCloud. Connect as many accounts as you like, even several of the
+  same kind: type a name (for example `work`) or Swift picks a free one
+  (`gdrive2`, `onedrive2`…). Each account has its own Mount, an
+  *At startup* checkbox and Sign out…. Extra Google accounts use your own
+  client ID too when one is set. Like Google Drive, search never downloads
+  their files.
 - **Address bar commands**: like Explorer, type `cmd`, `powershell`, `wt`,
   `code .` or any program in the address bar to run it in the current
   folder. Web addresses open in your browser; folder names relative to the

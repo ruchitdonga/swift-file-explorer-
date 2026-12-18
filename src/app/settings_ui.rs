@@ -321,9 +321,11 @@ impl App {
                     .as_ref()
                     .is_some_and(|d| d.rclone.is_some())
                 {
-                    card(ui, Some("Other cloud drives"), |ui| {
-                        self.remotes_settings(ui)
-                    });
+                    card(
+                        ui,
+                        Some("More accounts (Google Drive, OneDrive, Dropbox…)"),
+                        |ui| self.remotes_settings(ui),
+                    );
                 }
             }
         }

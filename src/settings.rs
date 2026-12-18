@@ -234,6 +234,9 @@ pub struct Settings {
     pub fuzzy_search: bool,
     pub ui_scale: f32,
     pub gdrive: GDriveSettings,
+    /// Other rclone remotes (more Google Drives, OneDrive…) to mount when
+    /// Swift starts.
+    pub cloud_auto_mount: Vec<String>,
     /// Swift is registered as the default folder handler (HKCU).
     pub default_file_manager: bool,
     /// UI motion (fades, slides). Off = everything snaps.
@@ -343,6 +346,7 @@ impl Default for Settings {
             fuzzy_search: false,
             ui_scale: 1.0,
             gdrive: GDriveSettings::default(),
+            cloud_auto_mount: Vec::new(),
             default_file_manager: false,
             animations: true,
             selection_bar: true,
