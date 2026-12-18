@@ -559,6 +559,13 @@ pub mod line {
         Circle(9.0, 9.0, 2.0),
         Path("M21 15l-5-5L5 21"),
     ];
+    pub const PC: &[El] = &[Rect(3.0, 4.0, 18.0, 12.0, 2.0), Path("M1.5 20h21")];
+    pub const NETWORK: &[El] = &[
+        Circle(12.0, 5.0, 2.5),
+        Circle(5.0, 19.0, 2.5),
+        Circle(19.0, 19.0, 2.5),
+        Path("M12 7.5v5 M12 12.5L6.5 17 M12 12.5l5.5 4.5"),
+    ];
     pub const DESKTOP: &[El] = &[Rect(2.0, 3.0, 20.0, 14.0, 2.5), Path("M8 21h8 M12 17v4")];
     pub const DOWNLOAD: &[El] = &[Path("M12 3v12 M7 10l5 5 5-5 M5 21h14")];
     pub const DOCUMENT: &[El] = &[Path(

@@ -171,6 +171,57 @@ fn gvfs_devices() -> Vec<DriveInfo> {
     out
 }
 
+/// Network shares the desktop mounted through gvfs (smb, sftp, WebDAV,
+/// FTP): (label, path). Swift lists them like folders.
+pub fn gvfs_network() -> Vec<(String, PathBuf)> {
+    let Some(run) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(Path::new(&run).join("gvfs")) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if let Some(label) = share_label(&n) {
+            out.push((label, e.path()));
+        }
+    }
+    out
+}
+
+/// "smb-share:server=nas,share=photos" -> "photos on nas".
+fn share_label(gvfs_name: &str) -> Option<String> {
+    let (scheme, rest) = gvfs_name.split_once(':')?;
+    if ![
+        "smb-share",
+        "sftp",
+        "dav",
+        "davs",
+        "ftp",
+        "afp-volume",
+        "nfs",
+    ]
+    .contains(&scheme)
+    {
+        return None;
+    }
+    let mut server = "";
+    let mut share = "";
+    for kv in rest.split(',') {
+        match kv.split_once('=') {
+            Some(("server" | "host", v)) => server = v,
+            Some(("share" | "volume", v)) => share = v,
+            _ => {}
+        }
+    }
+    Some(match (share.is_empty(), server.is_empty()) {
+        (false, false) => format!("{share} on {server}"),
+        (true, false) => server.to_string(),
+        _ => gvfs_name.to_string(),
+    })
+}
+
 /// "mtp:host=SAMSUNG_Android_R58N" -> "SAMSUNG Android". None if not a device.
 fn device_label(gvfs_name: &str) -> Option<String> {
     let rest = ["mtp:host=", "gphoto2:host=", "afc:host="]

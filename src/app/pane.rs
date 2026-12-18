@@ -19,6 +19,10 @@ const INLINE_SORT_MAX: usize = 5000;
 pub enum Location {
     Folder(PathBuf),
     Home,
+    /// Folders, drives and devices (File Explorer's "This PC").
+    ThisPc,
+    /// Network drives, computers and devices.
+    Network,
     Gallery,
     RecycleBin,
     /// Disk usage map of a folder.
@@ -44,6 +48,8 @@ impl Location {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| crate::fs::paths::display(p)),
             Location::Home => "Home".into(),
+            Location::ThisPc => "This PC".into(),
+            Location::Network => "Network".into(),
             Location::Gallery => "Gallery".into(),
             Location::RecycleBin => "Recycle Bin".into(),
             Location::Tagged(t) => format!("{} tag", crate::tags::name(*t)),

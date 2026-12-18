@@ -172,3 +172,25 @@ pub fn device_image(storage: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
     // A fully transparent result means "no picture".
     img.0.chunks(4).any(|p| p[3] > 0).then_some(img)
 }
+
+/// Computers and devices in File Explorer's "Network" (needs network
+/// discovery on): (name, parsing name). Computers come as `\\NAME`, which
+/// Swift lists as shares; the rest open in Explorer. Worker only; slow.
+pub fn network() -> Vec<(String, PathBuf)> {
+    use windows::Win32::UI::Shell::FOLDERID_NetworkFolder;
+    super::shell::com_init();
+    // SAFETY: COM is initialised on this thread.
+    let Ok(net) = (unsafe {
+        SHGetKnownFolderItem::<IShellItem>(&FOLDERID_NetworkFolder, KF_FLAG_DEFAULT, None)
+    }) else {
+        return Vec::new();
+    };
+    children(&net)
+        .iter()
+        .filter_map(|i| {
+            let parse = name(i, SIGDN_DESKTOPABSOLUTEPARSING)?;
+            let shown = name(i, SIGDN_NORMALDISPLAY).unwrap_or_else(|| parse.clone());
+            Some((shown, PathBuf::from(parse)))
+        })
+        .collect()
+}

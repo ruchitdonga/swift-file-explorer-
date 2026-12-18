@@ -171,22 +171,6 @@ fn section_label(ui: &mut Ui, title: &str) -> egui::Response {
     .inner
 }
 
-/// Section header that can carry a context menu.
-fn section_resp(ui: &mut Ui, title: &str) -> egui::Response {
-    section_label(ui, title)
-}
-
-trait SpaceAnd {
-    fn add_space_and<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R;
-}
-
-impl SpaceAnd for Ui {
-    fn add_space_and<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
-        self.add_space(12.0);
-        f(self)
-    }
-}
-
 impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         self.settings.sidebar_width = ui.available_width();
@@ -327,7 +311,16 @@ impl App {
                         });
                     }
                 }
-                let r = ui.add_space_and(|ui| section_resp(ui, "This PC"));
+                ui.add_space(10.0);
+                let r = item(
+                    ui,
+                    SideIcon::Line(icons::line::PC, hue(0x3B82F6)),
+                    "This PC",
+                    cur == Location::ThisPc,
+                );
+                if r.clicked() {
+                    nav = Some(Location::ThisPc);
+                }
                 if cfg!(windows) {
                     r.context_menu(|ui| {
                         if ui.button("Map network drive…").clicked() {
@@ -350,6 +343,16 @@ impl App {
                     self.side_children(ui, &d.root, 0, &cur, &mut nav);
                 }
                 self.gdrive_sidebar_row(ui);
+                if item(
+                    ui,
+                    SideIcon::Line(icons::line::NETWORK, hue(0x14B8A6)),
+                    "Network",
+                    cur == Location::Network,
+                )
+                .clicked()
+                {
+                    nav = Some(Location::Network);
+                }
 
                 ui.add_space(6.0);
                 if item(

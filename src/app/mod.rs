@@ -15,6 +15,7 @@ mod ops_ui;
 mod palette;
 mod pane;
 mod pick_ui;
+mod places;
 mod preview;
 mod quicklook;
 mod remotes_ui;
@@ -263,6 +264,7 @@ pub struct App {
     shelf: Vec<PathBuf>,
     side_tree: sidetree::SideTree,
     device_icons: sidetree::DeviceIcons,
+    net: places::NetState,
     remotes: remotes_ui::Remotes,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
@@ -335,6 +337,7 @@ impl App {
             shelf: Vec::new(),
             side_tree: sidetree::SideTree::default(),
             device_icons: sidetree::DeviceIcons::default(),
+            net: places::NetState::default(),
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
@@ -1366,6 +1369,8 @@ impl App {
                 view::show(ui, pane, &mut cx, &mut self.actions);
             }
             Location::Home => self.home_ui(ui),
+            Location::ThisPc => self.this_pc_ui(ui),
+            Location::Network => self.network_ui(ui),
             Location::Duplicates(..) => {
                 let pane = &mut self.tabs[tab].panes[idx];
                 if let Some(paths) = dupes_ui::show(ui, pane, &mut self.actions) {

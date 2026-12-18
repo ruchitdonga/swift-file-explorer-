@@ -197,6 +197,14 @@ cargo test
   that folder, or any files and folders › *Find duplicates* to look for
   copies of just those under the current folder. Online-only cloud files
   are skipped, never downloaded. Deleting sends them to the Recycle Bin.
+- **This PC and Network**, like File Explorer: *This PC* (sidebar) shows
+  your folders, every drive and device with how full it is, and network
+  locations. *Network* lists network drives and the computers and devices
+  Windows finds on your network (network discovery must be on); a computer
+  opens as its list of shares (`\\NAME`), other devices open in File
+  Explorer. Type `\\server` or `\\server\share` at the top to go there,
+  or map a network drive. On Linux it lists the shares your desktop
+  mounted (smb, sftp, WebDAV via gvfs).
 - **Phones, USB drives and SSDs in the sidebar**: every drive letter
   (internal disks, USB sticks, SD cards, external SSDs and hard disks) shows
   its free space; drives on USB get the USB icon and Eject. Phones, tablets

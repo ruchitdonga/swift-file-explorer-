@@ -215,6 +215,8 @@ impl App {
                 Do::DualLayout,
             ),
             e("Go to Home", "", Glyph::Up, Do::Go(Location::Home)),
+            e("Go to This PC", "", Glyph::Up, Do::Go(Location::ThisPc)),
+            e("Go to Network", "", Glyph::Up, Do::Go(Location::Network)),
             e("Go to Gallery", "", Glyph::Grid, Do::Go(Location::Gallery)),
             e(
                 "Go to Recycle Bin",
