@@ -85,6 +85,7 @@ pub enum Msg {
         auto: bool,
     },
     GDriveConnected(Result<(), String>),
+    GDriveSignedOut(Result<(), String>),
     QuickLook {
         generation: u64,
         data: quicklook::QlData,
@@ -264,6 +265,9 @@ pub struct App {
     /// Native main window handle (Windows; 0 until found).
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
+    /// Theme the title bar was last styled for (Windows).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    titlebar_dark: Option<bool>,
     /// The dial (convert / tools) and its jobs.
     dial: dial_ui::DialState,
 }
@@ -329,6 +333,7 @@ impl App {
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
+            titlebar_dark: None,
             dial: dial_ui::DialState::default(),
         };
         let picking = app.opts.pick.is_some();
@@ -586,6 +591,7 @@ impl App {
                 Msg::GDrive(e) => self.on_gdrive_event(e),
                 Msg::GDriveDetect { d, auto } => self.on_gdrive_detect(d, auto),
                 Msg::GDriveConnected(r) => self.on_gdrive_connected(r),
+                Msg::GDriveSignedOut(r) => self.on_gdrive_signed_out(r),
                 Msg::QuickLook { generation, data } => self.on_quicklook(generation, data),
                 Msg::Dups {
                     pane,
@@ -1903,6 +1909,14 @@ impl eframe::App for App {
         #[cfg(windows)]
         if self.hwnd == 0 {
             self.hwnd = platform::windows::shell::main_window();
+        }
+        // Title bar like File Explorer: no title text, same colour as the
+        // tab row (again whenever the theme changes).
+        #[cfg(windows)]
+        if self.hwnd != 0 && self.titlebar_dark != Some(pal.dark) {
+            self.titlebar_dark = Some(pal.dark);
+            let g = pal.gap;
+            platform::windows::titlebar::apply(self.hwnd, pal.dark, [g.r(), g.g(), g.b()]);
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(pal.gap).inner_margin(egui::Margin {

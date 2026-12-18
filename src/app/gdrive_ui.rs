@@ -20,6 +20,11 @@ pub struct GDriveUi {
     /// Own Google OAuth client for "Connect" (not saved; rclone keeps it).
     pub client_id: String,
     pub client_secret: String,
+    /// Set by the sign-in's Cancel button (stops rclone).
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// "Sign out" was clicked once: waiting for the confirmation.
+    confirm_signout: bool,
+    signing_out: bool,
 }
 
 pub fn dot_color(d: Dot) -> Color32 {
@@ -43,6 +48,9 @@ impl App {
         match &self.gdrive.detect {
             Some(d) if d.desktop_drive.is_some() => {
                 Status::DesktopApp(d.desktop_drive.clone().unwrap_or_default())
+            }
+            Some(d) if d.remote_ok && d.signed_in == Some(false) => {
+                Status::Error("Google sign-in didn't finish".into())
             }
             Some(d) if d.remote_ok => Status::Unmounted,
             _ if self.settings.gdrive.configured => Status::Unmounted,
@@ -110,8 +118,9 @@ impl App {
 
     pub(super) fn on_gdrive_detect(&mut self, d: Detect, auto: bool) {
         self.gdrive.detecting = false;
-        if d.remote_ok != self.settings.gdrive.configured {
-            self.settings.gdrive.configured = d.remote_ok;
+        let configured = d.remote_ok && d.signed_in != Some(false);
+        if configured != self.settings.gdrive.configured {
+            self.settings.gdrive.configured = configured;
             self.settings_dirty = true;
         }
         let ready = d.ready_to_mount() && d.desktop_drive.is_none();
@@ -167,11 +176,15 @@ impl App {
     /// Run `rclone config create`. rclone opens the browser for Google's
     /// sign-in and keeps the token in its own config; its output (which
     /// echoes the token) is discarded.
-    fn gdrive_connect(&mut self) {
+    /// `fresh`: remove a remote with a broken sign-in first ("Sign in
+    /// again").
+    fn gdrive_connect(&mut self, fresh: bool) {
         let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
             return;
         };
         self.gdrive.connecting = true;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.gdrive.cancel = Some(cancel.clone());
         let (out, remote) = (self.out.clone(), self.settings.gdrive.remote.clone());
         let client = (!self.gdrive.client_id.trim().is_empty()
             && !self.gdrive.client_secret.trim().is_empty())
@@ -186,8 +199,12 @@ impl App {
             .spawn(move || {
                 use gdrive::Runner;
                 let r = gdrive::RcloneRunner { exe };
+                let quick = std::time::Duration::from_secs(20);
+                if fresh {
+                    let _ = r.run(&gdrive::delete_args(&remote), &[], true, quick);
+                }
                 let res = r
-                    .run(
+                    .run_cancellable(
                         &gdrive::connect_args(
                             &remote,
                             client.as_ref().map(|(i, s)| (i.as_str(), s.as_str())),
@@ -195,6 +212,7 @@ impl App {
                         &[],
                         true,
                         std::time::Duration::from_secs(600),
+                        &cancel,
                     )
                     .and_then(|o| {
                         if o.ok {
@@ -205,22 +223,78 @@ impl App {
                             Err(o.stderr.lines().last().unwrap_or("failed").to_string())
                         }
                     });
+                // A failed or cancelled sign-in can leave the remote behind
+                // without a token: remove it, so it never shows as connected.
+                if res.is_err() {
+                    let _ = r.run(&gdrive::delete_args(&remote), &[], true, quick);
+                }
                 out.send(Msg::GDriveConnected(res));
             });
     }
 
     pub(super) fn on_gdrive_connected(&mut self, res: Result<(), String>) {
         self.gdrive.connecting = false;
+        self.gdrive.cancel = None;
         match res {
-            Ok(()) => {
-                self.toast(ToastKind::Info, "Google account connected");
-                self.gdrive_detect(false);
-            }
+            Ok(()) => self.toast(ToastKind::Info, "Google account connected"),
+            Err(e) if e == gdrive::CANCELLED => self.toast(ToastKind::Info, "Sign-in cancelled"),
             Err(e) => self.toast(
                 ToastKind::Error,
                 format!("Google sign-in did not finish: {e}"),
             ),
         }
+        // Check again either way (the status follows what rclone has).
+        self.gdrive_detect(false);
+    }
+
+    /// Sign out: unmount, then remove the remote (and with it rclone's
+    /// saved sign-in). Files in Google Drive stay where they are.
+    fn gdrive_signout(&mut self) {
+        let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
+            return;
+        };
+        self.gdrive_unmount();
+        self.gdrive.signing_out = true;
+        self.gdrive.confirm_signout = false;
+        let (out, remote) = (self.out.clone(), self.settings.gdrive.remote.clone());
+        let _ = std::thread::Builder::new()
+            .name("gdrive-signout".into())
+            .spawn(move || {
+                use gdrive::Runner;
+                let r = gdrive::RcloneRunner { exe };
+                // Give the unmount a moment to let go of the remote.
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                let res = r
+                    .run(
+                        &gdrive::delete_args(&remote),
+                        &[],
+                        true,
+                        std::time::Duration::from_secs(20),
+                    )
+                    .and_then(|o| {
+                        if o.ok {
+                            Ok(())
+                        } else {
+                            Err(o.stderr.lines().last().unwrap_or("failed").to_string())
+                        }
+                    });
+                out.send(Msg::GDriveSignedOut(res));
+            });
+    }
+
+    pub(super) fn on_gdrive_signed_out(&mut self, res: Result<(), String>) {
+        self.gdrive.signing_out = false;
+        match res {
+            Ok(()) => {
+                self.gdrive.status = None;
+                self.gdrive.quota = None;
+                self.settings.gdrive.configured = false;
+                self.settings_dirty = true;
+                self.toast(ToastKind::Info, "Signed out of Google Drive");
+            }
+            Err(e) => self.toast(ToastKind::Error, format!("Could not sign out: {e}")),
+        }
+        self.gdrive_detect(false);
     }
 
     /// The Google Drive section of the Settings window.
@@ -324,18 +398,78 @@ impl App {
             });
         }
 
+        let broken = d.remote_ok && d.signed_in == Some(false);
         step(
             ui,
-            d.remote_ok,
-            if d.remote_ok {
-                format!(
+            d.remote_ok && !broken,
+            match (d.remote_ok, d.signed_in) {
+                (false, _) => "3. Connect your Google account".into(),
+                (true, Some(false)) => "3. Google sign-in didn't finish".into(),
+                (true, Some(true)) => format!(
                     "3. Google account connected (rclone remote \"{}\")",
                     self.settings.gdrive.remote
-                )
-            } else {
-                "3. Connect your Google account".into()
+                ),
+                (true, None) => format!(
+                    "3. Google account set up (rclone remote \"{}\"); couldn't reach Google to check it",
+                    self.settings.gdrive.remote
+                ),
             },
         );
+        if broken {
+            ui.indent("gd-broken", |ui| {
+                ui.weak(
+                    "rclone has the remote, but Google doesn't accept its sign-in (the browser \
+                     step failed or was closed, or the sign-in expired).",
+                );
+                ui.horizontal(|ui| {
+                    if self.gdrive.connecting {
+                        ui.spinner();
+                        ui.label("Finish signing in on the Google page in your browser…");
+                        if ui.button("Cancel").clicked()
+                            && let Some(c) = &self.gdrive.cancel
+                        {
+                            c.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    } else {
+                        if ui.button("Sign in again…").clicked() {
+                            self.gdrive_connect(true);
+                        }
+                        if ui
+                            .add_enabled(!self.gdrive.signing_out, egui::Button::new("Remove"))
+                            .on_hover_text("Delete the half-made rclone remote")
+                            .clicked()
+                        {
+                            self.gdrive_signout();
+                        }
+                    }
+                });
+            });
+        } else if d.remote_ok {
+            ui.indent("gd-signout", |ui| {
+                if self.gdrive.signing_out {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Signing out…");
+                    });
+                } else if self.gdrive.confirm_signout {
+                    ui.label(format!(
+                        "Sign out? Swift unmounts the drive and removes rclone's remote \"{}\" \
+                         with its saved sign-in on this PC. Your files stay in Google Drive.",
+                        self.settings.gdrive.remote
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button("Sign out").clicked() {
+                            self.gdrive_signout();
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.gdrive.confirm_signout = false;
+                        }
+                    });
+                } else if ui.button("Sign out…").clicked() {
+                    self.gdrive.confirm_signout = true;
+                }
+            });
+        }
         if !d.remote_ok {
             ui.indent("gd-connect", |ui| {
                 ui.horizontal(|ui| {
@@ -354,6 +488,14 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label("Finish signing in on the Google page in your browser…");
+                        if ui
+                            .button("Cancel")
+                            .on_hover_text("Stop waiting for Google and undo the half-made remote")
+                            .clicked()
+                            && let Some(c) = &self.gdrive.cancel
+                        {
+                            c.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
                     });
                 } else if ui
                     .add_enabled(
@@ -362,7 +504,7 @@ impl App {
                     )
                     .clicked()
                 {
-                    self.gdrive_connect();
+                    self.gdrive_connect(false);
                 }
                 egui::CollapsingHeader::new("Google says \"rate limit\" or \"Access blocked\"?")
                     .id_salt("gd-own-client")

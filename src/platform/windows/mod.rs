@@ -11,6 +11,7 @@ pub mod preview_host;
 pub mod props;
 pub mod search_index;
 pub mod shell;
+pub mod titlebar;
 
 use super::{DriveInfo, DriveKind};
 use crate::model::flags;

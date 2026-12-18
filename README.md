@@ -437,6 +437,14 @@ Open Settings (the gear button), then go to *Google Drive*:
    runs `rclone config create gdrive drive scope=drive`. rclone opens
    Google's own sign-in page in your browser, and the token is stored in
    rclone's own config file. Swift discards that command's output.
+   *Cancel* stops waiting for Google. If the sign-in fails or is cancelled,
+   Swift removes the half-made remote (`rclone config delete gdrive`), so it
+   never shows as connected. Swift also checks the sign-in with a read-only
+   `rclone about gdrive:`: a remote whose sign-in Google refuses shows
+   "Google sign-in didn't finish", with *Sign in again* and *Remove*.
+   *Sign out…* (after you confirm) unmounts and runs
+   `rclone config delete gdrive`, which removes rclone's saved sign-in on
+   this PC. Your files stay in Google Drive.
 3. **Mount.** Pick a drive letter (Windows, default `G:`) or a folder (Linux,
    default `~/GoogleDrive`), and a cache limit (default 2G). Then click
    *Mount*. Tick *Mount when Swift starts* if you like. *Command Swift runs*

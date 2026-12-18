@@ -76,13 +76,17 @@ pub struct Detect {
     pub fuse: bool,
     /// `<remote>:` exists in rclone's config.
     pub remote_ok: bool,
+    /// The remote's sign-in works (`rclone about` answered): Some(false)
+    /// when Google refused it (an unfinished or expired sign-in), None when
+    /// it couldn't be checked (offline).
+    pub signed_in: Option<bool>,
     /// Every remote in rclone's config (for "Other cloud drives").
     pub remotes: Vec<String>,
 }
 
 impl Detect {
     pub fn ready_to_mount(&self) -> bool {
-        self.rclone.is_some() && self.fuse && self.remote_ok
+        self.rclone.is_some() && self.fuse && self.remote_ok && self.signed_in != Some(false)
     }
 }
 
@@ -119,6 +123,9 @@ pub trait Runner: Send + Sync {
     fn spawn(&self, args: &[String], env: &[Env]) -> Result<Box<dyn Proc>, String>;
 }
 
+/// The error text of a run stopped by its Cancel button.
+pub const CANCELLED: &str = "cancelled";
+
 /// The real runner: the rclone binary at `exe`.
 pub struct RcloneRunner {
     pub exe: PathBuf,
@@ -142,6 +149,31 @@ impl Runner for RcloneRunner {
         env: &[Env],
         quiet: bool,
         timeout: Duration,
+    ) -> Result<RunOut, String> {
+        self.run_cancellable(
+            args,
+            env,
+            quiet,
+            timeout,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    }
+
+    fn spawn(&self, args: &[String], env: &[Env]) -> Result<Box<dyn Proc>, String> {
+        self.spawn_proc(args, env)
+    }
+}
+
+impl RcloneRunner {
+    /// `run` that stops (killing rclone) as soon as `cancel` turns true:
+    /// the sign-in's Cancel button.
+    pub fn run_cancellable(
+        &self,
+        args: &[String],
+        env: &[Env],
+        quiet: bool,
+        timeout: Duration,
+        cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<RunOut, String> {
         use std::io::Read;
         use std::process::{Command, Stdio};
@@ -178,6 +210,11 @@ impl Runner for RcloneRunner {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break s,
+                Ok(None) if cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(CANCELLED.into());
+                }
                 Ok(None) if t0.elapsed() > timeout => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -194,7 +231,7 @@ impl Runner for RcloneRunner {
         })
     }
 
-    fn spawn(&self, args: &[String], env: &[Env]) -> Result<Box<dyn Proc>, String> {
+    fn spawn_proc(&self, args: &[String], env: &[Env]) -> Result<Box<dyn Proc>, String> {
         use std::process::{Command, Stdio};
         let mut cmd = Command::new(&self.exe);
         cmd.args(args)
@@ -350,6 +387,15 @@ pub fn detect(
                 d.remotes = parse_remotes(&o.stdout);
             }
         }
+        // A remote can exist without a working sign-in (the browser step
+        // failed or was closed): ask Google, read-only.
+        if d.remote_ok {
+            d.signed_in = match r.run(&about_args(&s.remote), &[], false, Duration::from_secs(20)) {
+                Ok(o) if o.ok => Some(true),
+                Ok(o) if sign_in_refused(&o.stderr) => Some(false),
+                _ => None,
+            };
+        }
     }
     d
 }
@@ -502,6 +548,30 @@ pub fn connect_args(remote: &str, client: Option<(&str, &str)>) -> Vec<String> {
         a.push(format!("client_secret={}", secret.trim()));
     }
     a
+}
+
+/// Does rclone's error say the sign-in is missing or no longer valid (as
+/// opposed to being offline)?
+pub fn sign_in_refused(stderr: &str) -> bool {
+    let e = stderr.to_ascii_lowercase();
+    [
+        "token",
+        "oauth",
+        "invalid_grant",
+        "invalid_client",
+        "unauthorized",
+        "401",
+        "unauthenticated",
+        "reconnect",
+    ]
+    .iter()
+    .any(|k| e.contains(k))
+}
+
+/// Arguments that remove the remote, and with it rclone's saved sign-in
+/// (Sign out). Files in Google Drive are not touched.
+pub fn delete_args(remote: &str) -> Vec<String> {
+    vec!["config".into(), "delete".into(), remote.into()]
 }
 
 /// Commands the user can run to install the missing pieces. Shown, copied,
@@ -943,6 +1013,8 @@ mod tests {
         /// Shared "is the mount process alive" flag of the last spawn.
         alive: Arc<AtomicBool>,
         remotes: String,
+        /// Non-empty: `rclone about` fails with this error.
+        about_err: String,
     }
     struct MockProc(Arc<AtomicBool>);
     impl Proc for MockProc {
@@ -970,6 +1042,13 @@ mod tests {
             };
             if args.get(1).map(String::as_str) == Some("core/quit") {
                 self.alive.store(false, Ordering::SeqCst);
+            }
+            if args.first().map(String::as_str) == Some("about") && !self.about_err.is_empty() {
+                return Ok(RunOut {
+                    ok: false,
+                    stdout: String::new(),
+                    stderr: self.about_err.clone(),
+                });
             }
             Ok(RunOut {
                 ok: true,
@@ -1022,6 +1101,45 @@ mod tests {
         assert_eq!(d.rclone_version.as_deref(), Some("rclone v1.68.2"));
         assert!(d.remote_ok);
         assert!(d.rclone.is_some());
+        assert_eq!(d.signed_in, Some(true));
+    }
+
+    #[test]
+    fn unfinished_sign_in_is_not_connected() {
+        // The remote exists, but Google refuses it (no token).
+        let m = Mock {
+            remotes: "gdrive:\n".into(),
+            about_err: "Failed to about: couldn't fetch token: empty token found - please run rclone config reconnect".into(),
+            ..Default::default()
+        };
+        let d = detect(&settings(), &[], Some(&m));
+        assert!(d.remote_ok);
+        assert_eq!(d.signed_in, Some(false));
+        assert!(
+            !d.ready_to_mount(),
+            "never mount a remote without a sign-in"
+        );
+        // Offline is "can't tell", not "signed out".
+        let m = Mock {
+            remotes: "gdrive:\n".into(),
+            about_err: "dial tcp: lookup www.googleapis.com: no such host".into(),
+            ..Default::default()
+        };
+        assert_eq!(detect(&settings(), &[], Some(&m)).signed_in, None);
+        // No remote: nothing to check.
+        let m = Mock::default();
+        let d = detect(&settings(), &[], Some(&m));
+        assert!(!d.remote_ok && d.signed_in.is_none());
+        assert!(!m.calls.lock().unwrap().iter().any(|c| c[0] == "about"));
+    }
+
+    #[test]
+    fn sign_out_deletes_only_the_remote() {
+        assert_eq!(delete_args("gdrive"), ["config", "delete", "gdrive"]);
+        assert!(sign_in_refused(
+            "oauth2: cannot fetch token: 400 invalid_grant"
+        ));
+        assert!(!sign_in_refused("context deadline exceeded"));
     }
 
     #[test]
