@@ -299,47 +299,47 @@ mod release {
         crate::platform::which("curl", &extra)
     }
 
-    /// Text value of `"key": "..."` (first occurrence after `from`).
-    pub fn json_str(json: &str, key: &str, from: usize) -> Option<(String, usize)> {
-        let pat = format!("\"{key}\"");
-        let at = from + json.get(from..)?.find(&pat)?;
-        let rest = &json[at + pat.len()..];
-        let colon = rest.find(':')?;
-        let after = rest[colon + 1..].trim_start();
-        let body = after.strip_prefix('"')?;
-        let mut out = String::new();
-        let mut chars = body.char_indices();
-        while let Some((i, c)) = chars.next() {
-            match c {
-                '"' => {
-                    let end = json.len() - body.len() + i;
-                    return Some((out, end));
-                }
-                '\\' => match chars.next().map(|(_, c)| c) {
-                    Some('n') => out.push('\n'),
-                    Some('t') => out.push('\t'),
-                    Some(c) => out.push(c),
-                    None => return None,
-                },
-                c => out.push(c),
-            }
-        }
-        None
+    /// What the recent releases offer this platform.
+    #[derive(Debug, PartialEq)]
+    pub struct Picked {
+        /// Newest release that has this platform's file uploaded: (tag, URL).
+        pub ready: Option<(String, String)>,
+        /// Newest release at all (its files may still be building).
+        pub newest: Option<String>,
     }
 
-    /// (tag, download URL for this platform) of the latest release.
-    pub fn parse_latest(json: &str) -> Option<(String, Option<String>)> {
-        let (tag, _) = json_str(json, "tag_name", 0)?;
-        let mut url = None;
-        let mut from = 0;
-        while let Some((u, end)) = json_str(json, "browser_download_url", from) {
-            if u.ends_with(asset_name()) {
-                url = Some(u);
-                break;
+    /// Picks from GitHub's release list (newest first, drafts and
+    /// pre-releases skipped). A release whose build is still running has no
+    /// files yet: the one before it is offered instead.
+    pub fn pick(json: &str) -> Option<Picked> {
+        let v: serde_json::Value = serde_json::from_str(json).ok()?;
+        let mut out = Picked {
+            ready: None,
+            newest: None,
+        };
+        for r in v.as_array()? {
+            if r["draft"].as_bool() == Some(true) || r["prerelease"].as_bool() == Some(true) {
+                continue;
             }
-            from = end;
+            let Some(tag) = r["tag_name"].as_str() else {
+                continue;
+            };
+            if out.newest.as_deref().is_none_or(|n| newer(tag, n)) {
+                out.newest = Some(tag.to_string());
+            }
+            let url = r["assets"].as_array().and_then(|a| {
+                a.iter()
+                    .filter(|x| x["state"].as_str().is_none_or(|s| s == "uploaded"))
+                    .filter_map(|x| x["browser_download_url"].as_str())
+                    .find(|u| u.ends_with(asset_name()))
+            });
+            if let Some(u) = url
+                && out.ready.as_ref().is_none_or(|(t, _)| newer(tag, t))
+            {
+                out.ready = Some((tag.to_string(), u.to_string()));
+            }
         }
-        Some((tag, url))
+        Some(out)
     }
 
     /// "v0.10.1" > "0.9.3"?
@@ -353,10 +353,10 @@ mod release {
         parse(tag) > parse(current)
     }
 
-    fn latest() -> Result<(String, Option<String>), String> {
+    fn latest() -> Result<Picked, String> {
         let curl = curl().ok_or("curl was not found, so Swift can't check for updates.")?;
         let url = format!(
-            "https://api.github.com/repos/{}/releases/latest",
+            "https://api.github.com/repos/{}/releases?per_page=10",
             super::REPO
         );
         let dir = std::env::temp_dir();
@@ -377,7 +377,7 @@ mod release {
         let text = String::from_utf8_lossy(&out.stdout);
         let (body, code) = text.rsplit_once('\n').unwrap_or((&text, ""));
         match code.trim() {
-            "200" => parse_latest(body).ok_or_else(|| "GitHub's answer could not be read.".into()),
+            "200" => pick(body).ok_or_else(|| "GitHub's answer could not be read.".into()),
             "404" => Err("There is no release on GitHub yet.".into()),
             "403" | "429" => Err("GitHub is rate-limiting update checks. Try again later.".into()),
             _ if !out.status.success() => Err(format!(
@@ -389,10 +389,17 @@ mod release {
     }
 
     pub fn check() -> State {
+        let current = env!("CARGO_PKG_VERSION");
         match latest() {
-            Ok((tag, Some(_))) if newer(&tag, env!("CARGO_PKG_VERSION")) => {
-                State::Available(vec![format!("Swift {tag}")])
-            }
+            Ok(Picked {
+                ready: Some((tag, _)),
+                ..
+            }) if newer(&tag, current) => State::Available(vec![format!("Swift {tag}")]),
+            Ok(Picked {
+                newest: Some(tag), ..
+            }) if newer(&tag, current) => State::Failed(format!(
+                "Swift {tag} is still being built on GitHub. Check again in a few minutes."
+            )),
             Ok(_) => State::UpToDate,
             Err(e) => State::Failed(e),
         }
@@ -416,9 +423,9 @@ mod release {
 
     pub fn update(progress: &dyn Fn(String)) -> State {
         let (tag, url) = match latest() {
-            Ok((tag, Some(url))) => (tag, url),
-            Ok((tag, None)) => {
-                return State::Failed(format!("Release {tag} has no {} file.", asset_name()));
+            Ok(Picked { ready: Some(r), .. }) => r,
+            Ok(_) => {
+                return State::Failed(format!("No release has a {} file yet.", asset_name()));
             }
             Err(e) => return State::Failed(e),
         };
@@ -474,21 +481,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_json() {
-        let j = r#"{"url":"x","tag_name":"v0.3.0","name":"Swift 0.3.0","assets":[
-            {"name":"swift-linux-x86_64","browser_download_url":"https://github.com/o/r/releases/download/v0.3.0/swift-linux-x86_64"},
-            {"name":"swift-windows-x86_64.exe","browser_download_url":"https://github.com/o/r/releases/download/v0.3.0/swift-windows-x86_64.exe"}]}"#;
-        let (tag, url) = release::parse_latest(j).unwrap();
-        assert_eq!(tag, "v0.3.0");
-        assert!(url.unwrap().ends_with(release::asset_name()));
-        assert_eq!(
-            release::json_str(r#"{"a": "x\"y\\z"}"#, "a", 0).map(|v| v.0),
-            Some(r#"x"y\z"#.to_string())
+    fn release_still_building_falls_back() {
+        let a = release::asset_name();
+        let j = format!(
+            r#"[{{"tag_name":"v0.8.4","draft":false,"prerelease":false,"assets":[]}},
+               {{"tag_name":"v0.8.3","draft":false,"prerelease":false,"assets":[
+                 {{"state":"uploaded","browser_download_url":"https://x/v0.8.3/{a}"}}]}},
+               {{"tag_name":"v0.9.0","draft":true,"assets":[]}}]"#
         );
-        assert_eq!(
-            release::parse_latest(r#"{"tag_name":"v1","assets":[]}"#),
-            Some(("v1".into(), None))
-        );
+        let p = release::pick(&j).unwrap();
+        assert_eq!(p.newest.as_deref(), Some("v0.8.4"));
+        assert_eq!(p.ready.as_ref().map(|r| r.0.as_str()), Some("v0.8.3"));
+        assert!(release::pick("[]").unwrap().ready.is_none());
     }
 
     #[test]
