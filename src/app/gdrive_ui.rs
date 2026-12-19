@@ -167,6 +167,7 @@ impl App {
     pub(super) fn on_gdrive_event(&mut self, e: gdrive::Event) {
         match e {
             gdrive::Event::Status(s) => self.gdrive.status = Some(s),
+            gdrive::Event::Detail(_) => {}
             gdrive::Event::Quota { total, free } => {
                 self.gdrive.quota_busy = false;
                 if total > 0 {

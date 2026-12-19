@@ -33,6 +33,10 @@ pub struct Remotes {
     /// Drive letter each account got (Windows), kept for the session so
     /// it never drifts to another letter while mounted.
     letters: HashMap<String, char>,
+    /// rclone's latest mount error per account.
+    detail: HashMap<String, String>,
+    /// "Test account" results per account (None while running).
+    tests: std::sync::Arc<std::sync::Mutex<HashMap<String, Option<String>>>>,
 }
 
 /// Providers offered for one-click connect (rclone backend type). Each
@@ -168,6 +172,83 @@ impl App {
         }
     }
 
+    /// "Test account": a read-only listing of the account's top folders.
+    fn remote_test(&mut self, name: &str) {
+        let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
+            return;
+        };
+        if let Ok(mut t) = self.remotes.tests.lock() {
+            t.insert(name.to_string(), None);
+        }
+        let (tests, name, ctx) = (
+            self.remotes.tests.clone(),
+            name.to_string(),
+            self.ctx.clone(),
+        );
+        let _ = std::thread::Builder::new()
+            .name("remote-test".into())
+            .spawn(move || {
+                use gdrive::Runner;
+                let r = gdrive::RcloneRunner { exe };
+                let args: Vec<String> = vec![
+                    "lsd".into(),
+                    format!("{name}:"),
+                    "--max-depth".into(),
+                    "1".into(),
+                ];
+                let msg = match r.run(&args, &[], false, std::time::Duration::from_secs(45)) {
+                    Ok(o) if o.ok => {
+                        let n = o.stdout.lines().filter(|l| !l.trim().is_empty()).count();
+                        format!(
+                            "The account works ({n} folders at the top). If it still won't \
+                             mount, it's the mount: try it in a terminal."
+                        )
+                    }
+                    Ok(o) => format!(
+                        "The account doesn't answer: {}",
+                        o.stderr.lines().last().unwrap_or("unknown error")
+                    ),
+                    Err(e) => format!("The account doesn't answer: {e}"),
+                };
+                if let Ok(mut t) = tests.lock() {
+                    t.insert(name, Some(msg));
+                }
+                ctx.request_repaint();
+            });
+    }
+
+    /// Runs the mount in a visible terminal with rclone's messages shown
+    /// (after unmounting Swift's own), so the real error can be read.
+    fn remote_try_in_terminal(&mut self, name: &str, idx: usize) {
+        let Some(exe) = self.gdrive.detect.as_ref().and_then(|d| d.rclone.clone()) else {
+            return;
+        };
+        self.remote_unmount(name);
+        let s = self.remote_settings(name, idx);
+        let target = gdrive::mount_target(&s);
+        let mut cmd = format!(
+            "\"{}\" mount {name}: \"{}\" --vfs-cache-mode full -v",
+            exe.display(),
+            target.display()
+        );
+        if cfg!(windows) {
+            cmd.push_str(" --network-mode");
+        }
+        match gdrive::run_in_terminal(&cmd) {
+            Ok(()) => self.toast(
+                ToastKind::Info,
+                "rclone is mounting in the new window. Read its messages; close the window to stop it.",
+            ),
+            Err(_) => {
+                self.ctx.copy_text(cmd);
+                self.toast(
+                    ToastKind::Info,
+                    "Mount command copied: paste it in a terminal to see rclone's messages",
+                );
+            }
+        }
+    }
+
     /// Swift's mounted rclone drives: (mount path, remote name).
     pub(super) fn rclone_mounts(&self) -> Vec<(PathBuf, String)> {
         let mut v = Vec::new();
@@ -253,6 +334,9 @@ impl App {
                 format!("{name}: {text}"),
             ),
             gdrive::Event::Quota { .. } => {}
+            gdrive::Event::Detail(d) => {
+                self.remotes.detail.insert(name, d);
+            }
         }
     }
 
@@ -579,6 +663,8 @@ impl App {
         let mut mount = None;
         let mut unmount = None;
         let mut remove = None;
+        let mut test_req: Option<String> = None;
+        let mut term_req: Option<(String, usize)> = None;
         for (i, name) in others.iter().enumerate() {
             let status = self
                 .remotes
@@ -647,6 +733,62 @@ impl App {
                     self.remotes.confirm_remove = Some(name.clone());
                 }
             });
+            if !matches!(status, Status::Mounted(_)) {
+                // Troubleshooting for an account that isn't mounted.
+                ui.indent(("rtrouble", name.as_str()), |ui| {
+                    let pal = super::theme::pal(ui);
+                    if let Some(d) = self.remotes.detail.get(name).filter(|d| !d.is_empty()) {
+                        ui.label(
+                            RichText::new(format!("rclone says: {d}"))
+                                .small()
+                                .color(egui::Color32::from_rgb(0xDC, 0x26, 0x26)),
+                        );
+                    }
+                    let result = self
+                        .remotes
+                        .tests
+                        .lock()
+                        .ok()
+                        .and_then(|t| t.get(name).cloned());
+                    ui.horizontal_wrapped(|ui| {
+                        let running = matches!(result, Some(None));
+                        if ui
+                            .add_enabled(!running, egui::Button::new("Test account").small())
+                            .on_hover_text(
+                                "Lists the top folders of the account (read only), to tell a \
+                                 sign-in problem apart from a mount problem",
+                            )
+                            .clicked()
+                        {
+                            test_req = Some(name.clone());
+                        }
+                        let term_label = if cfg!(windows) {
+                            "Try in a terminal"
+                        } else {
+                            "Copy mount command"
+                        };
+                        if ui
+                            .small_button(term_label)
+                            .on_hover_text(
+                                "Unmounts here, then runs the same mount in a visible window \
+                                 with rclone's full messages, so you can see what goes wrong",
+                            )
+                            .clicked()
+                        {
+                            term_req = Some((name.clone(), i));
+                        }
+                        match &result {
+                            Some(None) => {
+                                ui.spinner();
+                            }
+                            Some(Some(r)) => {
+                                ui.label(RichText::new(r).small().color(pal.text2));
+                            }
+                            None => {}
+                        }
+                    });
+                });
+            }
         }
         if others.is_empty() {
             ui.label(RichText::new("No other remotes yet.").small());
@@ -701,6 +843,12 @@ impl App {
         }
         if let Some(n) = unmount {
             self.remote_unmount(&n);
+        }
+        if let Some(n) = test_req {
+            self.remote_test(&n);
+        }
+        if let Some((n, i)) = term_req {
+            self.remote_try_in_terminal(&n, i);
         }
         if let Some(n) = remove {
             self.remotes.confirm_remove = None;

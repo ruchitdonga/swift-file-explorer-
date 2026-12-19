@@ -909,6 +909,8 @@ pub enum Event {
         total: u64,
         free: u64,
     },
+    /// rclone's latest error line while mounting (empty: none).
+    Detail(String),
 }
 
 /// `rclone about <remote>: --json`: read-only, prints only storage numbers.
@@ -947,6 +949,8 @@ pub struct Manager {
     pub rc: RcAuth,
     /// When the last spawn happened (the drive takes a moment to appear).
     pub started: Option<Instant>,
+    /// Last rclone error line sent to the UI.
+    pub detail: String,
 }
 
 impl Default for Manager {
@@ -960,6 +964,7 @@ impl Default for Manager {
             status: Status::Unmounted,
             rc: RcAuth::random(),
             started: None,
+            detail: String::new(),
         }
     }
 }
@@ -1100,6 +1105,13 @@ impl Manager {
             return out;
         }
         let alive = self.proc.as_mut().is_some_and(|p| p.alive());
+        // Show rclone's latest error as soon as it prints one.
+        if let Some(e) = self.proc.as_ref().and_then(|p| p.last_error())
+            && e != self.detail
+        {
+            self.detail = e.clone();
+            out.push(Event::Detail(e));
+        }
         let target = self.settings.as_ref().map(mount_target);
         if alive && mounted {
             if self.attempt > 0 {
@@ -1109,6 +1121,10 @@ impl Manager {
                 });
             }
             self.attempt = 0;
+            if !self.detail.is_empty() {
+                self.detail.clear();
+                out.push(Event::Detail(String::new()));
+            }
             if let Some(t) = target {
                 self.set(Status::Mounted(t), &mut out);
             }
