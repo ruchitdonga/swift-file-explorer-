@@ -1053,6 +1053,21 @@ impl App {
             DropMode::Auto => "Moving",
         };
         let title = format!("{verb} {} to {}", plural(paths.len()), file_name(&dest));
+        // Onto one of Swift's rclone drives: upload straight to the account
+        // (writing through the mounted drive can crawl at a few KB/s).
+        if let Some((exe, remote_dir)) = self.direct_upload_target(&paths, &dest) {
+            let mv = mode == DropMode::Move;
+            let title = format!(
+                "{} {} to {}",
+                if mv { "Moving" } else { "Uploading" },
+                plural(paths.len()),
+                file_name(&dest)
+            );
+            self.spawn_op(title, JMode::Record, After::Select, move |p, c, ask| {
+                upload_direct(&exe, &remote_dir, &paths, &dest, mv, p, c, ask)
+            });
+            return;
+        }
         self.spawn_op(title, JMode::Record, After::Select, move |p, c, ask| {
             let kind = match mode {
                 DropMode::Copy => OpKind::Copy,
@@ -2419,16 +2434,21 @@ impl App {
                 } else if scanning {
                     "counting files…".to_string()
                 } else if total > 0 {
-                    let (speed, eta) = h.speed_eta();
                     let mut s = format!(
-                        "{:.0}% · {} of {} · {}/s",
+                        "{:.0}% · {} of {}",
                         h.fraction() * 100.0,
                         crate::util::fmt_size(done),
                         crate::util::fmt_size(total),
-                        crate::util::fmt_size(speed as u64)
                     );
-                    if let Some(e) = eta {
-                        s.push_str(&format!(" · {} left", fmt_eta(e)));
+                    match h.speed_eta() {
+                        Some((speed, eta)) => {
+                            s.push_str(&format!(" · {}/s", crate::util::fmt_size(speed as u64)));
+                            if let Some(e) = eta {
+                                s.push_str(&format!(" · {} left", fmt_eta(e)));
+                            }
+                        }
+                        None if !paused => s.push_str(" · working out the time left…"),
+                        None => {}
                     }
                     if paused {
                         s.push_str(" · paused");
@@ -2443,7 +2463,9 @@ impl App {
                         h.cancel.cancel();
                         pr.paused.store(false, Ordering::Relaxed);
                     }
-                    if ui.button(if paused { "Resume" } else { "Pause" }).clicked() {
+                    if !pr.no_pause.load(Ordering::Relaxed)
+                        && ui.button(if paused { "Resume" } else { "Pause" }).clicked()
+                    {
                         pr.paused.store(!paused, Ordering::Relaxed);
                     }
                     ui.label(
@@ -2501,15 +2523,123 @@ pub(super) fn renaming_in(ops: &mut OpsState, pane: &Pane) -> Option<u32> {
     Some(r.idx)
 }
 
-/// "1:05" / "1:02:03" / "4 s".
+/// Total size of a file or folder (links not followed). Never fails.
+fn tree_size(p: &Path) -> u64 {
+    let Ok(md) = p.symlink_metadata() else {
+        return 0;
+    };
+    if !md.is_dir() {
+        return md.len();
+    }
+    let mut total = 0;
+    let mut stack = vec![p.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(e.path()),
+                Ok(t) if t.is_file() => total += e.metadata().map_or(0, |m| m.len()),
+                _ => {}
+            }
+        }
+    }
+    total
+}
+
+/// Uploads local items straight into a Swift rclone drive with `rclone
+/// copyto/moveto`. An item whose name already exists there goes through
+/// the normal copy instead, which asks before replacing anything.
+#[allow(clippy::too_many_arguments)]
+fn upload_direct(
+    exe: &Path,
+    remote_dir: &str,
+    paths: &[PathBuf],
+    dest: &Path,
+    mv: bool,
+    p: &ops::Progress,
+    c: &crate::jobs::Cancel,
+    ask: &ops::Asker,
+) -> ops::OpResult {
+    let mut res = ops::OpResult::default();
+    p.no_pause.store(true, Ordering::Relaxed);
+    p.scanning.store(true, Ordering::Relaxed);
+    let sizes: Vec<u64> = paths.iter().map(|s| tree_size(s)).collect();
+    p.total_bytes.store(sizes.iter().sum(), Ordering::Relaxed);
+    p.total_files.store(paths.len() as u64, Ordering::Relaxed);
+    p.scanning.store(false, Ordering::Relaxed);
+    let mut fallback = Vec::new();
+    let mut base = 0u64;
+    for (src, size) in paths.iter().zip(sizes) {
+        let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let target = dest.join(&name);
+        if target.symlink_metadata().is_ok() {
+            p.total_bytes.fetch_sub(size, Ordering::Relaxed);
+            fallback.push(src.clone());
+            continue;
+        }
+        if let Ok(mut cur) = p.current.lock() {
+            *cur = name.clone();
+        }
+        let args = crate::gdrive::upload_args(src, src.is_dir(), remote_dir, &name, mv);
+        let r = crate::gdrive::run_upload(
+            exe,
+            &args,
+            |done, _| p.done_bytes.store(base + done.min(size), Ordering::Relaxed),
+            || c.is_cancelled(),
+        );
+        match r {
+            Ok(()) => {
+                base += size;
+                p.done_bytes.store(base, Ordering::Relaxed);
+                p.done_files.fetch_add(1, Ordering::Relaxed);
+                res.created.push(target);
+                if mv && let Some(parent) = src.parent() {
+                    res.changed.push(parent.to_path_buf());
+                }
+            }
+            Err(e) if e == crate::gdrive::CANCELLED => {
+                res.cancelled = true;
+                break;
+            }
+            Err(e) => res.errors.push(format!("Uploading {name} failed: {e}")),
+        }
+    }
+    res.changed.push(dest.to_path_buf());
+    if !fallback.is_empty() && !res.cancelled {
+        p.no_pause.store(false, Ordering::Relaxed);
+        let kind = if mv { OpKind::Move } else { OpKind::Copy };
+        let r = ops::run_transfer(kind, &fallback, dest, p, c, ask, &OsTrash);
+        res.errors.extend(r.errors);
+        res.changed.extend(r.changed);
+        res.created.extend(r.created);
+        res.cancelled |= r.cancelled;
+        res.undo = r.undo;
+    }
+    res
+}
+
+/// Time left in words, rounded like Explorer: "4 s", "3 min 20 s",
+/// "12 min", "3 h 20 min", "2 days 4 h", "more than a month".
 pub fn fmt_eta(secs: f64) -> String {
     let s = secs.round().max(0.0) as u64;
+    let (m, h, d) = (s / 60, s / 3600, s / 86400);
     if s < 60 {
         format!("{s} s")
+    } else if s < 600 {
+        format!("{m} min {} s", s % 60)
     } else if s < 3600 {
-        format!("{}:{:02}", s / 60, s % 60)
+        format!("{m} min")
+    } else if s < 86400 {
+        format!("{h} h {} min", m % 60)
+    } else if d < 31 {
+        let unit = if d == 1 { "day" } else { "days" };
+        format!("{d} {unit} {} h", h % 24)
     } else {
-        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        "more than a month".to_string()
     }
 }
 
@@ -2581,7 +2711,11 @@ mod tests {
     #[test]
     fn eta_format() {
         assert_eq!(fmt_eta(4.2), "4 s");
-        assert_eq!(fmt_eta(65.0), "1:05");
-        assert_eq!(fmt_eta(3723.0), "1:02:03");
+        assert_eq!(fmt_eta(65.0), "1 min 5 s");
+        assert_eq!(fmt_eta(1500.0), "25 min");
+        assert_eq!(fmt_eta(3723.0), "1 h 2 min");
+        assert_eq!(fmt_eta(883_246.0), "10 days 5 h");
+        assert_eq!(fmt_eta(90_000.0), "1 day 1 h");
+        assert_eq!(fmt_eta(9e6), "more than a month");
     }
 }

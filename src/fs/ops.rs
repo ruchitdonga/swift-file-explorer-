@@ -413,6 +413,8 @@ pub struct Progress {
     pub done_files: AtomicU64,
     pub scanning: AtomicBool,
     pub paused: AtomicBool,
+    /// rclone is uploading it: Pause can't stop that midway.
+    pub no_pause: AtomicBool,
     pub current: Mutex<String>,
 }
 
@@ -1152,6 +1154,55 @@ pub fn create_new(dir: &Path, folder: bool) -> Result<(PathBuf, Undo), String> {
 
 // ---------------------------------------------------------------- running ops
 
+/// Transfer speed over the last few seconds of real copying (not since
+/// the start: counting files, waiting in the queue and pauses would drag
+/// the average down and make the time left absurd). Smoothed so the
+/// number doesn't jump around.
+#[derive(Default)]
+pub struct Rate {
+    samples: std::collections::VecDeque<(f64, u64)>,
+    smooth: Option<f64>,
+}
+
+impl Rate {
+    /// Window the speed is measured over, in seconds.
+    const WINDOW: f64 = 10.0;
+
+    /// Feeds (seconds since start, bytes done). Returns bytes/s once there
+    /// are 1.5 s of active copying to measure; `None` before that or while
+    /// not copying (counting, queued, paused).
+    pub fn sample(&mut self, t: f64, done: u64, active: bool) -> Option<f64> {
+        if !active {
+            self.samples.clear();
+            self.smooth = None;
+            return None;
+        }
+        if self.samples.back().is_none_or(|(lt, _)| t - lt >= 0.2) {
+            self.samples.push_back((t, done));
+        }
+        while self.samples.len() > 2
+            && self
+                .samples
+                .front()
+                .is_some_and(|(ft, _)| t - ft > Self::WINDOW)
+        {
+            self.samples.pop_front();
+        }
+        let (&(t0, b0), &(t1, b1)) = (self.samples.front()?, self.samples.back()?);
+        let span = t1 - t0;
+        if span < 1.5 {
+            return self.smooth;
+        }
+        let now = b1.saturating_sub(b0) as f64 / span;
+        let s = match self.smooth {
+            Some(prev) => prev * 0.8 + now * 0.2,
+            None => now,
+        };
+        self.smooth = Some(s);
+        Some(s)
+    }
+}
+
 /// A running operation, shown in the progress panel.
 pub struct OpHandle {
     pub id: u64,
@@ -1159,6 +1210,7 @@ pub struct OpHandle {
     pub progress: Arc<Progress>,
     pub cancel: Cancel,
     pub started: Instant,
+    rate: Mutex<Rate>,
 }
 
 impl OpHandle {
@@ -1169,17 +1221,23 @@ impl OpHandle {
             progress: Arc::default(),
             cancel: Cancel::new(),
             started: Instant::now(),
+            rate: Mutex::default(),
         }
     }
 
-    /// (bytes/s, eta seconds)
-    pub fn speed_eta(&self) -> (f64, Option<f64>) {
-        let done = self.progress.done_bytes.load(Ordering::Relaxed) as f64;
-        let total = self.progress.total_bytes.load(Ordering::Relaxed) as f64;
-        let secs = self.started.elapsed().as_secs_f64().max(0.001);
-        let speed = done / secs;
-        let eta = (speed > 1.0 && total > done).then(|| (total - done) / speed);
-        (speed, eta)
+    /// Recent bytes/s and seconds left; `None` while it can't be measured
+    /// yet (just started, counting, queued or paused).
+    pub fn speed_eta(&self) -> Option<(f64, Option<f64>)> {
+        let p = &self.progress;
+        let done = p.done_bytes.load(Ordering::Relaxed);
+        let total = p.total_bytes.load(Ordering::Relaxed);
+        let active = !p.queued.load(Ordering::Relaxed)
+            && !p.scanning.load(Ordering::Relaxed)
+            && !p.paused.load(Ordering::Relaxed);
+        let t = self.started.elapsed().as_secs_f64();
+        let speed = self.rate.lock().ok()?.sample(t, done, active)?;
+        let eta = (speed > 1.0 && total > done).then(|| (total - done) as f64 / speed);
+        Some((speed, eta))
     }
 
     pub fn fraction(&self) -> f32 {
@@ -1538,5 +1596,22 @@ pub mod tests {
         assert!(validate_name("  ").is_err());
         #[cfg(windows)]
         assert!(validate_name("CON.txt").is_err());
+    }
+
+    #[test]
+    fn rate_ignores_waiting_and_uses_recent_speed() {
+        let mut r = Rate::default();
+        // Queued for a minute: nothing measured.
+        assert_eq!(r.sample(60.0, 0, false), None);
+        // Then 10 MB/s.
+        let mut last = None;
+        for i in 0..=30 {
+            let t = 60.0 + i as f64 * 0.25;
+            last = r.sample(t, (i as u64) * 2_500_000, true);
+        }
+        let v = last.unwrap();
+        assert!((v - 10_000_000.0).abs() < 100_000.0, "{v}");
+        // Pausing resets it.
+        assert_eq!(r.sample(70.0, 75_000_000, false), None);
     }
 }

@@ -203,6 +203,16 @@ cargo test
   sync through Windows' cloud files API, and WSL Linux distributions show
   up in the sidebar and This PC, and open right in Swift. Online-only files
   keep the cloud badge and are never downloaded by search.
+- **Fast uploads to cloud drives**: copying or moving files onto one of
+  Swift's rclone drives (Google Drive, OneDrive, Dropbox…) uploads them
+  straight to the account with rclone (`copyto`/`moveto`), at your full
+  upload speed, instead of writing through the mounted drive, which can
+  crawl at a few KB/s on Windows. The file appears on the drive within
+  about 15 seconds. A name that already exists there goes through the
+  normal copy, which asks before replacing anything.
+- **Honest time left**: the transfer speed is measured over the last few
+  seconds of real copying (not counting files, waiting in the queue or
+  pauses), and the time left reads "3 h 20 min" or "2 days 4 h".
 - **This PC and Network**, like File Explorer: *This PC* (sidebar) shows
   your folders, every drive and device with how full it is, and network
   locations. *Network* lists network drives and the computers and devices

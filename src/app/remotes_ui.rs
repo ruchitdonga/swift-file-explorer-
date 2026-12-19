@@ -7,6 +7,7 @@ use crate::gdrive::{self, Status};
 use crate::settings::GDriveSettings;
 use eframe::egui::{self, RichText, Ui};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub struct Remotes {
@@ -101,6 +102,48 @@ impl App {
             .filter(|r| **r != self.settings.gdrive.remote)
             .cloned()
             .collect()
+    }
+
+    /// Swift's mounted rclone drives: (mount path, remote name).
+    pub(super) fn rclone_mounts(&self) -> Vec<(PathBuf, String)> {
+        let mut v = Vec::new();
+        if let Some(gdrive::Status::Mounted(p)) = &self.gdrive.status {
+            v.push((p.clone(), self.settings.gdrive.remote.clone()));
+        }
+        for (name, st) in &self.remotes.status {
+            if let gdrive::Status::Mounted(p) = st {
+                v.push((p.clone(), name.clone()));
+            }
+        }
+        v
+    }
+
+    /// When `dest` is inside one of Swift's rclone drives and none of
+    /// `sources` are on one: rclone and the `remote:folder` to upload to.
+    pub(super) fn direct_upload_target(
+        &self,
+        sources: &[PathBuf],
+        dest: &std::path::Path,
+    ) -> Option<(PathBuf, String)> {
+        let exe = self.gdrive.detect.as_ref()?.rclone.clone()?;
+        let mounts = self.rclone_mounts();
+        let norm = |p: &std::path::Path| PathBuf::from(p.to_string_lossy().to_uppercase());
+        let on_mount =
+            |p: &std::path::Path| mounts.iter().any(|(m, _)| norm(p).starts_with(norm(m)));
+        if sources.iter().any(|s| on_mount(s)) {
+            return None;
+        }
+        mounts.iter().find_map(|(m, remote)| {
+            // Drive letters compare case-insensitively ("z:" is "Z:"):
+            // rebuild the path on the mount's own spelling.
+            if !norm(dest).starts_with(norm(m)) {
+                return None;
+            }
+            let (ms, ds) = (m.to_string_lossy(), dest.to_string_lossy());
+            let rest = ds.get(ms.len()..)?;
+            let fixed = PathBuf::from(format!("{ms}{rest}"));
+            gdrive::remote_path(m, remote, &fixed).map(|r| (exe.clone(), r))
+        })
     }
 
     pub(super) fn remote_mount(&mut self, name: &str, idx: usize) {

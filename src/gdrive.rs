@@ -656,6 +656,144 @@ pub fn continue_args(remote: &str, state: &str, answer: &str) -> Vec<String> {
     .collect()
 }
 
+/// `remote:folder/sub` for a folder inside a Swift rclone mount at
+/// `mount` (e.g. `Z:` or `~/GoogleDrive`). `None` when outside it.
+pub fn remote_path(mount: &Path, remote: &str, dir: &Path) -> Option<String> {
+    let rel = dir.strip_prefix(mount).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(n) => Some(n.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    Some(format!("{remote}:{}", parts.join("/")))
+}
+
+/// `rclone copyto/moveto` (a file) or `copy/move` (a folder) of a local
+/// `src` straight to `remote_dir/name`, with a progress line every second.
+/// Uploading directly is far faster than writing through the mount.
+pub fn upload_args(
+    src: &Path,
+    is_dir: bool,
+    remote_dir: &str,
+    name: &str,
+    mv: bool,
+) -> Vec<String> {
+    let sep = if remote_dir.ends_with(':') { "" } else { "/" };
+    let target = format!("{remote_dir}{sep}{name}");
+    let verb = match (is_dir, mv) {
+        (false, false) => "copyto",
+        (false, true) => "moveto",
+        (true, false) => "copy",
+        (true, true) => "move",
+    };
+    let mut a: Vec<String> = vec![
+        verb.into(),
+        src.to_string_lossy().into_owned(),
+        target,
+        "--stats".into(),
+        "1s".into(),
+        "--use-json-log".into(),
+        "--log-level".into(),
+        "NOTICE".into(),
+        "--stats-log-level".into(),
+        "NOTICE".into(),
+    ];
+    if is_dir {
+        a.push("--create-empty-src-dirs".into());
+        if mv {
+            a.push("--delete-empty-src-dirs".into());
+        }
+    }
+    a
+}
+
+/// (bytes done, bytes total) from one of rclone's JSON stats log lines.
+pub fn parse_stats(line: &str) -> Option<(u64, u64)> {
+    let v: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    let st = &v["stats"];
+    Some((
+        st["bytes"].as_u64()?,
+        st["totalBytes"].as_u64().unwrap_or(0),
+    ))
+}
+
+/// Runs an upload, reporting progress from rclone's stats lines. Stops
+/// (killing rclone) when `cancel` says so. The last error line on failure.
+pub fn run_upload(
+    exe: &Path,
+    args: &[String],
+    mut on_stats: impl FnMut(u64, u64),
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    use std::io::BufRead;
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(exe);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start rclone: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    if let Some(err) = child.stderr.take() {
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut last_err = String::new();
+    loop {
+        while let Ok(line) = rx.try_recv() {
+            if let Some((done, total)) = parse_stats(&line) {
+                on_stats(done, total);
+            } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+                if v["level"].as_str() == Some("error")
+                    && let Some(m) = v["msg"].as_str()
+                {
+                    last_err = m.to_string();
+                }
+            } else if !line.trim().is_empty() {
+                last_err = line;
+            }
+        }
+        if cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CANCELLED.into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                // Drain what's left.
+                while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
+                    if let Some((done, total)) = parse_stats(&line) {
+                        on_stats(done, total);
+                    }
+                }
+                return if status.success() {
+                    Ok(())
+                } else if last_err.is_empty() {
+                    Err("rclone could not upload it".into())
+                } else {
+                    Err(last_err)
+                };
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
 pub fn delete_args(remote: &str) -> Vec<String> {
     vec!["config".into(), "delete".into(), remote.into()]
 }
@@ -1375,5 +1513,69 @@ mod tests {
         assert_eq!(next_step("").unwrap(), None);
         assert!(next_step(r#"{"State":"x","Error":"failed to get token"}"#).is_err());
         assert_eq!(continue_args("od", "s", "r")[2], "od");
+    }
+
+    #[test]
+    fn direct_upload_args() {
+        let mount = Path::new("/home/u/GoogleDrive");
+        assert_eq!(
+            remote_path(
+                mount,
+                "gdrive2",
+                Path::new("/home/u/GoogleDrive/Movies/2026")
+            )
+            .as_deref(),
+            Some("gdrive2:Movies/2026")
+        );
+        assert_eq!(remote_path(mount, "g", mount).as_deref(), Some("g:"));
+        assert_eq!(remote_path(mount, "g", Path::new("/tmp")), None);
+        let a = upload_args(Path::new("/d/big.mkv"), false, "g:", "big.mkv", true);
+        assert_eq!(&a[..3], ["moveto", "/d/big.mkv", "g:big.mkv"]);
+        let a = upload_args(Path::new("/d/Pics"), true, "g:Backup", "Pics", false);
+        assert_eq!(&a[..3], ["copy", "/d/Pics", "g:Backup/Pics"]);
+        assert!(a.contains(&"--create-empty-src-dirs".to_string()));
+        assert_eq!(
+            parse_stats(
+                r#"{"level":"notice","msg":"x","stats":{"bytes":1048576,"totalBytes":30000000,"speed":5.1e6}}"#
+            ),
+            Some((1_048_576, 30_000_000))
+        );
+        assert_eq!(parse_stats(r#"{"level":"error","msg":"boom"}"#), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn upload_reports_progress_and_errors() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::fs::paths::test_dir("fake-rclone-upload");
+        std::fs::create_dir_all(&d).unwrap();
+        let ok = d.join("ok.sh");
+        std::fs::write(
+            &ok,
+            "#!/bin/sh\necho '{\"level\":\"notice\",\"stats\":{\"bytes\":10,\"totalBytes\":40}}' >&2\n\
+             echo '{\"level\":\"notice\",\"stats\":{\"bytes\":40,\"totalBytes\":40}}' >&2\nexit 0\n",
+        )
+        .unwrap();
+        let bad = d.join("bad.sh");
+        std::fs::write(
+            &bad,
+            "#!/bin/sh\necho '{\"level\":\"error\",\"msg\":\"quota exceeded\"}' >&2\nexit 3\n",
+        )
+        .unwrap();
+        for f in [&ok, &bad] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut seen = Vec::new();
+        assert!(run_upload(&ok, &[], |a, b| seen.push((a, b)), || false).is_ok());
+        assert_eq!(seen.last(), Some(&(40, 40)));
+        assert_eq!(
+            run_upload(&bad, &[], |_, _| {}, || false),
+            Err("quota exceeded".to_string())
+        );
+        assert_eq!(
+            run_upload(&ok, &[], |_, _| {}, || true),
+            Err(CANCELLED.to_string())
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
