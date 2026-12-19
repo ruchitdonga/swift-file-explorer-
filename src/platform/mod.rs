@@ -64,8 +64,15 @@ impl DriveInfo {
         }
     }
 
+    /// Under 10% free (red). For cloud storage also under 50 GB free: a
+    /// shared 100 TB plan with 9.8 TB left isn't running out.
     pub fn low_space(&self) -> bool {
-        self.total > 0 && (self.free as f64) < self.total as f64 * 0.10
+        let low = self.total > 0 && (self.free as f64) < self.total as f64 * 0.10;
+        if self.kind == DriveKind::Cloud || self.google_drive {
+            low && self.free < 50 * 1024 * 1024 * 1024
+        } else {
+            low
+        }
     }
 
     pub fn ejectable(&self) -> bool {
@@ -401,5 +408,24 @@ mod drag_tests {
         assert!(drag_leaves(true, None, me));
         // Unknown owner (0): stay, to be safe.
         assert!(!drag_leaves(true, Some(0), me));
+    }
+}
+
+#[cfg(test)]
+mod low_space_tests {
+    use super::*;
+
+    #[test]
+    fn cloud_with_terabytes_free_is_not_low() {
+        const TB: u64 = 1 << 40;
+        const GB: u64 = 1 << 30;
+        let mut d = DriveInfo::new("Z:".into(), "gdrive2".into(), DriveKind::Cloud, "".into());
+        (d.total, d.free) = (100 * TB, 98 * TB / 10);
+        assert!(!d.low_space(), "9.8 TB free of 100 TB");
+        (d.total, d.free) = (2 * TB, 20 * GB);
+        assert!(d.low_space());
+        let mut c = DriveInfo::new("C:".into(), "OS".into(), DriveKind::Fixed, "".into());
+        (c.total, c.free) = (2 * TB, 150 * GB);
+        assert!(c.low_space(), "local disks keep Explorer's 10% rule");
     }
 }

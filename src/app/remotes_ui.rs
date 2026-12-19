@@ -9,6 +9,9 @@ use eframe::egui::{self, RichText, Ui};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// Account name -> (total, free) bytes, `None` when unknown.
+type AboutMap = std::sync::Arc<std::sync::Mutex<HashMap<String, Option<(u64, u64)>>>>;
+
 #[derive(Default)]
 pub struct Remotes {
     handles: HashMap<String, gdrive::Handle>,
@@ -24,6 +27,9 @@ pub struct Remotes {
     google_ask: bool,
     /// Set by the worker when a Google sign-in was rate-limited or given up.
     google_limited: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Each account's storage from `rclone about` (read only): (total,
+    /// free), `None` when the provider doesn't say. Missing = not asked yet.
+    about: AboutMap,
 }
 
 /// Providers offered for one-click connect (rclone backend type). Each
@@ -102,6 +108,50 @@ impl App {
             .filter(|r| **r != self.settings.gdrive.remote)
             .cloned()
             .collect()
+    }
+
+    /// "90.2 TB used of 100 TB" for an account, asking rclone once (on a
+    /// worker, read only) the first time it's shown.
+    fn account_storage(&mut self, name: &str) -> Option<String> {
+        let known = self.remotes.about.lock().ok()?.get(name).copied();
+        match known {
+            Some(Some((total, free))) => Some(format!(
+                "{} used of {}  ·  {} free",
+                crate::util::fmt_size(total.saturating_sub(free)),
+                crate::util::fmt_size(total),
+                crate::util::fmt_size(free)
+            )),
+            Some(None) => None,
+            None => {
+                let exe = self.gdrive.detect.as_ref()?.rclone.clone()?;
+                if let Ok(mut m) = self.remotes.about.lock() {
+                    m.insert(name.to_string(), None);
+                }
+                let (about, name, ctx) = (
+                    self.remotes.about.clone(),
+                    name.to_string(),
+                    self.ctx.clone(),
+                );
+                let _ = std::thread::Builder::new()
+                    .name("about".into())
+                    .spawn(move || {
+                        use gdrive::Runner;
+                        let r = gdrive::RcloneRunner { exe };
+                        let args: Vec<String> =
+                            vec!["about".into(), format!("{name}:"), "--json".into()];
+                        let v = r
+                            .run(&args, &[], false, std::time::Duration::from_secs(30))
+                            .ok()
+                            .filter(|o| o.ok)
+                            .and_then(|o| gdrive::parse_about(&o.stdout));
+                        if let Ok(mut m) = about.lock() {
+                            m.insert(name, v);
+                        }
+                        ctx.request_repaint();
+                    });
+                None
+            }
+        }
     }
 
     /// Swift's mounted rclone drives: (mount path, remote name).
@@ -535,6 +585,13 @@ impl App {
                     s => s.text(),
                 };
                 ui.label(RichText::new(text).small());
+                if let Some(t) = self.account_storage(name) {
+                    ui.label(RichText::new(t).small().color(super::theme::pal(ui).text3))
+                        .on_hover_text(
+                            "The account's own storage, as the provider reports it \
+                             (for Google: drive.google.com/settings/storage).",
+                        );
+                }
                 let mounted = matches!(status, Status::Mounted(_) | Status::Connecting { .. });
                 if mounted {
                     if ui.small_button("Unmount").clicked() {
