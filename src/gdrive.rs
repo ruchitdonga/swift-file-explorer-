@@ -103,6 +103,10 @@ pub trait Proc: Send {
     /// Still running?
     fn alive(&mut self) -> bool;
     fn kill(&mut self);
+    /// rclone's last error line, kept in memory only (never logged).
+    fn last_error(&self) -> Option<String> {
+        None
+    }
 }
 
 /// An environment variable for rclone. Secrets go here rather than on the
@@ -131,7 +135,10 @@ pub struct RcloneRunner {
     pub exe: PathBuf,
 }
 
-struct ChildProc(std::process::Child);
+struct ChildProc(
+    std::process::Child,
+    std::sync::Arc<std::sync::Mutex<String>>,
+);
 impl Proc for ChildProc {
     fn alive(&mut self) -> bool {
         matches!(self.0.try_wait(), Ok(None))
@@ -139,6 +146,13 @@ impl Proc for ChildProc {
     fn kill(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+    fn last_error(&self) -> Option<String> {
+        self.1
+            .lock()
+            .ok()
+            .map(|e| e.clone())
+            .filter(|e| !e.is_empty())
     }
 }
 
@@ -238,16 +252,43 @@ impl RcloneRunner {
             .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
-        cmd.spawn()
-            .map(|c| Box::new(ChildProc(c)) as Box<dyn Proc>)
-            .map_err(|e| format!("could not start rclone: {e}"))
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("could not start rclone: {e}"))?;
+        // Keep rclone's last error line so a failed mount can say why
+        // ("drive letter already in use", "cannot find WinFsp"...).
+        let last = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        if let Some(err) = child.stderr.take() {
+            let last = last.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                    if let Some(msg) = mount_error(&line)
+                        && let Ok(mut l) = last.lock()
+                    {
+                        *l = msg;
+                    }
+                }
+            });
+        }
+        Ok(Box::new(ChildProc(child, last)) as Box<dyn Proc>)
     }
+}
+
+/// The message of an rclone ERROR/CRITICAL/Fatal log line, without the
+/// date prefix. `None` for other lines.
+pub fn mount_error(line: &str) -> Option<String> {
+    let at = ["CRITICAL:", "ERROR :", "ERROR:", "Fatal error:"]
+        .iter()
+        .find_map(|k| line.find(k).map(|i| (i, k.len())))?;
+    let msg = line[at.0 + at.1..].trim();
+    (!msg.is_empty()).then(|| msg.chars().take(200).collect())
 }
 
 /// Folders where installers put rclone besides PATH.
@@ -753,19 +794,22 @@ pub fn run_upload(
         });
     }
     let mut last_err = String::new();
+    let mut handle = |line: String, last_err: &mut String| {
+        if let Some((done, total)) = parse_stats(&line) {
+            on_stats(done, total);
+        } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+            if v["level"].as_str() == Some("error")
+                && let Some(m) = v["msg"].as_str()
+            {
+                *last_err = m.to_string();
+            }
+        } else if !line.trim().is_empty() {
+            *last_err = line;
+        }
+    };
     loop {
         while let Ok(line) = rx.try_recv() {
-            if let Some((done, total)) = parse_stats(&line) {
-                on_stats(done, total);
-            } else if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                if v["level"].as_str() == Some("error")
-                    && let Some(m) = v["msg"].as_str()
-                {
-                    last_err = m.to_string();
-                }
-            } else if !line.trim().is_empty() {
-                last_err = line;
-            }
+            handle(line, &mut last_err);
         }
         if cancelled() {
             let _ = child.kill();
@@ -774,11 +818,9 @@ pub fn run_upload(
         }
         match child.try_wait() {
             Ok(Some(status)) => {
-                // Drain what's left.
-                while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
-                    if let Some((done, total)) = parse_stats(&line) {
-                        on_stats(done, total);
-                    }
+                // Drain what's left (until rclone's stderr closes).
+                while let Ok(line) = rx.recv_timeout(Duration::from_secs(2)) {
+                    handle(line, &mut last_err);
                 }
                 return if status.success() {
                     Ok(())
@@ -985,12 +1027,21 @@ impl Manager {
         let mut out = Vec::new();
         match c {
             Cmd::Mount(s) => {
+                let changed = self.settings.as_ref() != Some(&s);
+                let running = self.proc.as_mut().is_some_and(|p| p.alive());
+                if running && !changed {
+                    // Already mounting or mounted with these settings.
+                    self.want_mounted = true;
+                    return out;
+                }
+                if running {
+                    // New letter or folder: restart rclone there.
+                    self.stop(runner);
+                }
                 self.settings = Some(s);
                 self.want_mounted = true;
                 self.attempt = 0;
-                if self.proc.is_none() {
-                    self.start(runner, now, &mut out);
-                }
+                self.start(runner, now, &mut out);
             }
             Cmd::Unmount => {
                 self.want_mounted = false;
@@ -1064,6 +1115,11 @@ impl Manager {
         } else if self.proc.is_some() && !alive {
             // The mount process died: reconnect with backoff.
             let was_up = matches!(self.status, Status::Mounted(_));
+            let why = self
+                .proc
+                .as_ref()
+                .and_then(|p| p.last_error())
+                .unwrap_or_else(|| "rclone mount stopped".into());
             self.proc = None;
             if was_up {
                 out.push(Event::Toast {
@@ -1071,7 +1127,7 @@ impl Manager {
                     text: "Google Drive disconnected. Reconnecting…".into(),
                 });
             }
-            self.failed("rclone mount stopped".into(), now, &mut out);
+            self.failed(why, now, &mut out);
         } else if alive
             && !mounted
             && self
@@ -1079,8 +1135,13 @@ impl Manager {
                 .is_some_and(|s| now.duration_since(s) > Duration::from_secs(30))
         {
             // Running but the drive never appeared.
+            let why = self
+                .proc
+                .as_ref()
+                .and_then(|p| p.last_error())
+                .unwrap_or_else(|| "the drive did not appear".into());
             self.stop(runner);
-            self.failed("the drive did not appear".into(), now, &mut out);
+            self.failed(why, now, &mut out);
         } else if self.proc.is_none() && self.retry_at.is_some_and(|t| now >= t) {
             self.start(runner, now, &mut out);
         }
@@ -1088,16 +1149,25 @@ impl Manager {
     }
 }
 
-/// Is `target` mounted right now? Windows: the drive letter exists.
-/// Linux: it is listed in /proc/mounts.
+/// Is `target` mounted right now? Windows: the drive letter is in use
+/// (asked from Windows' drive list, which never blocks, unlike touching a
+/// stalled network drive). Linux: it is listed in /proc/mounts.
 pub fn is_mounted(target: &Path) -> bool {
     #[cfg(windows)]
     {
-        let mut t = target.to_string_lossy().into_owned();
-        if !t.ends_with('\\') {
-            t.push('\\');
+        let t = target.to_string_lossy();
+        match t.chars().next().filter(|c| c.is_ascii_alphabetic()) {
+            Some(l) if t.len() <= 3 => {
+                crate::platform::windows::used_letters().contains(&l.to_ascii_uppercase())
+            }
+            _ => {
+                let mut t = t.into_owned();
+                if !t.ends_with('\\') {
+                    t.push('\\');
+                }
+                Path::new(&t).exists()
+            }
         }
-        Path::new(&t).exists()
     }
     #[cfg(not(windows))]
     {
@@ -1577,5 +1647,37 @@ mod tests {
             Err(CANCELLED.to_string())
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mount_error_lines() {
+        assert_eq!(
+            mount_error("2026/12/19 10:00:01 ERROR : drive letter \"Z:\" already in use")
+                .as_deref(),
+            Some("drive letter \"Z:\" already in use")
+        );
+        assert_eq!(
+            mount_error("2026/12/19 CRITICAL: Fatal error: failed to mount FUSE fs").as_deref(),
+            Some("Fatal error: failed to mount FUSE fs")
+        );
+        assert_eq!(mount_error("2026/12/19 NOTICE: something"), None);
+    }
+
+    #[test]
+    fn repeated_mount_keeps_running_mount() {
+        let m = Mock::default();
+        let mut man = Manager::default();
+        let s = GDriveSettings::default();
+        man.command(Cmd::Mount(s.clone()), &m, Instant::now());
+        man.command(Cmd::Mount(s.clone()), &m, Instant::now());
+        assert_eq!(
+            m.spawns.load(Ordering::SeqCst),
+            1,
+            "same settings: no restart"
+        );
+        let mut other = s.clone();
+        other.letter = "Y".into();
+        man.command(Cmd::Mount(other), &m, Instant::now());
+        assert_eq!(m.spawns.load(Ordering::SeqCst), 2, "new letter: restarted");
     }
 }

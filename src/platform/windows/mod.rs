@@ -149,6 +149,16 @@ pub fn remote_name(letter: char) -> Option<String> {
     (r.0 == 0).then(|| from_wide(&buf))
 }
 
+/// Drive letters in use right now. Instant: never touches the drives.
+pub fn used_letters() -> Vec<char> {
+    // SAFETY: no arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u32)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| (b'A' + i as u8) as char)
+        .collect()
+}
+
 pub fn list_drives() -> Vec<DriveInfo> {
     // SAFETY: no arguments.
     let mask = unsafe { GetLogicalDrives() };

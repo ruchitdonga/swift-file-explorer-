@@ -30,6 +30,9 @@ pub struct Remotes {
     /// Each account's storage from `rclone about` (read only): (total,
     /// free), `None` when the provider doesn't say. Missing = not asked yet.
     about: AboutMap,
+    /// Drive letter each account got (Windows), kept for the session so
+    /// it never drifts to another letter while mounted.
+    letters: HashMap<String, char>,
 }
 
 /// Providers offered for one-click connect (rclone backend type). Each
@@ -75,19 +78,30 @@ pub fn free_name(base: &str, taken: &[String]) -> String {
 impl App {
     /// Mount settings for another remote: next free drive letter (Windows)
     /// or ~/CloudDrives/<name>, its own rc port, Google's cache size.
-    fn remote_settings(&self, name: &str, idx: usize) -> GDriveSettings {
-        let used: Vec<char> = self
-            .drives
-            .iter()
-            .filter_map(|d| d.root.to_string_lossy().chars().next())
-            .map(|c| c.to_ascii_uppercase())
-            .collect();
-        let letter = ('H'..='Z')
-            .rev()
-            .find(|c| {
-                !used.contains(c) && !self.settings.gdrive.letter.to_uppercase().starts_with(*c)
-            })
-            .unwrap_or('X');
+    fn remote_settings(&mut self, name: &str, idx: usize) -> GDriveSettings {
+        let letter = match self.remotes.letters.get(name) {
+            Some(l) => *l,
+            None => {
+                // Free letters right now (Windows' own list, not the
+                // sidebar's, which may not be filled in yet at startup),
+                // skipping the main Google Drive's and other accounts'.
+                #[cfg(windows)]
+                let mut used = crate::platform::windows::used_letters();
+                #[cfg(not(windows))]
+                let mut used: Vec<char> = Vec::new();
+                used.extend(
+                    self.drives
+                        .iter()
+                        .filter_map(|d| d.root.to_string_lossy().chars().next())
+                        .map(|c| c.to_ascii_uppercase()),
+                );
+                used.extend(self.remotes.letters.values().copied());
+                used.extend(self.settings.gdrive.letter.to_uppercase().chars().next());
+                let l = ('H'..='Z').rev().find(|c| !used.contains(c)).unwrap_or('X');
+                self.remotes.letters.insert(name.to_string(), l);
+                l
+            }
+        };
         GDriveSettings {
             remote: name.to_string(),
             letter: letter.to_string(),
