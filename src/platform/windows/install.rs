@@ -95,7 +95,15 @@ pub fn install(desktop: bool) -> std::io::Result<PathBuf> {
             let _ = std::fs::remove_file(&old);
             let _ = std::fs::rename(&exe, &old);
         }
-        std::fs::copy(&cur, &exe)?;
+        if let Err(e) = std::fs::copy(&cur, &exe) {
+            // Put the version that was there back.
+            let old = dir.join("swift.exe.old");
+            if old.exists() {
+                let _ = std::fs::remove_file(&exe);
+                let _ = std::fs::rename(&old, &exe);
+            }
+            return Err(e);
+        }
     }
     if let Some(l) = start_menu_link() {
         shortcut(&l, &exe)?;
@@ -162,11 +170,12 @@ pub fn uninstall() -> std::io::Result<()> {
         // then removes the folder (after the Win+E agent has quit, ≤5 s).
         use std::os::windows::process::CommandExt;
         let cmd = format!(
-            "ping 127.0.0.1 -n 8 >nul & rmdir /s /q \"{}\"",
+            "/C \"ping 127.0.0.1 -n 8 >nul & rmdir /s /q \"{}\"\"",
             dir.display()
         );
         let _ = std::process::Command::new("cmd")
-            .args(["/C", &cmd])
+            .raw_arg(&cmd) // as written: cmd doesn't know \" escapes
+            .current_dir(std::env::temp_dir()) // not the folder that goes
             .creation_flags(0x0800_0000)
             .spawn();
     }

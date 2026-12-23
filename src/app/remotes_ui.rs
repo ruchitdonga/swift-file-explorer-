@@ -9,6 +9,51 @@ use eframe::egui::{self, RichText, Ui};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// A folder on a mounted cloud drive, as rclone sees it.
+pub(super) struct UploadRoute {
+    pub exe: PathBuf,
+    /// `remote:folder/sub`
+    pub remote_dir: String,
+    mounts: Vec<PathBuf>,
+    /// The mount's manager, to make it notice the new files.
+    mount: Option<crossbeam_channel::Sender<gdrive::Cmd>>,
+}
+
+/// Upper case, to compare Windows paths ("z:" is "Z:").
+fn norm(p: &std::path::Path) -> PathBuf {
+    PathBuf::from(p.to_string_lossy().to_uppercase())
+}
+
+impl Remotes {
+    /// Ask every mount to stop (doesn't wait).
+    pub fn quit_all(&self) {
+        for h in self.handles.values() {
+            h.send(gdrive::Cmd::Quit);
+        }
+    }
+}
+
+impl UploadRoute {
+    /// After uploading: the mounted drive still shows its old listing of
+    /// the folder until told to look again. Waits (a few seconds at most).
+    pub fn refresh_mount(&self) {
+        let Some(tx) = &self.mount else { return };
+        let dir = self.remote_dir.split_once(':').map_or("", |(_, d)| d);
+        let (done, wait) = crossbeam_channel::bounded(1);
+        if tx.send(gdrive::Cmd::Forget(dir.into(), done)).is_ok() {
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(8));
+        }
+    }
+
+    /// Only files that aren't on a cloud drive themselves.
+    pub fn takes(&self, sources: &[PathBuf]) -> bool {
+        !sources.is_empty()
+            && !sources
+                .iter()
+                .any(|s| self.mounts.iter().any(|m| norm(s).starts_with(norm(m))))
+    }
+}
+
 /// Account name -> (total, free) bytes, `None` when unknown.
 type AboutMap = std::sync::Arc<std::sync::Mutex<HashMap<String, Option<(u64, u64)>>>>;
 
@@ -233,6 +278,8 @@ impl App {
         );
         if cfg!(windows) {
             cmd.push_str(" --network-mode");
+            // Give Swift's own mount time to let go of the drive letter.
+            cmd = format!("timeout /t 4 >nul & {cmd}");
         }
         match gdrive::run_in_terminal(&cmd) {
             Ok(()) => self.toast(
@@ -263,22 +310,12 @@ impl App {
         v
     }
 
-    /// When `dest` is inside one of Swift's rclone drives and none of
-    /// `sources` are on one: rclone and the `remote:folder` to upload to.
-    pub(super) fn direct_upload_target(
-        &self,
-        sources: &[PathBuf],
-        dest: &std::path::Path,
-    ) -> Option<(PathBuf, String)> {
+    /// When `dest` is inside one of Swift's rclone drives: how to upload
+    /// there directly.
+    pub(super) fn upload_route(&self, dest: &std::path::Path) -> Option<UploadRoute> {
         let exe = self.gdrive.detect.as_ref()?.rclone.clone()?;
         let mounts = self.rclone_mounts();
-        let norm = |p: &std::path::Path| PathBuf::from(p.to_string_lossy().to_uppercase());
-        let on_mount =
-            |p: &std::path::Path| mounts.iter().any(|(m, _)| norm(p).starts_with(norm(m)));
-        if sources.iter().any(|s| on_mount(s)) {
-            return None;
-        }
-        mounts.iter().find_map(|(m, remote)| {
+        let (remote_dir, remote) = mounts.iter().find_map(|(m, remote)| {
             // Drive letters compare case-insensitively ("z:" is "Z:"):
             // rebuild the path on the mount's own spelling.
             if !norm(dest).starts_with(norm(m)) {
@@ -287,7 +324,18 @@ impl App {
             let (ms, ds) = (m.to_string_lossy(), dest.to_string_lossy());
             let rest = ds.get(ms.len()..)?;
             let fixed = PathBuf::from(format!("{ms}{rest}"));
-            gdrive::remote_path(m, remote, &fixed).map(|r| (exe.clone(), r))
+            Some((gdrive::remote_path(m, remote, &fixed)?, remote.clone()))
+        })?;
+        let handle = if remote == self.settings.gdrive.remote {
+            self.gdrive.handle.as_ref()
+        } else {
+            self.remotes.handles.get(&remote)
+        };
+        Some(UploadRoute {
+            exe,
+            remote_dir,
+            mount: handle.map(gdrive::Handle::sender),
+            mounts: mounts.into_iter().map(|(m, _)| m).collect(),
         })
     }
 
@@ -331,7 +379,7 @@ impl App {
                 } else {
                     ToastKind::Info
                 },
-                format!("{name}: {text}"),
+                text,
             ),
             gdrive::Event::Quota { .. } => {}
             gdrive::Event::Detail(d) => {

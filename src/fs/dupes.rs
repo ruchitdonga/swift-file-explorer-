@@ -67,7 +67,11 @@ fn walk(root: &Path, cancel: &Cancel, stats: &DupStats) -> Tree {
         };
         let mut kids = Vec::new();
         let mut incomplete = false;
-        for e in rd.flatten() {
+        for e in rd {
+            let Ok(e) = e else {
+                incomplete = true;
+                continue;
+            };
             let Ok(ft) = e.file_type() else {
                 incomplete = true;
                 continue;
@@ -75,6 +79,8 @@ fn walk(root: &Path, cancel: &Cancel, stats: &DupStats) -> Tree {
             let name = e.file_name().to_string_lossy().into_owned();
             let path = e.path();
             if ft.is_symlink() {
+                // Not compared, so its folder can't be called identical.
+                incomplete = true;
                 continue;
             }
             let Ok(md) = e.metadata() else {
@@ -110,6 +116,46 @@ fn walk(root: &Path, cancel: &Cancel, stats: &DupStats) -> Tree {
         }
     }
     t
+}
+
+/// "Select duplicates (keep oldest)": everything but the oldest copy of
+/// each set. The sets overlap (a file can be in a duplicate folder and also
+/// have a copy elsewhere), so what one set keeps must survive the others:
+/// at least one copy of everything is always left.
+pub fn keep_oldest(sets: &[DupSet]) -> std::collections::HashSet<PathBuf> {
+    let mut order: Vec<&DupSet> = sets.iter().collect();
+    // Folders first, outermost first; then files.
+    order.sort_by_key(|s| {
+        let depth = s.files.iter().map(|(p, _)| p.components().count()).min();
+        (!s.folders, std::cmp::Reverse(s.size), depth)
+    });
+    let mut out: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut kept: Vec<&Path> = Vec::new();
+    for s in order {
+        // Copies not already going with a folder.
+        let left: Vec<&Path> = s
+            .files
+            .iter()
+            .map(|(p, _)| p.as_path())
+            .filter(|p| !p.ancestors().any(|a| out.contains(a)))
+            .collect();
+        let holds_kept = |p: &Path| s.folders && kept.iter().any(|k| k.starts_with(p));
+        let Some(keep) = left
+            .iter()
+            .copied()
+            .find(|p| holds_kept(p))
+            .or(left.first().copied())
+        else {
+            continue;
+        };
+        for p in &left {
+            if *p != keep && !holds_kept(p) {
+                out.insert(p.to_path_buf());
+            }
+        }
+        kept.push(keep);
+    }
+    out
 }
 
 fn head_hash(p: &Path) -> Option<blake3::Hash> {
@@ -383,5 +429,29 @@ mod tests {
         assert_eq!(only.len(), 1, "{only:?}");
         assert_eq!(only[0].files.len(), 2);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Folder B goes as a copy of A, while the file set's oldest copy is
+    /// the one inside B: some copy must stay all the same.
+    #[test]
+    fn keep_oldest_always_leaves_a_copy() {
+        let set = |folders, size, files: &[&str]| DupSet {
+            size,
+            folders,
+            files: files.iter().map(|p| (PathBuf::from(p), 0)).collect(),
+        };
+        let sets = [
+            set(false, 5, &["/r/B/x", "/r/A/x", "/r/C/x"]),
+            set(true, 9, &["/r/A", "/r/B"]),
+        ];
+        let out = keep_oldest(&sets);
+        assert!(out.contains(Path::new("/r/B")) && !out.contains(Path::new("/r/A")));
+        let left = ["/r/A/x", "/r/B/x", "/r/C/x"]
+            .iter()
+            .filter(|p| !Path::new(p).ancestors().any(|a| out.contains(a)))
+            .count();
+        assert_eq!(left, 1);
+        // Plain sets: all but the first.
+        assert_eq!(keep_oldest(&[set(false, 1, &["/a", "/b", "/c"])]).len(), 2);
     }
 }

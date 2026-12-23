@@ -2071,6 +2071,11 @@ impl eframe::App for App {
             self.save_settings(true);
         }
         // Unmount Google Drive and other remotes (waits until rclone stops).
+        // Tell all of them first, so they stop at the same time.
+        if let Some(h) = &self.gdrive.handle {
+            h.send(crate::gdrive::Cmd::Quit);
+        }
+        self.remotes.quit_all();
         self.gdrive.handle = None;
         self.remotes = remotes_ui::Remotes::default();
     }

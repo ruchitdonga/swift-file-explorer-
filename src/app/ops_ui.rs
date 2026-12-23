@@ -155,7 +155,8 @@ pub enum Cmd {
 }
 
 pub enum Dialog {
-    PermanentDelete(Vec<PathBuf>),
+    /// `no_bin`: asked because the drive has no Recycle Bin.
+    PermanentDelete { paths: Vec<PathBuf>, no_bin: bool },
     /// Delete Recycle Bin items for good (`all` = Empty Recycle Bin).
     Purge {
         items: Vec<trash::TrashItem>,
@@ -339,6 +340,7 @@ impl App {
                 let e = e.to_ascii_lowercase();
                 e.contains("os error 32")
                     || e.contains("used by another process")
+                    || e.contains("file is in use")
                     || e.contains("text file busy")
             });
             if in_use {
@@ -353,6 +355,12 @@ impl App {
                 ToastKind::Info,
                 format!("Cancelled: {}", title.clone().unwrap_or_default()),
             );
+        }
+        if !res.no_bin.is_empty() && self.ops.dialog.is_none() {
+            self.ops.dialog = Some(Dialog::PermanentDelete {
+                paths: res.no_bin,
+                no_bin: true,
+            });
         }
         if let Some(u) = res.undo {
             match mode {
@@ -497,14 +505,25 @@ impl App {
                 self.ops.cut.clear();
                 let clip = self.clip();
                 let title = format!("Pasting into {}", file_name(&dest));
+                // Onto a cloud drive: the fast direct upload, like dropping.
+                let upload = self.upload_route(&dest);
                 self.spawn_op(
                     title,
                     JMode::Record,
                     After::Select,
                     move |p, c, ask| match clip.get_files() {
                         Ok((files, cut)) => {
-                            let kind = if cut { OpKind::Move } else { OpKind::Copy };
-                            ops::run_transfer(kind, &files, &dest, p, c, ask, &OsTrash)
+                            let r = match upload.filter(|u| u.takes(&files)) {
+                                Some(u) => upload_direct(&u, &files, &dest, cut, p, c, ask),
+                                None => {
+                                    let kind = if cut { OpKind::Move } else { OpKind::Copy };
+                                    ops::run_transfer(kind, &files, &dest, p, c, ask, &OsTrash)
+                                }
+                            };
+                            if cut && files.iter().all(|f| f.symlink_metadata().is_err()) {
+                                clip.forget(files);
+                            }
+                            r
                         }
                         Err(e) => OpResult {
                             errors: vec![e],
@@ -537,7 +556,10 @@ impl App {
                 });
             }
             Cmd::DeletePermanent if !sel.is_empty() => {
-                self.ops.dialog = Some(Dialog::PermanentDelete(sel));
+                self.ops.dialog = Some(Dialog::PermanentDelete {
+                    paths: sel,
+                    no_bin: false,
+                });
             }
             Cmd::Trash | Cmd::DeletePermanent => {}
             Cmd::NewFolder | Cmd::NewFile => {
@@ -1042,20 +1064,30 @@ impl App {
         });
     }
 
+    /// Does dropping move the items (true) or copy them? Without a key
+    /// held: move within a drive, copy to another one, like Explorer.
+    fn drop_moves(&self, mode: DropMode, paths: &[PathBuf], dest: &Path) -> bool {
+        match mode {
+            DropMode::Copy => false,
+            DropMode::Move => true,
+            DropMode::Auto => paths.iter().take(8).all(|p| ops::same_volume(p, dest)),
+        }
+    }
+
     /// Copy or move `paths` into `dest` (drag and drop, OS drops).
     pub(super) fn transfer(&mut self, paths: Vec<PathBuf>, dest: PathBuf, mode: DropMode) {
         if paths.is_empty() {
             return;
         }
-        let verb = match mode {
-            DropMode::Copy => "Copying",
-            DropMode::Move => "Moving",
-            DropMode::Auto => "Moving",
+        let verb = if self.drop_moves(mode, &paths, &dest) {
+            "Moving"
+        } else {
+            "Copying"
         };
         let title = format!("{verb} {} to {}", plural(paths.len()), file_name(&dest));
         // Onto one of Swift's rclone drives: upload straight to the account
         // (writing through the mounted drive can crawl at a few KB/s).
-        if let Some((exe, remote_dir)) = self.direct_upload_target(&paths, &dest) {
+        if let Some(u) = self.upload_route(&dest).filter(|u| u.takes(&paths)) {
             let mv = mode == DropMode::Move;
             let title = format!(
                 "{} {} to {}",
@@ -1064,7 +1096,7 @@ impl App {
                 file_name(&dest)
             );
             self.spawn_op(title, JMode::Record, After::Select, move |p, c, ask| {
-                upload_direct(&exe, &remote_dir, &paths, &dest, mv, p, c, ask)
+                upload_direct(&u, &paths, &dest, mv, p, c, ask)
             });
             return;
         }
@@ -1535,10 +1567,10 @@ impl App {
         let n = drag.paths.len();
         let label = match (&target, same_dir && mode != DropMode::Copy) {
             (Some(t), false) => {
-                let verb = match mode {
-                    DropMode::Copy => "Copy",
-                    DropMode::Move => "Move",
-                    DropMode::Auto => "Move",
+                let verb = if self.drop_moves(mode, &drag.paths, t) {
+                    "Move"
+                } else {
+                    "Copy"
                 };
                 format!("{verb} {} to {}", plural(n), file_name(t))
             }
@@ -2026,7 +2058,7 @@ impl App {
         };
         let name = file_name(&q.dst);
         let folder = q.dst.parent().map(file_name).unwrap_or_default();
-        let (is_dir, sm, dm) = (q.is_dir, q.src_meta, q.dst_meta);
+        let (is_dir, sm, dm, no_bin) = (q.is_dir, q.src_meta, q.dst_meta, q.no_bin);
         let more = self.ops.conflicts.len() - 1;
         let mut choice = None;
         let mut cancel = false;
@@ -2056,7 +2088,11 @@ impl App {
             info(ui, "Incoming:", sm);
             info(ui, "Existing:", dm);
             if !is_dir {
-                ui.weak("Replace sends the existing file to the Recycle Bin.");
+                ui.weak(if no_bin {
+                    "This drive has no Recycle Bin: Replace deletes the existing file."
+                } else {
+                    "Replace sends the existing file to the Recycle Bin."
+                });
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -2126,17 +2162,25 @@ impl App {
         let mut close = false;
         let mut confirm = false;
         match d {
-            Dialog::PermanentDelete(paths) => {
+            Dialog::PermanentDelete { paths, no_bin } => {
+                let no_bin = *no_bin;
                 let n = paths.len();
                 let names: Vec<String> = paths.iter().take(5).map(|p| file_name(p)).collect();
                 let m = egui::Modal::new(egui::Id::unique("perm-delete")).show(ctx, |ui| {
                     ui.set_width(420.0);
                     ui.heading("Delete permanently?");
                     ui.add_space(6.0);
-                    ui.label(format!(
-                        "{} will be deleted permanently. They will not go to the Recycle Bin and this can't be undone.",
-                        plural(n)
-                    ));
+                    ui.label(if no_bin {
+                        format!(
+                            "This drive has no Recycle Bin, so {} will be deleted permanently. Undo won't bring them back. (On a cloud drive, the service may still keep them in its own bin.)",
+                            plural(n)
+                        )
+                    } else {
+                        format!(
+                            "{} will be deleted permanently. They will not go to the Recycle Bin and this can't be undone.",
+                            plural(n)
+                        )
+                    });
                     for nm in &names {
                         ui.weak(format!("• {nm}"));
                     }
@@ -2331,7 +2375,7 @@ impl App {
         }
         if confirm {
             match self.ops.dialog.take() {
-                Some(Dialog::PermanentDelete(paths)) => {
+                Some(Dialog::PermanentDelete { paths, .. }) => {
                     let title = format!("Deleting {} permanently", plural(paths.len()));
                     self.spawn_op(title, JMode::Skip, After::Nothing, move |p, c, _| {
                         ops::permanent_delete(&paths, p, c)
@@ -2553,8 +2597,7 @@ fn tree_size(p: &Path) -> u64 {
 /// the normal copy instead, which asks before replacing anything.
 #[allow(clippy::too_many_arguments)]
 fn upload_direct(
-    exe: &Path,
-    remote_dir: &str,
+    route: &super::remotes_ui::UploadRoute,
     paths: &[PathBuf],
     dest: &Path,
     mv: bool,
@@ -2562,6 +2605,7 @@ fn upload_direct(
     c: &crate::jobs::Cancel,
     ask: &ops::Asker,
 ) -> ops::OpResult {
+    let (exe, remote_dir) = (route.exe.as_path(), route.remote_dir.as_str());
     let mut res = ops::OpResult::default();
     p.no_pause.store(true, Ordering::Relaxed);
     p.scanning.store(true, Ordering::Relaxed);
@@ -2569,6 +2613,9 @@ fn upload_direct(
     p.total_bytes.store(sizes.iter().sum(), Ordering::Relaxed);
     p.total_files.store(paths.len() as u64, Ordering::Relaxed);
     p.scanning.store(false, Ordering::Relaxed);
+    // The mount may not know yet about files added elsewhere: look afresh,
+    // so a name that is taken gets the usual question.
+    route.refresh_mount();
     let mut fallback = Vec::new();
     let mut base = 0u64;
     for (src, size) in paths.iter().zip(sizes) {
@@ -2608,6 +2655,7 @@ fn upload_direct(
             Err(e) => res.errors.push(format!("Uploading {name} failed: {e}")),
         }
     }
+    route.refresh_mount();
     res.changed.push(dest.to_path_buf());
     if !fallback.is_empty() && !res.cancelled {
         p.no_pause.store(false, Ordering::Relaxed);

@@ -176,6 +176,18 @@ pub fn unique_name(name: &str, exists: impl Fn(&str) -> bool) -> String {
         return name.to_string();
     }
     let (stem, ext) = split_name_for_copy(name);
+    numbered(stem, ext, exists)
+}
+
+/// Like `unique_name` for a folder, whose dots aren't an extension.
+pub fn unique_folder_name(name: &str, exists: impl Fn(&str) -> bool) -> String {
+    if !exists(name) {
+        return name.to_string();
+    }
+    numbered(name, "", exists)
+}
+
+fn numbered(stem: &str, ext: &str, exists: impl Fn(&str) -> bool) -> String {
     // "photo (2)" -> base "photo", start at 3.
     let (base, start) = match stem.rfind(" (") {
         Some(i) if stem.ends_with(')') => match stem[i + 2..stem.len() - 1].parse::<u32>() {
@@ -359,6 +371,22 @@ pub fn volume_root(p: &Path) -> PathBuf {
         PathBuf::from("/")
     } else {
         acc
+    }
+}
+
+/// Does the drive holding `p` have a Recycle Bin? Network shares, mounted
+/// cloud drives and USB sticks don't: Windows deletes for good there.
+pub fn has_recycle_bin(p: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let root = volume_root(p);
+        !root.to_string_lossy().starts_with(r"\\")
+            && !crate::platform::windows::no_recycle_bin(&root)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = p;
+        true
     }
 }
 

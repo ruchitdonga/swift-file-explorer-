@@ -15,6 +15,8 @@ enum Cmd {
     SetText(String),
     GetFiles(Sender<Result<(Vec<PathBuf>, bool), String>>),
     GetText(Sender<Option<String>>),
+    /// Empty the clipboard if it still holds these files.
+    Forget(Vec<PathBuf>),
 }
 
 #[derive(Clone)]
@@ -81,6 +83,12 @@ impl Clip {
                         Cmd::GetText(r) => {
                             let _ = r.send(c.get_text().ok());
                         }
+                        Cmd::Forget(files) => {
+                            if c.get().file_list().is_ok_and(|f| f == files) {
+                                let _ = c.clear();
+                                last_cut = None;
+                            }
+                        }
                     }
                 }
             });
@@ -89,6 +97,12 @@ impl Clip {
 
     pub fn set_files(&self, paths: Vec<PathBuf>, cut: bool) {
         let _ = self.tx.send(Cmd::SetFiles(paths, cut));
+    }
+
+    /// After pasting cut files: they aren't there any more, so pasting
+    /// again would only give errors.
+    pub fn forget(&self, files: Vec<PathBuf>) {
+        let _ = self.tx.send(Cmd::Forget(files));
     }
 
     pub fn set_text(&self, t: String) {

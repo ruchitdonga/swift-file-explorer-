@@ -57,10 +57,7 @@ pub fn show(ui: &mut Ui, pane: &mut Pane, actions: &mut Vec<Action>) -> Option<V
             ui.horizontal_wrapped(|ui| {
                 let n = pane.dup_checked.len();
                 if ui.button("Select duplicates (keep oldest)").clicked() {
-                    pane.dup_checked = sets
-                        .iter()
-                        .flat_map(|s| s.files.iter().skip(1).map(|(p, _)| p.clone()))
-                        .collect();
+                    pane.dup_checked = crate::fs::dupes::keep_oldest(&sets);
                 }
                 if ui.button("Clear").clicked() {
                     pane.dup_checked.clear();

@@ -14,7 +14,7 @@ fn cancelled() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "cancelled")
 }
 
-fn copy_with_progress(
+pub(super) fn copy_with_progress(
     r: &mut dyn Read,
     w: &mut dyn Write,
     p: &Progress,
@@ -51,7 +51,10 @@ pub fn extract(zip: &Path, progress: &Progress, cancel: &Cancel) -> OpResult {
     // An archive holding one top folder extracts as that folder (no
     // "photos/photos" nesting).
     let root = single_root(zip);
-    let dest = unique_path(parent, root.as_deref().unwrap_or(&stem));
+    let dest = parent.join(crate::fs::paths::unique_folder_name(
+        root.as_deref().unwrap_or(&stem),
+        |n| parent.join(n).symlink_metadata().is_ok(),
+    ));
     res.changed = vec![parent.to_path_buf()];
     match extract_into(zip, &dest, root.is_some(), progress, cancel) {
         Ok(()) => {

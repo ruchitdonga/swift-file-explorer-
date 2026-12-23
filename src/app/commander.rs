@@ -87,6 +87,18 @@ impl App {
         if t.panes.len() < 2 {
             return;
         }
+        let newer = |id: u64| -> std::collections::HashSet<String> {
+            c.marks
+                .iter()
+                .filter(|((pid, _), d)| *pid == id && **d == Diff::Newer)
+                .map(|((_, n), _)| n.to_lowercase())
+                .collect()
+        };
+        let both_newer: std::collections::HashSet<String> = newer(t.panes[0].id)
+            .intersection(&newer(t.panes[1].id))
+            .cloned()
+            .collect();
+        let clash = both_newer.len();
         let mut jobs: Vec<(Vec<PathBuf>, PathBuf)> = Vec::new();
         for (i, p) in t.panes.iter().enumerate().take(2) {
             let other = &t.panes[1 - i];
@@ -96,15 +108,34 @@ impl App {
             let paths: Vec<PathBuf> = c
                 .marks
                 .iter()
-                .filter(|((pid, _), d)| *pid == p.id && matches!(d, Diff::OnlyHere | Diff::Newer))
+                .filter(|((pid, n), d)| {
+                    *pid == p.id
+                        && match d {
+                            Diff::OnlyHere => true,
+                            // Same time but different contents: neither side
+                            // is newer, so leave both alone.
+                            Diff::Newer => !both_newer.contains(&n.to_lowercase()),
+                            Diff::Older => false,
+                        }
+                })
                 .map(|((_, n), _)| src.join(&**n))
                 .collect();
             if !paths.is_empty() {
                 jobs.push((paths, dest.to_path_buf()));
             }
         }
+        if clash > 0 {
+            self.toast(
+                ToastKind::Info,
+                format!(
+                    "{clash} changed on both sides with the same date: left alone. Compare them yourself (right-click › Compare contents)."
+                ),
+            );
+        }
         if jobs.is_empty() {
-            self.toast(ToastKind::Info, "The folders are already in sync");
+            if clash == 0 {
+                self.toast(ToastKind::Info, "The folders are already in sync");
+            }
             return;
         }
         for (paths, dest) in jobs {

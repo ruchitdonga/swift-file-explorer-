@@ -261,6 +261,10 @@ impl RcloneRunner {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("could not start rclone: {e}"))?;
+        // Should Swift crash, its mounts end with it: a leftover one would
+        // hold the drive letter and block the next mount.
+        #[cfg(windows)]
+        crate::platform::windows::end_with_us(&child);
         // Keep rclone's last error line so a failed mount can say why
         // ("drive letter already in use", "cannot find WinFsp"...).
         let last = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
@@ -529,7 +533,9 @@ pub fn mount_args(s: &GDriveSettings, target: &Path) -> Vec<String> {
         "--vfs-cache-max-size".into(),
         cache,
         "--dir-cache-time".into(),
-        "1000h".into(),
+        // Google reports changes made elsewhere, so its listings can be
+        // kept. Other services may not: look again now and then.
+        if s.volname.is_empty() { "1000h" } else { "5m" }.into(),
         "--poll-interval".into(),
         "15s".into(),
         "--rc".into(),
@@ -742,6 +748,9 @@ pub fn upload_args(
         "NOTICE".into(),
     ];
     if is_dir {
+        // Never over a different file already there. (rclone ignores this
+        // for single files: the caller looks for those itself.)
+        a.push("--immutable".into());
         a.push("--create-empty-src-dirs".into());
         if mv {
             a.push("--delete-empty-src-dirs".into());
@@ -867,8 +876,12 @@ pub fn install_commands(d: &Detect) -> Vec<(&'static str, &'static str)> {
 pub fn run_in_terminal(cmd: &str) -> std::io::Result<()> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // cmd takes everything between the outer quotes as it is, so paths
+        // quoted inside `cmd` work.
         std::process::Command::new("cmd.exe")
-            .args(["/c", "start", "Swift setup", "cmd.exe", "/k", cmd])
+            .raw_arg(format!("/k \"{cmd}\""))
+            .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
             .spawn()
             .map(|_| ())
     }
@@ -891,6 +904,9 @@ pub fn backoff(n: u32) -> Option<Duration> {
 
 /// Commands to the manager thread.
 pub enum Cmd {
+    /// Files were uploaded into this folder (`a/b`, "" = the top) around
+    /// the mount: make it look again. Answers when that's done.
+    Forget(String, Sender<()>),
     Mount(GDriveSettings),
     Unmount,
     Quit,
@@ -949,6 +965,9 @@ pub struct Manager {
     pub rc: RcAuth,
     /// When the last spawn happened (the drive takes a moment to appear).
     pub started: Option<Instant>,
+    /// The control port in use: the settings' one, or a free one when
+    /// something else (an rclone left from a crash) sits on it.
+    pub port: u16,
     /// Last rclone error line sent to the UI.
     pub detail: String,
 }
@@ -964,12 +983,32 @@ impl Default for Manager {
             status: Status::Unmounted,
             rc: RcAuth::random(),
             started: None,
+            port: 0,
             detail: String::new(),
         }
     }
 }
 
+/// `want` if nothing listens there, else any free port.
+fn free_port(want: u16) -> u16 {
+    use std::net::TcpListener;
+    if TcpListener::bind(("127.0.0.1", want)).is_ok() {
+        return want;
+    }
+    TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map_or(want, |a| a.port())
+}
+
 impl Manager {
+    /// The account's name for messages.
+    fn name(&self) -> String {
+        match &self.settings {
+            Some(s) if !s.volname.is_empty() => s.volname.clone(),
+            _ => "Google Drive".into(),
+        }
+    }
+
     fn set(&mut self, s: Status, out: &mut Vec<Event>) {
         if self.status != s {
             self.status = s.clone();
@@ -986,6 +1025,9 @@ impl Manager {
             let _ = std::fs::create_dir_all(&target);
         }
         self.rc = RcAuth::random();
+        self.port = free_port(s.rc_port);
+        let mut s = s;
+        s.rc_port = self.port;
         match runner.spawn(&mount_args(&s, &target), &self.rc.mount_env()) {
             Ok(p) => {
                 self.proc = Some(p);
@@ -1021,7 +1063,7 @@ impl Manager {
                 self.set(Status::Error(why.clone()), out);
                 out.push(Event::Toast {
                     error: true,
-                    text: format!("Google Drive could not reconnect: {why}"),
+                    text: format!("{} could not reconnect: {why}", self.name()),
                 });
             }
         }
@@ -1031,6 +1073,17 @@ impl Manager {
     pub fn command(&mut self, c: Cmd, runner: &dyn Runner, now: Instant) -> Vec<Event> {
         let mut out = Vec::new();
         match c {
+            Cmd::Forget(dir, done) => {
+                if self.proc.is_some() {
+                    let mut a: Vec<String> = vec!["rc".into(), "vfs/forget".into()];
+                    if !dir.is_empty() {
+                        a.push(format!("dir={dir}"));
+                    }
+                    a.extend(["--url".into(), format!("http://127.0.0.1:{}/", self.port)]);
+                    let _ = runner.run(&a, &self.rc.client_env(), true, Duration::from_secs(5));
+                }
+                let _ = done.send(());
+            }
             Cmd::Mount(s) => {
                 let changed = self.settings.as_ref() != Some(&s);
                 let running = self.proc.as_mut().is_some_and(|p| p.alive());
@@ -1064,9 +1117,9 @@ impl Manager {
         let Some(mut p) = self.proc.take() else {
             return;
         };
-        if let Some(s) = &self.settings {
+        if self.settings.is_some() {
             #[cfg(not(windows))]
-            {
+            if let Some(s) = &self.settings {
                 let t = mount_target(s);
                 for fm in ["fusermount3", "fusermount"] {
                     if crate::platform::which(fm, &[]).is_some() {
@@ -1082,7 +1135,7 @@ impl Manager {
                     "rc".into(),
                     "core/quit".into(),
                     "--url".into(),
-                    format!("http://127.0.0.1:{}/", s.rc_port),
+                    format!("http://127.0.0.1:{}/", self.port),
                 ],
                 &self.rc.client_env(),
                 true,
@@ -1117,7 +1170,7 @@ impl Manager {
             if self.attempt > 0 {
                 out.push(Event::Toast {
                     error: false,
-                    text: "Google Drive reconnected".into(),
+                    text: format!("{} reconnected", self.name()),
                 });
             }
             self.attempt = 0;
@@ -1140,7 +1193,7 @@ impl Manager {
             if was_up {
                 out.push(Event::Toast {
                     error: true,
-                    text: "Google Drive disconnected. Reconnecting…".into(),
+                    text: format!("{} disconnected. Reconnecting…", self.name()),
                 });
             }
             self.failed(why, now, &mut out);
@@ -1208,6 +1261,11 @@ pub struct Handle {
 impl Handle {
     pub fn send(&self, c: Cmd) {
         let _ = self.tx.send(c);
+    }
+
+    /// To send commands from another thread.
+    pub fn sender(&self) -> Sender<Cmd> {
+        self.tx.clone()
     }
 }
 
@@ -1296,6 +1354,79 @@ mod tests {
         assert_eq!(a[5], "client_id=123.apps.googleusercontent.com");
         assert_eq!(a[6], "client_secret=s3cret");
         assert_eq!(connect_args("gdrive", None).len(), 5);
+    }
+
+    /// Real rclone and a real mount of a throwaway local folder (its own
+    /// empty config, no account). Skipped where rclone or FUSE is missing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn uploads_show_up_in_the_mount() {
+        use std::os::unix::fs::PermissionsExt;
+        let (Some(real), true) = (crate::platform::which("rclone", &[]), fuse_present()) else {
+            return;
+        };
+        let d = crate::fs::paths::test_dir("rclone-mount");
+        let (cloud, mnt) = (d.join("cloud"), d.join("mnt"));
+        std::fs::create_dir_all(cloud.join("docs/sub")).unwrap();
+        let exe = d.join("rclone.sh");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\nexport RCLONE_CONFIG={0}/none.conf RCLONE_CACHE_DIR={0}/cache\n\
+                 export RCLONE_CONFIG_BOX_TYPE=alias RCLONE_CONFIG_BOX_REMOTE={0}/cloud\n\
+                 exec {1} \"$@\"\n",
+                d.display(),
+                real.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Something already sits on the control port.
+        let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let s = GDriveSettings {
+            remote: "box".into(),
+            volname: "box".into(),
+            mount_point: mnt.to_string_lossy().into_owned(),
+            rc_port: busy.local_addr().unwrap().port(),
+            ..Default::default()
+        };
+        let r = RcloneRunner { exe: exe.clone() };
+        let mut m = Manager::default();
+        m.command(Cmd::Mount(s), &r, Instant::now());
+        for _ in 0..100 {
+            if is_mounted(&mnt) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let up = is_mounted(&mnt);
+        let names = || {
+            std::fs::read_dir(mnt.join("docs"))
+                .map(|r| r.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        let before = names();
+        let src = d.join("new file.txt");
+        std::fs::write(&src, "hello").unwrap();
+        let args = upload_args(&src, false, "box:docs", "new file.txt", false);
+        let sent = run_upload(&exe, &args, |_, _| {}, || false);
+        let stale = names();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        m.command(Cmd::Forget("docs".into(), tx), &r, Instant::now());
+        let after = names();
+        m.stop(&r);
+        assert!(up, "did not mount: {:?}", m.detail);
+        assert_eq!(before, ["sub"]);
+        assert!(sent.is_ok(), "{sent:?}");
+        assert_eq!(
+            stale,
+            ["sub"],
+            "the mount noticed by itself: Forget isn't needed"
+        );
+        assert!(rx.try_recv().is_ok());
+        assert_eq!(after.len(), 2, "{after:?}");
+        assert!(!is_mounted(&mnt), "still mounted");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

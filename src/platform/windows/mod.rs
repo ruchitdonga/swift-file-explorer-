@@ -151,6 +151,72 @@ pub fn remote_name(letter: char) -> Option<String> {
     (r.0 == 0).then(|| from_wide(&buf))
 }
 
+/// A plain error message (Swift's own window can't be shown).
+pub fn error_box(text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let (t, c) = (wide(text), wide("Swift"));
+    // SAFETY: valid NUL-terminated strings.
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(t.as_ptr()),
+            PCWSTR(c.as_ptr()),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+/// End `child` when this process ends, however it ends.
+pub fn end_with_us(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    // One job for all of them; Windows closes it (and so ends them) with us.
+    static JOB: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    // SAFETY: plain calls on handles we own and a struct of the right size.
+    unsafe {
+        let job = *JOB.get_or_init(|| {
+            let Ok(j) = CreateJobObjectW(None, PCWSTR::null()) else {
+                return 0;
+            };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let _ = SetInformationJobObject(
+                j,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32,
+            );
+            j.0 as isize
+        });
+        if job != 0 {
+            let _ = AssignProcessToJobObject(HANDLE(job as *mut _), HANDLE(child.as_raw_handle()));
+        }
+    }
+}
+
+/// Drive types without a Recycle Bin: removable, network, CD.
+pub fn no_recycle_bin(root: &Path) -> bool {
+    let w = wide(root);
+    // SAFETY: valid NUL-terminated string.
+    let t = unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) };
+    matches!(t, DRIVE_REMOVABLE | DRIVE_REMOTE | DRIVE_CDROM)
+}
+
+/// Set a file's or folder's attribute flags (best effort).
+pub fn set_attributes(path: &Path, attributes: u32) {
+    use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, SetFileAttributesW};
+    let w = wide(path);
+    // SAFETY: valid NUL-terminated string.
+    unsafe {
+        let _ = SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attributes));
+    }
+}
+
 /// Drive letters in use right now. Instant: never touches the drives.
 pub fn used_letters() -> Vec<char> {
     // SAFETY: no arguments.

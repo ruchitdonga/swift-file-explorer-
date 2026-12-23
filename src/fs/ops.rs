@@ -26,6 +26,11 @@ pub trait Trasher: Send + Sync {
     fn trash(&self, paths: &[PathBuf]) -> Result<(), String>;
     /// Restore items previously trashed from these original paths.
     fn restore(&self, originals: &[PathBuf], since: i64) -> Result<(), String>;
+    /// Can this item go to the Recycle Bin? If not, deleting is permanent,
+    /// so it needs the user's confirmation first.
+    fn has_bin(&self, _path: &Path) -> bool {
+        true
+    }
 }
 
 pub struct OsTrash;
@@ -35,7 +40,17 @@ impl Trasher for OsTrash {
         if paths.is_empty() {
             return Ok(());
         }
+        if let Some(p) = paths.iter().find(|p| !self.has_bin(p)) {
+            return Err(format!(
+                "this drive has no Recycle Bin: {}",
+                crate::fs::paths::display(p)
+            ));
+        }
         trash::delete_all(paths).map_err(|e| e.to_string())
+    }
+
+    fn has_bin(&self, path: &Path) -> bool {
+        crate::fs::paths::has_recycle_bin(path)
     }
 
     fn restore(&self, originals: &[PathBuf], since: i64) -> Result<(), String> {
@@ -208,12 +223,47 @@ impl Journal {
     }
 }
 
+/// Are `a` and `b` one existing item, spelled differently ("A.txt" and
+/// "a.txt" on Windows)? On a case-sensitive disk they are two files.
+fn same_item(a: &Path, b: &Path) -> bool {
+    if !a
+        .to_string_lossy()
+        .to_lowercase()
+        .eq(&b.to_string_lossy().to_lowercase())
+    {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (a.symlink_metadata(), b.symlink_metadata()) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    true
+}
+
 /// Apply the inverse of `u`. Returns the entry that re-applies it.
 pub fn invert(u: &Undo, trasher: &dyn Trasher) -> Result<Undo, String> {
     match u {
         Undo::Rename(pairs) | Undo::Move(pairs) => {
+            // Check everything first, so a problem with one item doesn't
+            // leave the others half undone.
+            for (from, to) in pairs {
+                if to.symlink_metadata().is_err() {
+                    return Err(format!("{} is no longer there", to.display()));
+                }
+                if from.symlink_metadata().is_ok()
+                    && !same_item(from, to)
+                    && !pairs.iter().any(|(_, t)| t == from)
+                {
+                    return Err(format!("{} already exists", from.display()));
+                }
+            }
             for (from, to) in pairs.iter().rev() {
-                if from.symlink_metadata().is_ok() {
+                if from.symlink_metadata().is_ok() && !same_item(from, to) {
                     return Err(format!("{} already exists", from.display()));
                 }
                 // A merged move may have removed the emptied source folder.
@@ -314,7 +364,11 @@ pub fn move_path(from: &Path, to: &Path) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(e) if is_cross_device(&e) => {
             let p = Progress::default();
-            copy_tree(from, to, &p, &Cancel::new())?;
+            if let Err(e) = copy_tree(from, to, &p, &Cancel::new()) {
+                // `to` didn't exist before: drop the partial copy.
+                let _ = remove_tree(to);
+                return Err(e);
+            }
             remove_tree(from)
         }
         Err(e) => Err(e),
@@ -348,10 +402,13 @@ fn is_cross_device(e: &io::Error) -> bool {
         || e.kind() == io::ErrorKind::CrossesDevices
 }
 
-fn remove_tree(p: &Path) -> io::Result<()> {
+pub fn remove_tree(p: &Path) -> io::Result<()> {
     let md = p.symlink_metadata()?;
     if md.is_dir() {
         fs::remove_dir_all(p)
+    } else if md.file_type().is_symlink() {
+        // Links to folders need remove_dir on Windows (only the link goes).
+        fs::remove_file(p).or_else(|_| fs::remove_dir(p))
     } else {
         fs::remove_file(p)
     }
@@ -448,6 +505,8 @@ pub struct ConflictAsk {
     /// (size, mtime) of both sides, read on the worker.
     pub src_meta: (u64, i64),
     pub dst_meta: (u64, i64),
+    /// The existing item can't go to a Recycle Bin: Replace deletes it.
+    pub no_bin: bool,
     /// Operation id, filled in by the UI's asker.
     pub op: u64,
     pub reply: Sender<(Choice, bool)>,
@@ -478,6 +537,8 @@ pub struct OpResult {
     pub cancelled: bool,
     /// Top-level names created in the destination (to select them).
     pub created: Vec<PathBuf>,
+    /// Not deleted: their drive has no Recycle Bin, so ask the user first.
+    pub no_bin: Vec<PathBuf>,
 }
 
 /// Ask the UI, blocking this worker until it answers (or cancel).
@@ -490,6 +551,8 @@ struct Ctx<'a> {
     trasher: &'a dyn Trasher,
     apply_all: Option<Choice>,
     errors: Vec<String>,
+    /// The disk is full: don't start on the remaining items.
+    stop: bool,
 }
 
 impl Ctx<'_> {
@@ -503,6 +566,7 @@ impl Ctx<'_> {
             is_dir,
             src_meta: size_mtime(src),
             dst_meta: size_mtime(dst),
+            no_bin: !self.trasher.has_bin(dst),
             op: 0,
             reply: tx,
         }) {
@@ -579,7 +643,11 @@ pub fn copy_file(src: &Path, dst: &Path, p: &Progress, cancel: &Cancel) -> io::R
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
             }
             p.wait_if_paused(cancel);
-            let n = r.read(&mut buf)?;
+            let n = match r.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
             if n == 0 {
                 break;
             }
@@ -611,7 +679,72 @@ pub fn copy_file(src: &Path, dst: &Path, p: &Progress, cancel: &Cancel) -> io::R
     }
     drop(w);
     let _ = fs::set_permissions(&long_dst, md.permissions());
+    copy_attributes(&md, &long_dst);
     p.done_files.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Windows: hidden, system and archive flags go along with a copy (they
+/// aren't part of `permissions()`). Elsewhere nothing to do.
+fn copy_attributes(md: &fs::Metadata, dst: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // READONLY | HIDDEN | SYSTEM | ARCHIVE
+        let a = md.file_attributes() & 0x27;
+        if a & !0x20 != 0 {
+            crate::platform::windows::set_attributes(dst, a);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (md, dst);
+}
+
+/// Copy a file or folder (target must not exist), going on after items
+/// that can't be copied: those are described in `errors`. `Err` only when
+/// the copy must stop: cancelled, or the disk is full.
+fn copy_all(
+    src: &Path,
+    dst: &Path,
+    p: &Progress,
+    cancel: &Cancel,
+    errors: &mut Vec<String>,
+) -> io::Result<()> {
+    if cancel.is_cancelled() {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+    }
+    let mut check = |r: io::Result<()>, at: &Path| match r {
+        Ok(()) => Ok(true),
+        Err(e) if cancel.is_cancelled() || e.kind() == io::ErrorKind::StorageFull => Err(e),
+        Err(e) => {
+            errors.push(describe_io_error(&e, at));
+            Ok(false)
+        }
+    };
+    let md = match src.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) => return check(Err(e), src).map(|_| ()),
+    };
+    if !md.is_dir() {
+        p.set_current(src);
+        return check(copy_file(src, dst, p, cancel), src).map(|_| ());
+    }
+    if !check(fs::create_dir(dst), dst)? {
+        return Ok(());
+    }
+    let list = match fs::read_dir(src) {
+        Ok(rd) => rd,
+        Err(e) => return check(Err(e), src).map(|_| ()),
+    };
+    for e in list {
+        match e {
+            Ok(e) => copy_all(&e.path(), &dst.join(e.file_name()), p, cancel, errors)?,
+            Err(e) => {
+                errors.push(describe_io_error(&e, src));
+            }
+        }
+    }
+    copy_attributes(&md, dst);
     Ok(())
 }
 
@@ -643,7 +776,7 @@ fn transfer(
     cx: &mut Ctx,
     moved: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Option<PathBuf> {
-    if cx.cancel.is_cancelled() {
+    if cx.cancel.is_cancelled() || cx.stop {
         return None;
     }
     let name = src.file_name()?.to_string_lossy().into_owned();
@@ -669,7 +802,7 @@ fn transfer(
     }
     if same {
         // Copy into the same folder: always keep both.
-        target = unique_path(dest_dir, &name);
+        target = unique_item(dest_dir, &name, is_dir);
     } else if target.symlink_metadata().is_ok() {
         let target_is_dir = target.is_dir();
         match cx.resolve(src, &target, is_dir && target_is_dir) {
@@ -678,7 +811,7 @@ fn transfer(
                 cx.progress.done_bytes.fetch_add(size, Ordering::Relaxed);
                 return None;
             }
-            Choice::KeepBoth => target = unique_path(dest_dir, &name),
+            Choice::KeepBoth => target = unique_item(dest_dir, &name, is_dir),
             Choice::Replace => {
                 if is_dir && target_is_dir {
                     // Merge folders: recurse with per-item conflicts.
@@ -697,8 +830,28 @@ fn transfer(
                     }
                     return None;
                 }
+                // Replacing a folder that holds the item itself would take
+                // the item away with it.
+                if crate::fs::paths::is_within(src, &target) {
+                    cx.errors.push(format!(
+                        "Can't replace {}: it contains the item being {}",
+                        target.display(),
+                        if kind == OpKind::Move {
+                            "moved"
+                        } else {
+                            "copied"
+                        }
+                    ));
+                    return None;
+                }
                 // Old file goes to the Recycle Bin, never deleted outright.
-                if let Err(e) = cx.trasher.trash(std::slice::from_ref(&target)) {
+                // On a drive without one, the question said it's permanent.
+                let r = if cx.trasher.has_bin(&target) {
+                    cx.trasher.trash(std::slice::from_ref(&target))
+                } else {
+                    remove_tree(&target).map_err(|e| e.to_string())
+                };
+                if let Err(e) = r {
                     cx.errors
                         .push(format!("Could not replace {}: {e}", target.display()));
                     return None;
@@ -707,9 +860,8 @@ fn transfer(
         }
     }
     cx.progress.set_current(src);
-    let res = match kind {
-        OpKind::Copy => copy_tree(src, &target, cx.progress, cx.cancel),
-        OpKind::Move => match fs::rename(src, &target) {
+    if kind == OpKind::Move {
+        match fs::rename(src, &target) {
             Ok(()) => {
                 if !is_dir {
                     cx.progress
@@ -717,32 +869,58 @@ fn transfer(
                         .fetch_add(md.len(), Ordering::Relaxed);
                     cx.progress.done_files.fetch_add(1, Ordering::Relaxed);
                 }
-                Ok(())
-            }
-            Err(e) if is_cross_device(&e) => {
-                copy_tree(src, &target, cx.progress, cx.cancel).and_then(|_| remove_tree(src))
-            }
-            Err(e) => Err(e),
-        },
-    };
-    match res {
-        Ok(()) => {
-            if kind == OpKind::Move {
                 moved.push((src.to_path_buf(), target.clone()));
+                return Some(target);
             }
-            Some(target)
-        }
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => {
-            // Cancelled mid-copy: remove the partial top-level copy.
-            if kind == OpKind::Copy {
-                let _ = remove_tree(&target);
+            Err(e) if is_cross_device(&e) => {}
+            Err(e) => {
+                cx.errors.push(describe_io_error(&e, src));
+                return None;
             }
-            None
         }
-        Err(e) => {
-            cx.errors.push(describe_io_error(&e, src));
-            None
+    }
+    // A copy, or a move to another drive: copy, then delete the original.
+    let mut failed = Vec::new();
+    let res = copy_all(src, &target, cx.progress, cx.cancel, &mut failed);
+    let complete = res.is_ok() && failed.is_empty();
+    if let Err(e) = res {
+        if cx.cancel.is_cancelled() {
+            // The original is untouched: remove the partial copy.
+            let _ = remove_tree(&target);
+            return None;
         }
+        cx.stop = true;
+        failed.push(describe_io_error(&e, &target));
+    }
+    cx.errors.append(&mut failed);
+    if kind == OpKind::Move {
+        if complete {
+            match remove_tree(src) {
+                Ok(()) => moved.push((src.to_path_buf(), target.clone())),
+                Err(e) => cx.errors.push(format!(
+                    "Copied, but the original could not be removed. {}",
+                    describe_io_error(&e, src)
+                )),
+            }
+        } else if is_dir {
+            cx.errors.push(format!(
+                "Not everything could be copied, so the original folder was kept: {}",
+                src.display()
+            ));
+        }
+    }
+    target.symlink_metadata().is_ok().then_some(target)
+}
+
+/// A free name for a copy of `name` in `dir`. A folder's dots aren't an
+/// extension: "v1.2" becomes "v1.2 (2)".
+fn unique_item(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
+    if is_dir {
+        dir.join(crate::fs::paths::unique_folder_name(name, |n| {
+            dir.join(n).symlink_metadata().is_ok()
+        }))
+    } else {
+        unique_path(dir, name)
     }
 }
 
@@ -763,7 +941,10 @@ pub fn run_transfer(
             ..Default::default()
         };
     }
-    scan(sources, progress, cancel);
+    // Moving within one drive is instant: nothing to count.
+    if kind == OpKind::Copy || !sources.iter().all(|s| same_volume(s, dest)) {
+        scan(sources, progress, cancel);
+    }
     let mut cx = Ctx {
         progress,
         cancel,
@@ -771,6 +952,7 @@ pub fn run_transfer(
         trasher,
         apply_all: None,
         errors: Vec::new(),
+        stop: false,
     };
     let mut created = Vec::new();
     let mut moved = Vec::new();
@@ -800,13 +982,23 @@ pub fn run_transfer(
         changed,
         cancelled: cancel.is_cancelled(),
         created,
+        no_bin: Vec::new(),
     }
 }
 
 /// Send to the Recycle Bin. Undoable.
 pub fn run_trash(paths: &[PathBuf], trasher: &dyn Trasher) -> OpResult {
     let at = crate::util::now_secs();
-    let mut r = OpResult::default();
+    let (paths, no_bin): (Vec<PathBuf>, Vec<PathBuf>) =
+        paths.iter().cloned().partition(|p| trasher.has_bin(p));
+    let paths = paths.as_slice();
+    let mut r = OpResult {
+        no_bin,
+        ..Default::default()
+    };
+    if paths.is_empty() {
+        return r;
+    }
     match trasher.trash(paths) {
         Ok(()) => {
             r.undo = Some(Undo::Trash {
@@ -814,7 +1006,18 @@ pub fn run_trash(paths: &[PathBuf], trasher: &dyn Trasher) -> OpResult {
                 at,
             })
         }
-        Err(e) => r.errors.push(format!("Could not move to Recycle Bin: {e}")),
+        Err(e) => {
+            r.errors.push(format!("Could not move to Recycle Bin: {e}"));
+            // Some may have gone before the problem: keep those undoable.
+            let gone: Vec<PathBuf> = paths
+                .iter()
+                .filter(|p| p.symlink_metadata().is_err())
+                .cloned()
+                .collect();
+            if !gone.is_empty() {
+                r.undo = Some(Undo::Trash { paths: gone, at });
+            }
+        }
     }
     r.changed = parents(paths);
     r
@@ -899,11 +1102,8 @@ pub fn rename(from: &Path, new_name: &str) -> Result<Undo, String> {
     {
         return Err(String::new()); // unchanged
     }
-    // Case-only rename on case-insensitive systems is fine with rename().
-    let case_only = from
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&to.to_string_lossy());
-    if !case_only && to.symlink_metadata().is_ok() {
+    // Changing only upper/lower case is fine where that's the same file.
+    if !same_item(from, &to) && to.symlink_metadata().is_ok() {
         return Err(format!("\"{}\" already exists", new_name.trim()));
     }
     fs::rename(from, &to).map_err(|e| describe_io_error(&e, from))?;
@@ -1014,7 +1214,13 @@ fn replace_text(s: &str, find: &str, with: &str, match_case: bool) -> String {
     }
     let mut out = String::new();
     let mut i = 0;
+    if s.char_indices().any(|(k, _)| !lower.is_char_boundary(k)) {
+        return s.replace(find, with);
+    }
     while let Some(pos) = lower[i..].find(&f) {
+        if !s.is_char_boundary(i + pos) || !s.is_char_boundary(i + pos + f.len()) {
+            return out + &s[i..];
+        }
         out.push_str(&s[i..i + pos]);
         out.push_str(with);
         i += pos + f.len();
@@ -1119,12 +1325,20 @@ pub fn batch_rename_rule(paths: &[PathBuf], rule: &RenameRule) -> (Option<Undo>,
     let mut done = Vec::new();
     for ((from, to), tmp) in plan.iter().zip(temps) {
         let Some(tmp) = tmp else { continue };
-        match fs::rename(&tmp, to) {
-            Ok(()) => done.push((from.clone(), to.clone())),
-            Err(e) => {
-                errors.push(describe_io_error(&e, to));
-                let _ = fs::rename(&tmp, from);
+        // Never over an existing file: the target can be another selected
+        // item that kept its name.
+        let r = if to.symlink_metadata().is_ok() {
+            Err(io::Error::from(io::ErrorKind::AlreadyExists))
+        } else {
+            fs::rename(&tmp, to)
+        };
+        if let Err(e) = r {
+            errors.push(describe_io_error(&e, to));
+            if fs::rename(&tmp, from).is_err() {
+                errors.push(format!("{} is now named {}", from.display(), tmp.display()));
             }
+        } else {
+            done.push((from.clone(), to.clone()));
         }
     }
     ((!done.is_empty()).then_some(Undo::Rename(done)), errors)
@@ -1613,5 +1827,130 @@ pub mod tests {
         assert!((v - 10_000_000.0).abs() < 100_000.0, "{v}");
         // Pausing resets it.
         assert_eq!(r.sample(70.0, 75_000_000, false), None);
+    }
+
+    fn no_ask(_: ConflictAsk) -> bool {
+        panic!("no conflict expected")
+    }
+
+    /// a.txt -> b.txt while b.txt is selected too but keeps its name.
+    #[test]
+    fn batch_rename_never_overwrites() {
+        let d = crate::fs::paths::test_dir("batch-overwrite");
+        for n in ["a.txt", "b.txt"] {
+            fs::write(d.join(n), n).unwrap();
+        }
+        let rule = RenameRule {
+            find: "a".into(),
+            replace: "b".into(),
+            match_case: true,
+            ..Default::default()
+        };
+        for order in [["a.txt", "b.txt"], ["b.txt", "a.txt"]] {
+            let paths: Vec<PathBuf> = order.iter().map(|n| d.join(n)).collect();
+            let (_, errors) = batch_rename_rule(&paths, &rule);
+            assert!(!errors.is_empty(), "{order:?}");
+            assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "a.txt");
+            assert_eq!(fs::read_to_string(d.join("b.txt")).unwrap(), "b.txt");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn case_only_rename_never_overwrites() {
+        let d = crate::fs::paths::test_dir("case-overwrite");
+        fs::write(d.join("a.txt"), "small").unwrap();
+        fs::write(d.join("A.txt"), "BIG").unwrap();
+        assert!(rename(&d.join("a.txt"), "A.txt").is_err());
+        assert_eq!(fs::read_to_string(d.join("A.txt")).unwrap(), "BIG");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Replacing a folder that holds the very file being moved up.
+    #[test]
+    fn replace_never_removes_the_source() {
+        let d = crate::fs::paths::test_dir("replace-self");
+        fs::create_dir(d.join("foo")).unwrap();
+        fs::write(d.join("foo/foo"), "data").unwrap();
+        let tr = TempTrash::new();
+        let replace = |q: ConflictAsk| {
+            let _ = q.reply.send((Choice::Replace, false));
+            true
+        };
+        let r = run_transfer(
+            OpKind::Move,
+            &[d.join("foo/foo")],
+            &d,
+            &Progress::default(),
+            &Cancel::new(),
+            &replace,
+            &tr,
+        );
+        assert!(!r.errors.is_empty());
+        assert_eq!(fs::read_to_string(d.join("foo/foo")).unwrap(), "data");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// One unreadable file must not stop the rest of the folder.
+    #[cfg(unix)]
+    #[test]
+    fn copy_goes_on_after_a_bad_file() {
+        let d = crate::fs::paths::test_dir("bad-file");
+        fs::create_dir_all(d.join("src/sub")).unwrap();
+        fs::create_dir(d.join("dst")).unwrap();
+        for n in ["a", "sub/b", "z"] {
+            fs::write(d.join("src").join(n), n).unwrap();
+        }
+        // A socket can't be opened as a file, even by root.
+        let _s = std::os::unix::net::UnixListener::bind(d.join("src/sub/bad")).unwrap();
+        let r = run_transfer(
+            OpKind::Copy,
+            &[d.join("src")],
+            &d.join("dst"),
+            &Progress::default(),
+            &Cancel::new(),
+            &no_ask,
+            &TempTrash::new(),
+        );
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+        assert!(r.errors[0].contains("bad"), "{:?}", r.errors);
+        for n in ["a", "sub/b", "z"] {
+            assert!(d.join("dst/src").join(n).is_file(), "{n}");
+        }
+        assert!(r.undo.is_some());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folder_copies_keep_dots_in_the_name() {
+        let d = crate::fs::paths::test_dir("dot-folder");
+        fs::create_dir(d.join("v1.2")).unwrap();
+        let r = run_transfer(
+            OpKind::Copy,
+            &[d.join("v1.2")],
+            &d,
+            &Progress::default(),
+            &Cancel::new(),
+            &no_ask,
+            &TempTrash::new(),
+        );
+        assert_eq!(r.created, vec![d.join("v1.2 (2)")]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn undo_checks_everything_before_moving_anything() {
+        let d = crate::fs::paths::test_dir("undo-check");
+        for n in ["a2", "b2", "a"] {
+            fs::write(d.join(n), n).unwrap();
+        }
+        let u = Undo::Rename(vec![
+            (d.join("a"), d.join("a2")),
+            (d.join("b"), d.join("b2")),
+        ]);
+        assert!(invert(&u, &TempTrash::new()).is_err());
+        assert!(d.join("b2").exists() && !d.join("b").exists());
+        let _ = fs::remove_dir_all(&d);
     }
 }

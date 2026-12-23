@@ -178,13 +178,29 @@ fn main() {
             Some("--bench-startup") => bench_startup = true,
             Some(s) if s.starts_with("--") => {}
             _ => {
-                let p = PathBuf::from(a);
+                let p = path_arg(a);
                 start = Some(std::path::absolute(&p).unwrap_or(p));
             }
         }
     }
     let settings = settings::Settings::load();
     run_ui(settings, start, bench_startup, t0, None);
+}
+
+/// A path from the command line. Windows starts Swift for a drive with
+/// `"C:\"`, and the backslash turns the closing quote into part of the
+/// argument: `C:"`.
+fn path_arg(a: std::ffi::OsString) -> PathBuf {
+    match a.to_str().and_then(|s| s.strip_suffix('"')) {
+        Some(s) if cfg!(windows) || s.ends_with(':') => PathBuf::from(format!("{s}\\")),
+        _ => PathBuf::from(a),
+    }
+}
+
+#[test]
+fn drive_argument() {
+    assert_eq!(path_arg("C:\"".into()), PathBuf::from("C:\\"));
+    assert_eq!(path_arg("/tmp/a b".into()), PathBuf::from("/tmp/a b"));
 }
 
 /// The window: normally Swift itself, or with `pick` the browser upload
@@ -252,6 +268,12 @@ fn run_ui(
     );
     if let Err(e) = r {
         eprintln!("swift: {e}");
+        #[cfg(windows)]
+        platform::windows::error_box(&format!(
+            "Swift's window could not open: {e}\n\nThis usually means the graphics driver is \
+             missing or too old (Swift needs OpenGL 2.1 or newer). Installing the latest \
+             driver from your PC's or graphics card's maker fixes it."
+        ));
         std::process::exit(1);
     }
 }

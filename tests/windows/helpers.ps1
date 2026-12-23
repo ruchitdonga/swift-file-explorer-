@@ -91,11 +91,16 @@ Invoke-WebRequest "https://github.com/ruchitdonga/swift-file-explorer-/releases/
 Start-Process $swift "--dialog-agent"; Start-Sleep 2
 $old = @(Procs "--dialog-agent")[0].ProcessId
 Rename-Item $swift "swift.exe.old"; Move-Item "$bin\new.exe" $swift; (Get-Item $swift).LastWriteTime = Get-Date
-Start-Process $swift "`"$files`""; Start-Sleep 9; Shot "swift-main"
+Start-Process $swift "`"$files`"" -RedirectStandardError "$bin\err.txt"; Start-Sleep 9; Shot "swift-main"; Get-Content "$bin\err.txt" -ErrorAction SilentlyContinue
 $now = @(Procs "--dialog-agent")
 Check "0.9.0 helper is replaced when the new Swift starts" ($old -and $now.Count -eq 1 -and $now[0].ProcessId -ne $old) "old $old now $($now.ProcessId)"
 Check "old program file is gone" (-not (Test-Path "$bin\swift.exe.old")) "still there"
 $st = Ipc "state"; Check "Swift's window runs" ($st -match '"app":"swift"' -or $st -match "folder") "$st"
+
+# Explorer opens a drive with "C:\": the backslash swallows the quote.
+$null = Ipc "quit"; Start-Sleep 3
+Start-Process $swift '"C:\"'; Start-Sleep 6; $st = Ipc "state"
+Check "opening a drive" ($st -match '"C:(\\\\|/)"') "$st"; Shot "drive"
 
 # The real picker: type a name, press Enter.
 $out = Join-Path $env:RUNNER_TEMP "out-real.txt"; Remove-Item $out -ErrorAction SilentlyContinue
@@ -127,4 +132,11 @@ Shot "show-in-folder"; [W]::Dump()
 Remove-ItemProperty $run SwiftOpenDialogs, SwiftExplorerCatch -ErrorAction SilentlyContinue
 Start-Sleep 7
 Check "helpers quit when switched off" (@(Procs "-agent").Count -eq 0) "$(@(Procs '-agent').Count) left"
+# Uninstalling removes the program folder.
+$inst = "$env:LOCALAPPDATA\Programs\Swift"; New-Item -ItemType Directory -Force $inst | Out-Null
+Copy-Item $swift "$inst\swift.exe"
+Start-Process "$inst\swift.exe" "--uninstall" -WorkingDirectory $inst; Start-Sleep 3
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep 2; Shot "uninstall"
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep 12
+Check "uninstall removes the folder" (-not (Test-Path $inst)) "$((Get-ChildItem $inst -ErrorAction SilentlyContinue).Name)"
 "$script:fail failed"; exit $script:fail

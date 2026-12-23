@@ -272,16 +272,21 @@ pub fn extract(
         let Some(target) = wanted.get(path) else {
             return Ok(());
         };
+        let long = crate::fs::paths::long_path(target);
+        let failed = |e: std::io::Error| crate::fs::paths::describe_io_error(&e, target);
         if is_dir {
-            std::fs::create_dir_all(target).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&long).map_err(failed)?;
         } else {
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            if let Some(parent) = long.parent() {
+                std::fs::create_dir_all(parent).map_err(failed)?;
             }
-            let mut f = std::fs::File::create(crate::fs::paths::long_path(target))
-                .map_err(|e| crate::fs::paths::describe_io_error(&e, target))?;
-            let n = std::io::copy(r, &mut f).map_err(|e| e.to_string())?;
-            p.done_bytes.fetch_add(n, Ordering::Relaxed);
+            let mut f = std::fs::File::create(&long).map_err(failed)?;
+            if let Err(e) = super::archive::copy_with_progress(r, &mut f, p, cancel) {
+                // Never leave half a file that looks like a whole one.
+                drop(f);
+                let _ = std::fs::remove_file(&long);
+                return Err(failed(e));
+            }
         }
         p.done_files.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -312,25 +317,41 @@ pub fn extract(
             )
             .map_err(|e| e.to_string())?;
             let mut err = None;
-            rd.for_each_entries(|e, r| {
+            // An `Err` stops everything; `Ok(false)` would only stop the
+            // current block of files.
+            let stop = || sevenz_rust::Error::other("stopped");
+            let done = rd.for_each_entries(|e, r| {
                 if cancel.is_cancelled() {
-                    return Ok(false);
+                    return Err(stop());
                 }
-                if let Err(x) = write(&norm(e.name()), e.is_directory(), r) {
+                let path = norm(e.name());
+                if !wanted.contains_key(path.as_str()) {
+                    // Files share one compressed stream: read past this
+                    // one, or the next would start in the wrong place.
+                    std::io::copy(r, &mut std::io::sink())?;
+                } else if let Err(x) = write(&path, e.is_directory(), r) {
                     err = Some(x);
-                    return Ok(false);
+                    return Err(stop());
                 }
                 Ok(true)
-            })
-            .map_err(|e| e.to_string())?;
-            err.map_or(Ok(()), Err)
+            });
+            match (err, done) {
+                (Some(x), _) => Err(x),
+                (None, Err(e)) => Err(e.to_string()),
+                (None, Ok(())) => Ok(()),
+            }
         }
         Kind::Rar => extract_rar(file, &wanted, cancel, p),
     })();
-    if let Err(e) = r {
+    res.cancelled = cancel.is_cancelled();
+    if res.cancelled {
+        // All of these names were free before: drop what was written.
+        for u in tops.values() {
+            let _ = crate::fs::ops::remove_tree(&dest.join(u));
+        }
+    } else if let Err(e) = r {
         res.errors.push(e);
     }
-    res.cancelled = cancel.is_cancelled();
     let created: Vec<PathBuf> = names
         .iter()
         .filter_map(|n| tops.get(n).map(|u| dest.join(u)))
@@ -363,12 +384,14 @@ fn extract_rar(
         let size = h.entry().unpacked_size;
         a = match wanted.get(path.as_str()) {
             Some(t) if is_dir => {
-                std::fs::create_dir_all(t).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(crate::fs::paths::long_path(t))
+                    .map_err(|e| e.to_string())?;
                 h.skip().map_err(|e| e.to_string())?
             }
             Some(t) => {
                 if let Some(parent) = t.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    std::fs::create_dir_all(crate::fs::paths::long_path(parent))
+                        .map_err(|e| e.to_string())?;
                 }
                 let next = h.extract_to(t).map_err(|e| e.to_string())?;
                 p.done_bytes.fetch_add(size, Ordering::Relaxed);
@@ -478,6 +501,39 @@ mod tests {
         let opened = extract_for_open(&zip, "src", "top.txt").unwrap();
         assert_eq!(std::fs::read_to_string(opened).unwrap(), "top");
         assert!(safe_join(&out, "../evil").is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 7-Zip packs many files as one stream ("solid"): taking only the
+    /// last one must still give its own contents.
+    #[test]
+    fn solid_7z_extracts_one_file() {
+        let d = crate::fs::paths::test_dir("solid7z");
+        let z = d.join("s.7z");
+        let mut w = sevenz_rust::SevenZWriter::create(&z).unwrap();
+        let names = ["one.txt", "two.txt", "three.txt"];
+        let mut entries = Vec::new();
+        let mut readers = Vec::new();
+        for n in names {
+            let f = d.join(n);
+            std::fs::write(&f, n.repeat(5000)).unwrap();
+            entries.push(sevenz_rust::SevenZArchiveEntry::from_path(&f, n.into()));
+            readers.push(sevenz_rust::SourceReader::new(
+                std::fs::File::open(&f).unwrap(),
+            ));
+        }
+        w.push_archive_entries(entries, sevenz_rust::SeqReader::new(readers))
+            .unwrap();
+        w.finish().unwrap();
+        let out = d.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let p = Progress::default();
+        let r = extract(&z, "", &["three.txt".into()], &out, &p, &Cancel::new());
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        assert_eq!(
+            std::fs::read_to_string(out.join("three.txt")).unwrap(),
+            "three.txt".repeat(5000)
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
