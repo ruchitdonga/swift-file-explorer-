@@ -32,6 +32,7 @@ function Sel($p) { $null = Ipc "open $p"; Start-Sleep -Milliseconds 1200 }
 Start-Process $swift "`"$d`"" -RedirectStandardError "$bin\err.txt"; Start-Sleep 7
 $st = Ipc "state"; $h = [int64]([regex]::Match($st, '"hwnd":(\d+)').Groups[1].Value)
 $wr = [M]::Rect($h); $x0 = $wr[0]; $y0 = $wr[1]; "row: window at $wr"; Shot "day-start"
+Check "Swift knows its own window" (($wr[2] - $wr[0]) -gt 400) "$wr"
 # The middle of the name in row $i of the list.
 function Row($i) { @(($x0 + 290), ($y0 + 175 + 34 * $i)) }
 

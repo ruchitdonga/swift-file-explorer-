@@ -29,9 +29,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
-    EnumThreadWindows, GetIconInfo, HICON, ICONINFO, IsWindowVisible, PostMessageW, RegisterClassW,
-    SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    WINDOW_EX_STYLE, WM_NULL, WNDCLASSW, WS_POPUP,
+    EnumThreadWindows, GetIconInfo, HICON, ICONINFO, PostMessageW, RegisterClassW, SW_SHOWNORMAL,
+    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WINDOW_EX_STYLE,
+    WM_NULL, WNDCLASSW, WS_POPUP,
 };
 use windows::core::{Interface, PCSTR, PCWSTR};
 
@@ -49,16 +49,22 @@ pub fn com_init() {
 /// The app's main window: the visible top-level window of the UI thread.
 /// Call on the UI thread.
 pub fn main_window() -> isize {
-    // The largest visible top-level window on this thread: the winit window
-    // (not a helper or IME window that may also be visible).
+    // The largest top-level window of winit's window class on this thread.
+    // It isn't visible yet on the first frame, while winit's small helper
+    // window is, so go by the class.
     unsafe extern "system" fn cb(hwnd: HWND, out: LPARAM) -> windows::core::BOOL {
         use windows::Win32::Foundation::RECT;
-        use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow, GetWindowRect};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GW_OWNER, GetClassNameW, GetWindow, GetWindowRect,
+        };
         unsafe {
             let best = &mut *(out.0 as *mut (isize, i64));
             let owned = GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid());
             let mut r = RECT::default();
-            if IsWindowVisible(hwnd).as_bool() && !owned && GetWindowRect(hwnd, &mut r).is_ok() {
+            let mut class = [0u16; 64];
+            let n = GetClassNameW(hwnd, &mut class).max(0) as usize;
+            let ours = String::from_utf16_lossy(&class[..n]) == "Window Class";
+            if ours && !owned && GetWindowRect(hwnd, &mut r).is_ok() {
                 let area = i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
                 if area > best.1 {
                     *best = (hwnd.0 as isize, area);
