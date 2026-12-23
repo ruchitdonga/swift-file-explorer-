@@ -78,6 +78,9 @@ pub struct Remotes {
     /// Drive letter each account got (Windows), kept for the session so
     /// it never drifts to another letter while mounted.
     letters: HashMap<String, char>,
+    /// Control port each account got, kept for the session: the list order
+    /// changes when accounts are added or signed out.
+    ports: HashMap<String, u16>,
     /// rclone's latest mount error per account.
     detail: HashMap<String, String>,
     /// "Test account" results per account (None while running).
@@ -108,6 +111,29 @@ pub fn clean_name(s: &str) -> String {
         .collect::<String>()
         .trim_matches('-')
         .to_string()
+}
+
+/// A control port after `first` (the main Google Drive's) that no other
+/// account has and nothing listens on, trying the account's own place first.
+fn free_port(first: u16, idx: usize, taken: &[u16]) -> u16 {
+    let nth = |i: usize| first.wrapping_add(1 + i as u16);
+    (idx..idx + 200)
+        .map(nth)
+        .find(|p| {
+            *p > 1023
+                && !taken.contains(p)
+                && std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()
+        })
+        .unwrap_or_else(|| nth(idx))
+}
+
+#[test]
+fn accounts_never_share_a_port() {
+    let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let p = busy.local_addr().unwrap().port();
+    assert_ne!(free_port(p.wrapping_sub(1), 0, &[]), p);
+    let a = free_port(41000, 1, &[]);
+    assert_ne!(free_port(41000, 1, &[a]), a);
 }
 
 /// The first free name: `base`, then base2, base3…
@@ -151,6 +177,13 @@ impl App {
                 l
             }
         };
+        let first = self.settings.gdrive.rc_port;
+        let taken: Vec<u16> = self.remotes.ports.values().copied().collect();
+        let port = *self
+            .remotes
+            .ports
+            .entry(name.to_string())
+            .or_insert_with(|| free_port(first, idx, &taken));
         GDriveSettings {
             remote: name.to_string(),
             letter: letter.to_string(),
@@ -158,7 +191,7 @@ impl App {
             cache_max: self.settings.gdrive.cache_max.clone(),
             mount_at_startup: false,
             configured: true,
-            rc_port: self.settings.gdrive.rc_port.wrapping_add(1 + idx as u16),
+            rc_port: port,
             volname: name.to_string(),
         }
     }
@@ -245,8 +278,9 @@ impl App {
                     Ok(o) if o.ok => {
                         let n = o.stdout.lines().filter(|l| !l.trim().is_empty()).count();
                         format!(
-                            "The account works ({n} folders at the top). If it still won't \
-                             mount, it's the mount: try it in a terminal."
+                            "The account works ({} at the top). If it still won't \
+                             mount, it's the mount: try it in a terminal.",
+                            crate::util::count_of(n, "folder")
                         )
                     }
                     Ok(o) => format!(
@@ -371,6 +405,13 @@ impl App {
     pub(super) fn on_remote_event(&mut self, name: String, e: gdrive::Event) {
         match e {
             gdrive::Event::Status(s) => {
+                // Storage it couldn't tell before: ask again.
+                if matches!(s, Status::Mounted(_))
+                    && let Ok(mut m) = self.remotes.about.lock()
+                    && m.get(&name) == Some(&None)
+                {
+                    m.remove(&name);
+                }
                 self.remotes.status.insert(name, s);
             }
             gdrive::Event::Toast { error, text } => self.toast(
@@ -445,6 +486,28 @@ impl App {
             .spawn(move || {
                 use gdrive::Runner;
                 let r = gdrive::RcloneRunner { exe };
+                // Swift's list may be old (an account added in a terminal):
+                // never sign in over an account that exists.
+                let there = r
+                    .run(
+                        &["listremotes".to_string()],
+                        &[],
+                        false,
+                        std::time::Duration::from_secs(20),
+                    )
+                    .is_ok_and(|o| {
+                        o.stdout
+                            .lines()
+                            .any(|l| l.trim().trim_end_matches(':').eq_ignore_ascii_case(&name))
+                    });
+                if there {
+                    out.send(Msg::Toast(
+                        ToastKind::Error,
+                        format!("There is already an account called \"{name}\". Try again."),
+                    ));
+                    out.send(Msg::RemoteConnected);
+                    return;
+                }
                 let mut args: Vec<String> =
                     vec!["config".into(), "create".into(), name.clone(), kind];
                 args.extend(extra);
@@ -902,6 +965,14 @@ impl App {
             self.remotes.confirm_remove = None;
             self.settings.cloud_auto_mount.retain(|x| x != &n);
             self.settings_dirty = true;
+            // Another account may get this name later.
+            self.remotes.detail.remove(&n);
+            if let Ok(mut t) = self.remotes.tests.lock() {
+                t.remove(&n);
+            }
+            if let Ok(mut m) = self.remotes.about.lock() {
+                m.remove(&n);
+            }
             self.remote_remove(&n);
         }
     }
