@@ -423,25 +423,23 @@ impl App {
                     );
                     let hint = if d.tools { "" } else { convert::hint_for(item) };
                     let at = polar(c, (r0 + r1) / 2.0, mid);
-                    let lift = if hint.is_empty() { 0.0 } else { 6.0 };
-                    p.text(
+                    let lift = if hint.is_empty() { 0.0 } else { 7.0 };
+                    // Fixed sizes (no size animation) and pixel-snapped, so
+                    // the text stays sharp.
+                    crisp_text(
+                        &p,
                         at - vec2(0.0, lift),
-                        egui::Align2::CENTER_CENTER,
                         convert::label_for(item),
-                        super::theme::semibold(13.0 + 1.0 * f),
+                        super::theme::semibold(13.5),
                         a(super::theme::mix(pal.text, pal.on_accent, f)),
                     );
                     if !hint.is_empty() {
-                        p.text(
+                        crisp_text(
+                            &p,
                             at + vec2(0.0, 8.0),
-                            egui::Align2::CENTER_CENTER,
-                            hint,
-                            egui::FontId::proportional(10.0),
-                            a(super::theme::mix(
-                                pal.text3,
-                                pal.on_accent.gamma_multiply(0.85),
-                                f,
-                            )),
+                            hint.to_string(),
+                            egui::FontId::proportional(11.0),
+                            a(super::theme::mix(pal.text2, pal.on_accent, f)),
                         );
                     }
                 }
@@ -493,32 +491,32 @@ impl App {
                         },
                     ),
                 };
-                p.text(
+                crisp_text(
+                    &p,
                     c + vec2(0.0, 6.0),
-                    egui::Align2::CENTER_CENTER,
                     top,
-                    egui::FontId::proportional(10.0),
-                    shade(pal.text3),
+                    egui::FontId::proportional(11.0),
+                    shade(pal.text2),
                 );
                 let main_font = if hover.is_some() {
-                    super::theme::semibold(12.5)
+                    super::theme::semibold(13.0)
                 } else {
-                    egui::FontId::proportional(11.0)
+                    egui::FontId::proportional(12.0)
                 };
                 let main_w = p
                     .layout_no_wrap(main.clone(), main_font.clone(), pal.text)
                     .size()
                     .x;
-                p.text(
-                    c + vec2(0.0, 20.0),
-                    egui::Align2::CENTER_CENTER,
+                crisp_text(
+                    &p,
+                    c + vec2(0.0, 21.0),
                     if main_w > rin * 1.7 {
                         main.chars().take(11).collect::<String>() + "…"
                     } else {
                         main
                     },
                     main_font,
-                    shade(hover_col.unwrap_or(pal.text3)),
+                    shade(hover_col.unwrap_or(pal.text2)),
                 );
                 if anim && age < 0.6 {
                     ctx.request_repaint();
@@ -748,6 +746,17 @@ fn clamp_center(ctx: &egui::Context, c: Pos2, r: f32) -> Pos2 {
 }
 
 /// A ring segment from `a0` to `a1` degrees (clockwise from the top).
+/// Text centred on `pos`, its corner snapped to whole screen pixels (with
+/// display scaling) so the glyphs stay sharp instead of falling between
+/// pixels.
+fn crisp_text(p: &egui::Painter, pos: Pos2, text: String, font: egui::FontId, col: Color32) {
+    let g = p.layout_no_wrap(text, font, col);
+    let ppp = p.pixels_per_point();
+    let min = pos - g.size() / 2.0;
+    let snapped = pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp);
+    p.galley(snapped, g, col);
+}
+
 /// A ring segment from radius `r0` to `r1`, angles `a0`..`a1` (degrees,
 /// clockwise from the top). Drawn as one thick arc stroke so egui smooths
 /// (anti-aliases) its edges; a raw triangle mesh would come out jagged.
