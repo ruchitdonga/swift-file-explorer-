@@ -69,7 +69,7 @@ fn box_fits(
             } else {
                 d * left.to_radians().sin()
             };
-            d <= r1 - 5.0 && clear >= SIDE
+            d <= r1 - SIDE && clear >= SIDE
         })
 }
 
@@ -610,7 +610,12 @@ impl App {
                     None => (
                         if d.tools { "TOOLS" } else { kind_label(kind) }.to_string(),
                         if d.paths.len() == 1 {
-                            "1 file".to_string()
+                            if d.paths[0].is_dir() {
+                                "1 folder"
+                            } else {
+                                "1 file"
+                            }
+                            .to_string()
                         } else {
                             format!("{} items", d.paths.len())
                         },
@@ -1156,40 +1161,101 @@ mod tests {
         assert_eq!(ring_radius(40), R_MAX);
     }
 
+    /// Every label a dial can show, in every tile position it can land in
+    /// (most-used items move to the front, so any label can be anywhere),
+    /// for every number of tiles, measured with Swift's real fonts.
     #[test]
-    fn every_label_stays_inside_its_tile() {
-        // A little wider than the real font.
-        let width = |t: &str, size: f32, bold: bool| {
-            t.chars().count() as f32 * size * if bold { 0.62 } else { 0.56 }
-        };
-        let usage = Default::default();
-        for name in [
-            "a.png", "a.mp4", "a.mp3", "a.pdf", "a.docx", "a.zip", "a.csv", "a.xyz",
-        ] {
-            for tools in [false, true] {
-                let items = convert::dial_items(&[PathBuf::from(name)], tools, &usage);
-                let n = items.len();
-                let band = (R_IN + 6.0, ring_radius(n) - 6.0);
-                let half = 180.0 / n.max(1) as f32;
-                for (i, item) in items.iter().enumerate() {
-                    let mid = i as f32 * 2.0 * half;
-                    let hint = if tools { "" } else { convert::hint_for(item) };
-                    let label = convert::label_for(item);
-                    let (r, lines) = fit_text(&label, hint, mid, half, band, &width);
-                    let at = polar(pos2(0.0, 0.0), r, mid);
-                    for l in &lines {
-                        let w = width(&l.text, l.size, l.bold);
-                        assert!(
-                            box_fits((at.x, at.y + l.dy), (w, l.size), mid, half, band),
-                            "{name} tools={tools} {n} tiles: {l:?}"
-                        );
-                    }
-                    assert!(
-                        lines.len() > 1 || hint.is_empty(),
-                        "{name}: hint of {label} dropped"
-                    );
+    fn every_label_fits_every_tile() {
+        let ctx = egui::Context::default();
+        crate::app::theme::install_fonts(&ctx);
+        let dir = crate::fs::paths::test_dir("dial-labels");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut selections: Vec<Vec<PathBuf>> = [
+            "png", "svg", "mp4", "mp3", "srt", "pdf", "docx", "xlsx", "pptx", "txt", "epub",
+            "json", "ttf", "glb", "dxf", "zip", "xyz",
+        ]
+        .iter()
+        .flat_map(|e| {
+            let two: Vec<PathBuf> = vec![format!("a.{e}").into(), format!("b.{e}").into()];
+            [vec![two[0].clone()], two]
+        })
+        .collect();
+        selections.push(vec!["a.png".into(), "b.mp3".into()]);
+        selections.push(vec![dir.clone()]);
+        let mut checked = 0;
+        let mut bad = std::collections::BTreeSet::new();
+        for pass in 0..2 {
+            // Fonts become usable from the second frame on.
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                if pass == 0 {
+                    return;
                 }
-            }
+                let width = |t: &str, size: f32, bold: bool| {
+                    let font = if bold {
+                        crate::app::theme::semibold(size)
+                    } else {
+                        egui::FontId::proportional(size)
+                    };
+                    ui.painter()
+                        .layout_no_wrap(t.to_string(), font, Color32::WHITE)
+                        .size()
+                        .x
+                };
+                for sel in &selections {
+                    for tools in [false, true] {
+                        let items = if tools {
+                            convert::tools_for(sel)
+                        } else {
+                            convert::formats_for(sel)
+                        };
+                        // What the dial can really offer must also keep its
+                        // full size and its hint.
+                        let kind = convert::kind_of_all(sel);
+                        let shown = items.iter().filter(|i| convert::available(kind, i)).count();
+                        for n in 1..=items.len() {
+                            let band = (R_IN + 6.0, ring_radius(n) - 6.0);
+                            let half = 180.0 / n as f32;
+                            for (slot, item) in
+                                (0..n).flat_map(|s| items.iter().map(move |i| (s, *i)))
+                            {
+                                let mid = slot as f32 * 2.0 * half;
+                                let hint = if tools { "" } else { convert::hint_for(item) };
+                                let label = convert::label_for(item);
+                                let (r, lines) = fit_text(&label, hint, mid, half, band, &width);
+                                let at = polar(pos2(0.0, 0.0), r, mid);
+                                let fits = lines.iter().all(|l| {
+                                    let w = width(&l.text, l.size, l.bold);
+                                    box_fits((at.x, at.y + l.dy), (w, l.size), mid, half, band)
+                                });
+                                let full = lines.iter().all(|l| !l.bold || l.size == 13.5)
+                                    && (hint.is_empty() || lines.iter().any(|l| !l.bold));
+                                checked += 1;
+                                // The hub names the hovered item in full.
+                                if convert::available(kind, item)
+                                    && width(&label, 13.0, true) > R_IN * 1.7
+                                {
+                                    bad.insert(format!("{label} is cut in the hub"));
+                                }
+                                if !fits || (!full && n <= shown && convert::available(kind, item)) {
+                                    bad.insert(format!(
+                                        "{label} / {hint}, {n} tiles, tile {slot}: fits={fits} {lines:?}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            out.textures_delta.clear();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("{checked} placements checked");
+        assert!(checked > 1000);
+        assert!(
+            bad.is_empty(),
+            "{} bad:\n{}",
+            bad.len(),
+            bad.into_iter().collect::<Vec<_>>().join("\n")
+        );
     }
 }
