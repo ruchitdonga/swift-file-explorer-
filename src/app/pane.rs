@@ -262,6 +262,8 @@ pub struct Pane {
     pub scroll_to_row: Option<usize>,
     /// Names to select once the listing arrives (after rename, paste...).
     pub pending_select: Vec<Box<str>>,
+    /// When the keyboard last moved the cursor (its outline shows briefly).
+    pub key_moved: Option<Instant>,
     /// Entry to keep focused after a re-sort.
     pub pending_focus: Option<u32>,
     pub cloud_volume: bool,
@@ -316,6 +318,7 @@ impl Pane {
             anchor: None,
             scroll_to_row: None,
             pending_select: Vec::new(),
+            key_moved: None,
             pending_focus: None,
             cloud_volume: false,
             typeahead: String::new(),

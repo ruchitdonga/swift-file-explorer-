@@ -16,6 +16,8 @@ public static class M {
   public static void Click(int x,int y){ SetCursorPos(x,y); Thread.Sleep(150); B(2); B(4); Thread.Sleep(300); }
   public static void Drag(int x,int y,int u,int v){ SetCursorPos(x,y); Thread.Sleep(200); B(2);
     for(int i=1;i<=30;i++){ SetCursorPos(x+(u-x)*i/30,y+(v-y)*i/30); mouse_event(1,0,0,0,UIntPtr.Zero); Thread.Sleep(40);} Thread.Sleep(700); B(4); Thread.Sleep(900); }
+  public static void Press(int x,int y,int dx,int hold){ SetCursorPos(x,y); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(hold/2);
+    for(int i=1;i<=4;i++){ SetCursorPos(x+dx*i/4,y); Thread.Sleep(15);} Thread.Sleep(hold/2); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(900); }
   public static void WinE(){ keybd_event(0x5B,0,0,UIntPtr.Zero); keybd_event(0x45,0,0,UIntPtr.Zero); Thread.Sleep(60); keybd_event(0x45,0,2,UIntPtr.Zero); keybd_event(0x5B,0,2,UIntPtr.Zero); }
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L,T,Rt,B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
@@ -55,6 +57,18 @@ Sel "$d\beta.txt"; Keys "+{F10}" 4000; Check "Windows' own menu opens" ([M]::Men
 Keys "{ESC}" 800; Keys "{ESC}" 500; Check "and closes" (-not [M]::MenuOpen()) "still open"
 $st = Ipc "state"; Check "Swift answers after the menu" ($st -match "beta") "$st"
 Sel "$d\beta.txt"; Keys "%{ENTER}" 3000; Shot "day-properties"; [W]::Dump() | ? { $_ -match "ropert|front" }; Keys "{ESC}"
+
+# Closing tabs with the mouse. Tabs are 214 apart; the x of tab $i:
+function TabX($i) { @(($x0 + 203 + 214 * $i), ($y0 + 23)) }
+function Folder { [regex]::Match((Ipc "state"), '"folder":"([^"]*)"').Groups[1].Value }
+$null = Ipc "open $d"; $null = Ipc "newtab $d-other\given.txt"; Start-Sleep 2; Shot "day-tabs"
+Check "two tabs, a file selected" ((Folder) -like "*day-other") "$(Ipc 'state')"
+[M]::Click(($x0 + 691), ($y0 + 624)); $st = Ipc "state"; Check "the floating bar's x clears the selection" ($st -match '"selected":\[\]') "$st"; Shot "day-barclosed"
+$t = TabX 1; [M]::Click($t[0], $t[1]); Start-Sleep 1; Check "then the tab closes" ((Folder) -like "*day") "$(Ipc 'state')"; Shot "day-tabclosed"
+foreach ($c in @(@("a quick click", 0, 10), @("a click that moves a little", 9, 60), @("a long press", 0, 1400))) {
+  $null = Ipc "newtab $d-other"; Start-Sleep 1; [Windows.Forms.Cursor]::Position = New-Object Drawing.Point ($x0 + 400), ($y0 + 400); Start-Sleep -Milliseconds 400
+  $t = TabX 1; [M]::Press($t[0], $t[1], $c[1], $c[2]); Check "$($c[0]) closes the tab" ((Folder) -like "*day") "$(Ipc 'state')"
+}
 
 # To and from another app with the mouse. Rows sit right of the sidebar.
 $out = Join-Path $env:RUNNER_TEMP "dropped.txt"; Remove-Item $out -ErrorAction SilentlyContinue

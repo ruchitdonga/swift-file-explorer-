@@ -90,7 +90,7 @@ impl App {
                     dragging = Some(i);
                 }
                 let painter = ui.painter_at(rect);
-                let hovered = resp.hovered();
+                let hovered = resp.contains_pointer(); // also on its ×
                 let hov = super::fx::fade(
                     ui.ctx(),
                     ui.scope_id().with(("tabhov", t.uid)),
@@ -115,7 +115,6 @@ impl App {
                         vec2(14.0, 14.0),
                     )
                 };
-                place_icon(&painter, ir, &t.pane().loc, pal.accent);
                 if t.pinned {
                     painter.circle_filled(
                         egui::pos2(rect.right() - 7.0, rect.top() + 7.0),
@@ -123,9 +122,19 @@ impl App {
                         pal.accent,
                     );
                 }
+                // Narrow tabs have room for the × only in place of the icon.
+                let show_close = !t.pinned
+                    && n > 1
+                    && if narrow {
+                        sel && hovered
+                    } else {
+                        sel || hovered
+                    };
+                if !narrow || !show_close {
+                    place_icon(&painter, ir, &t.pane().loc, pal.accent);
+                }
                 let mut closed = false;
                 if !t.pinned && !narrow {
-                    let show_close = n > 1 && (sel || hovered);
                     let text_right = rect.right() - if show_close { 30.0 } else { 8.0 };
                     super::view::paint_text(
                         &painter,
@@ -142,31 +151,51 @@ impl App {
                         if sel { pal.text } else { pal.text3 },
                         false,
                     );
-                    if show_close {
-                        let cr = Rect::from_center_size(
-                            egui::pos2(rect.right() - 15.0, rect.center().y),
-                            vec2(20.0, 20.0),
-                        );
-                        let cresp = ui
-                            .interact(
-                                cr,
-                                ui.scope_id().with(("tabclose", t.uid)),
-                                egui::Sense::click(),
-                            )
-                            .on_hover_text("Close tab (Ctrl+W)");
-                        if cresp.hovered() {
+                }
+                // The × is there even before it shows, so a quick click on a
+                // tab the pointer has only just reached still closes it.
+                if !t.pinned && n > 1 && (!narrow || show_close) {
+                    let center = if narrow {
+                        rect.center()
+                    } else {
+                        egui::pos2(rect.right() - 15.0, rect.center().y)
+                    };
+                    let cr = Rect::from_center_size(center, vec2(20.0, 20.0));
+                    // It also takes drags: a hand that moves a little, or
+                    // holds the button a moment, still means "close", and
+                    // must not start dragging the tab underneath.
+                    let cresp = ui
+                        .interact(
+                            cr.expand(3.0),
+                            ui.scope_id().with(("tabclose", t.uid)),
+                            egui::Sense::click_and_drag(),
+                        )
+                        .on_hover_text("Close tab (Ctrl+W)");
+                    let on = cresp.contains_pointer();
+                    if show_close || on {
+                        if on {
                             painter.rect_filled(cr, CornerRadius::same(5), pal.hover);
                         }
                         super::icons::glyph(
                             &painter,
                             Rect::from_center_size(cr.center(), vec2(10.0, 10.0)),
                             Glyph::Close,
-                            if cresp.hovered() { pal.text } else { pal.text3 },
+                            if on { pal.text } else { pal.text3 },
                         );
-                        if cresp.clicked() {
-                            close = Some(i);
-                            closed = true;
-                        }
+                    }
+                    // Pressed and let go on the ×, however long that took.
+                    let held = cresp.id.with("held");
+                    let (down, up) =
+                        ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
+                    let was = ui.data(|d| d.get_temp::<bool>(held)).unwrap_or(false);
+                    let press = ui.input(|i| i.pointer.primary_pressed()) && on;
+                    ui.data_mut(|d| d.insert_temp(held, press || (was && down)));
+                    if cresp.clicked() || (up && was && on) {
+                        close = Some(i);
+                        closed = true;
+                    }
+                    if cresp.middle_clicked() {
+                        close = Some(i);
                     }
                 }
                 if !closed && (resp.clicked() || resp.drag_started()) {

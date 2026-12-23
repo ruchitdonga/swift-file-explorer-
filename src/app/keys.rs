@@ -46,6 +46,7 @@ pub fn move_cursor(pane: &mut Pane, delta: isize, mods: Modifiers) {
         pane.select_only_row(target);
     }
     pane.scroll_to_row = Some(target);
+    pane.key_moved = Some(Instant::now());
 }
 
 /// Type-ahead: jump to the first entry whose name starts with the typed text.

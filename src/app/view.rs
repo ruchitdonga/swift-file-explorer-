@@ -746,6 +746,7 @@ fn row_body(
         sa = sa.vertical_scroll_offset(pane.vs.scroll_y);
     }
     let focused = cx.focused;
+    let ring = key_ring(ui, pane);
     let font = FontId::proportional(13.0);
     let weak = super::theme::pal(ui).text2;
     let strong = ui.visuals().text_color();
@@ -803,11 +804,11 @@ fn row_body(
                     if !selected && hov > 0.0 {
                         p.rect_filled(pill, r6, pal.hover.gamma_multiply(hov));
                     }
-                    if focused && pane.cursor == Some(row) && !selected {
+                    if focused && pane.cursor == Some(row) && !selected && ring > 0.0 {
                         p.rect_stroke(
                             pill,
                             r6,
-                            Stroke::new(1.0, pal.accent.gamma_multiply(0.8)),
+                            Stroke::new(1.0, pal.accent.gamma_multiply(0.8 * ring)),
                             StrokeKind::Inside,
                         );
                     }
@@ -1306,6 +1307,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         sa = sa.vertical_scroll_offset(pane.vs.scroll_y);
     }
     let focused = cx.focused;
+    let ring = key_ring(ui, pane);
     let out = sa.show_viewport(ui, |ui, viewport| {
         ui.set_height(total_h);
         ui.set_width(body.width());
@@ -1406,11 +1408,11 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 if !selected && hov > 0.0 {
                     p.rect_filled(rect, r8, pal.hover.gamma_multiply(hov * 0.6));
                 }
-                if focused && pane.cursor == Some(row) && !selected {
+                if focused && pane.cursor == Some(row) && !selected && ring > 0.0 {
                     p.rect_stroke(
                         rect,
                         r8,
-                        Stroke::new(1.0, pal.accent.gamma_multiply(0.8)),
+                        Stroke::new(1.0, pal.accent.gamma_multiply(0.8 * ring)),
                         StrokeKind::Inside,
                     );
                 }
@@ -1550,6 +1552,26 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
     if pane.rows.is_empty() {
         empty_message(ui, pane, body);
     }
+}
+
+/// Strength of the outline around the item the keyboard is on: shown only
+/// while moving with the keys, then it fades. A click hides it at once.
+fn key_ring(ui: &Ui, pane: &mut Pane) -> f32 {
+    const SHOW: f32 = 1.5;
+    const FADE: f32 = 0.25;
+    if ui.input(|i| i.pointer.any_pressed()) {
+        pane.key_moved = None;
+    }
+    let Some(at) = pane.key_moved else { return 0.0 };
+    let left = SHOW + FADE - at.elapsed().as_secs_f32();
+    if left <= 0.0 {
+        pane.key_moved = None;
+        return 0.0;
+    }
+    let wait = (left - FADE).max(0.0);
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f32(wait));
+    (left / FADE).min(1.0)
 }
 
 #[cfg(test)]
