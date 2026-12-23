@@ -1396,7 +1396,7 @@ fn page_title(ui: &mut Ui, title: &str, blurb: &str) {
 }
 
 /// A rounded group of rows, with an optional small title above it.
-fn card(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
+pub(super) fn card(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
     let pal = super::theme::pal(ui);
     if let Some(t) = title {
         ui.label(
@@ -1419,7 +1419,7 @@ fn card(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
 }
 
 /// Label (and a short description) on the left, the control on the right.
-fn row(ui: &mut Ui, label: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
+pub(super) fn row(ui: &mut Ui, label: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
     let pal = super::theme::pal(ui);
     let w = ui.available_width();
     ui.allocate_ui_with_layout(
@@ -1448,14 +1448,20 @@ fn row(ui: &mut Ui, label: &str, desc: Option<&str>, control: impl FnOnce(&mut U
     );
 }
 
-fn switch_row(ui: &mut Ui, dirty: &mut bool, on: &mut bool, label: &str, desc: Option<&str>) {
+pub(super) fn switch_row(
+    ui: &mut Ui,
+    dirty: &mut bool,
+    on: &mut bool,
+    label: &str,
+    desc: Option<&str>,
+) {
     row(ui, label, desc, |ui| {
         *dirty |= switch(ui, on).changed();
     });
 }
 
 /// Thin line between rows.
-fn rule(ui: &mut Ui) {
+pub(super) fn rule(ui: &mut Ui) {
     let pal = super::theme::pal(ui);
     let (r, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
@@ -1463,7 +1469,7 @@ fn rule(ui: &mut Ui) {
 }
 
 /// An on/off switch.
-fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
+pub(super) fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
     let pal = super::theme::pal(ui);
     let (r, mut resp) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), egui::Sense::click());
     if resp.clicked() {
@@ -1489,7 +1495,11 @@ fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
 
 /// Buttons joined into one control; the chosen one is filled. True when
 /// the value changed. (Laid out right to left inside a row: drawn reversed.)
-fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, opts: &[(T, &str)]) -> bool {
+pub(super) fn segmented<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    opts: &[(T, &str)],
+) -> bool {
     let pal = super::theme::pal(ui);
     let mut changed = false;
     egui::Frame::new()

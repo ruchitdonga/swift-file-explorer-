@@ -37,6 +37,7 @@ enum Do {
     SameFolder,
     SyncNav,
     DualLayout,
+    CleanMemory,
 }
 
 #[derive(Clone)]
@@ -250,6 +251,8 @@ impl App {
             e("Go to Home", "", Glyph::Up, Do::Go(Location::Home)),
             e("Go to This PC", "", Glyph::Up, Do::Go(Location::ThisPc)),
             e("Go to Network", "", Glyph::Up, Do::Go(Location::Network)),
+            e("Go to Memory", "", Glyph::Up, Do::Go(Location::Memory)),
+            e("Clean memory now", "RAM", Glyph::Refresh, Do::CleanMemory),
             e("Go to Gallery", "", Glyph::Grid, Do::Go(Location::Gallery)),
             e(
                 "Go to Recycle Bin",
@@ -349,6 +352,7 @@ impl App {
             Do::NewTab => self.new_tab_here(),
             Do::Settings => self.settings_ui.open = true,
             Do::CheckUpdates => self.check_for_updates(true),
+            Do::CleanMemory => self.clean_memory(),
             Do::Workspace(i) => self.open_workspace(i),
             Do::SwapPanes => self.swap_panes(),
             Do::SameFolder => self.same_folder_other(),

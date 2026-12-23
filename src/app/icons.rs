@@ -560,6 +560,11 @@ pub mod line {
         Path("M21 15l-5-5L5 21"),
     ];
     pub const PC: &[El] = &[Rect(3.0, 4.0, 18.0, 12.0, 2.0), Path("M1.5 20h21")];
+    pub const MEMORY: &[El] = &[
+        Rect(5.0, 5.0, 14.0, 14.0, 2.5),
+        Rect(9.5, 9.5, 5.0, 5.0, 1.0),
+        Path("M9 5V2 M15 5V2 M9 22v-3 M15 22v-3 M5 9H2 M5 15H2 M22 9h-3 M22 15h-3"),
+    ];
     pub const NETWORK: &[El] = &[
         Circle(12.0, 5.0, 2.5),
         Circle(5.0, 19.0, 2.5),

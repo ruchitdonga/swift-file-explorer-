@@ -11,6 +11,7 @@ mod fx;
 mod gdrive_ui;
 mod icons;
 mod keys;
+mod memory_ui;
 mod ops_ui;
 mod palette;
 mod pane;
@@ -49,6 +50,8 @@ use std::time::{Duration, Instant};
 
 /// Messages from workers to the UI thread.
 pub enum Msg {
+    MemoryInfo(Option<crate::memory::Usage>, Vec<crate::memory::AppUse>),
+    MemoryCleaned(Result<crate::memory::Cleaned, String>),
     List {
         pane: u64,
         generation: u64,
@@ -267,6 +270,7 @@ pub struct App {
     side_tree: sidetree::SideTree,
     device_icons: sidetree::DeviceIcons,
     net: places::NetState,
+    mem: memory_ui::MemState,
     remotes: remotes_ui::Remotes,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
@@ -342,12 +346,14 @@ impl App {
             side_tree: sidetree::SideTree::default(),
             device_icons: sidetree::DeviceIcons::default(),
             net: places::NetState::default(),
+            mem: memory_ui::MemState::default(),
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
             titlebar_dark: None,
             dial: dial_ui::DialState::default(),
         };
+        app.memory_auto_changed();
         let picking = app.opts.pick.is_some();
         let pinned = if picking {
             Vec::new()
@@ -599,6 +605,8 @@ impl App {
                         self.pathbar.request_focus = true;
                     }
                 }
+                Msg::MemoryInfo(u, a) => self.on_memory_info(u, a),
+                Msg::MemoryCleaned(r) => self.on_memory_cleaned(r),
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
                 Msg::DefaultFm(now) => self.on_default_fm(now),
@@ -1391,6 +1399,7 @@ impl App {
             Location::Home => self.home_ui(ui),
             Location::ThisPc => self.this_pc_ui(ui),
             Location::Network => self.network_ui(ui),
+            Location::Memory => self.memory_ui(ui),
             Location::Duplicates(..) => {
                 let pane = &mut self.tabs[tab].panes[idx];
                 if let Some(paths) = dupes_ui::show(ui, pane, &mut self.actions) {

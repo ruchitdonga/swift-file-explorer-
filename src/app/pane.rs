@@ -23,6 +23,8 @@ pub enum Location {
     ThisPc,
     /// Network drives, computers and devices.
     Network,
+    /// RAM use and cleaning.
+    Memory,
     Gallery,
     RecycleBin,
     /// Disk usage map of a folder.
@@ -50,6 +52,7 @@ impl Location {
             Location::Home => "Home".into(),
             Location::ThisPc => "This PC".into(),
             Location::Network => "Network".into(),
+            Location::Memory => "Memory".into(),
             Location::Gallery => "Gallery".into(),
             Location::RecycleBin => "Recycle Bin".into(),
             Location::Tagged(t) => format!("{} tag", crate::tags::name(*t)),
