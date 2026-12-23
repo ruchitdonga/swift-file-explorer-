@@ -413,7 +413,7 @@ cargo test
   button for the usual dialog. See [Browser uploads](#browser-uploads).
 - **Swift for Open dialogs in other apps** (Windows, Settings ›
   Integration, off by default): when any app shows Windows' Open dialog to
-  attach or upload a file (WhatsApp, Discord, Office, Photoshop…), Swift's
+  attach or upload a file (Claude, Chrome, WhatsApp, Discord, Office…), Swift's
   picker opens instead. Pick files and click Open: Swift types them into
   the app's own dialog and presses Open, so the app gets them as usual.
   Cancel cancels. Hold **Shift** while the dialog opens to get Windows'
@@ -614,8 +614,9 @@ at its next restart.
 **"Use Swift for Open dialogs in other apps"** (Settings › Integration,
 Windows, off by default). A small background helper (`swift.exe
 --dialog-agent`, no window) checks the front window a few times a second.
-When it's a standard Windows Open dialog (its button says Open; Save
-dialogs and "Select Folder" pickers are skipped), the helper hides it and
+When it's a standard Windows Open dialog (recognised by its File name box,
+whatever its button says; Save dialogs and "Select Folder" pickers are
+skipped), the helper hides it and
 opens Swift's picker, filtered to the file types the dialog asks for.
 Pick files and click Open (or double-click one): Swift types the full
 path, or the folder and then the names for several files from one
@@ -635,6 +636,15 @@ Windows' aren't covered.
 
 Turning it off deletes that value; the helper notices within 3 seconds and
 quits. Uninstalling Swift removes it too.
+
+Swift keeps its helpers (this one, Win+E and "Open folders from other apps
+in Swift") current: after an update they restart on the new version, and
+starting Swift starts any that are switched on but not running. Settings ›
+Integration shows "Running" next to the switch, or a Start button.
+
+This covers upload buttons in browsers too, since they show the same
+Windows dialog. The browser extension below is only needed on Linux, or if
+you want uploads without the Windows dialog in between.
 
 ### Browser uploads
 
