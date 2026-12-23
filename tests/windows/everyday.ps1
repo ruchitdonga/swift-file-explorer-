@@ -17,6 +17,9 @@ public static class M {
   public static void Drag(int x,int y,int u,int v){ SetCursorPos(x,y); Thread.Sleep(200); B(2);
     for(int i=1;i<=30;i++){ SetCursorPos(x+(u-x)*i/30,y+(v-y)*i/30); mouse_event(1,0,0,0,UIntPtr.Zero); Thread.Sleep(40);} Thread.Sleep(700); B(4); Thread.Sleep(900); }
   public static void WinE(){ keybd_event(0x5B,0,0,UIntPtr.Zero); keybd_event(0x45,0,0,UIntPtr.Zero); Thread.Sleep(60); keybd_event(0x45,0,2,UIntPtr.Zero); keybd_event(0x5B,0,2,UIntPtr.Zero); }
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L,T,Rt,B; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  public static int[] Rect(long h){ R r; GetWindowRect((IntPtr)h, out r); return new int[]{r.L,r.T,r.Rt,r.B}; }
   public static bool MenuOpen(){ IntPtr h=IntPtr.Zero; while((h=FindWindowEx(IntPtr.Zero,h,"#32768",null))!=IntPtr.Zero) if(IsWindowVisible(h)) return true; return false; }
 }
 "@
@@ -28,7 +31,9 @@ function Keys($k, $ms = 900) { [System.Windows.Forms.SendKeys]::SendWait($k); St
 function Sel($p) { $null = Ipc "open $p"; Start-Sleep -Milliseconds 1200 }
 Start-Process $swift "`"$d`"" -RedirectStandardError "$bin\err.txt"; Start-Sleep 7
 $st = Ipc "state"; $h = [int64]([regex]::Match($st, '"hwnd":(\d+)').Groups[1].Value)
-$null = [M]::SetWindowPos([IntPtr]$h, [IntPtr]::Zero, 0, 0, 760, 700, 0x40); Start-Sleep 1; Shot "day-start"; "$st"
+$wr = [M]::Rect($h); $x0 = $wr[0]; $y0 = $wr[1]; "row: window at $wr"; Shot "day-start"
+# The middle of the name in row $i of the list.
+function Row($i) { @(($x0 + 290), ($y0 + 175 + 34 * $i)) }
 
 Sel "$d\alpha.txt"; Keys "^c"
 $c = [System.Windows.Forms.Clipboard]::GetFileDropList(); Check "copied files reach other apps" ($c -contains "$d\alpha.txt") "$c"
@@ -52,14 +57,22 @@ Sel "$d\beta.txt"; Keys "%{ENTER}" 3000; Shot "day-properties"; [W]::Dump() | ? 
 
 # To and from another app with the mouse. Rows sit right of the sidebar.
 $out = Join-Path $env:RUNNER_TEMP "dropped.txt"; Remove-Item $out -ErrorAction SilentlyContinue
-$box = Start-Process powershell -PassThru -ArgumentList "-Sta -NoProfile -ExecutionPolicy Bypass -File `"$root\tests\windows\dropbox.ps1`" -Out `"$out`" -Give `"$d-other\given.txt`" -X 780 -Y 200"
+$box = Start-Process powershell -PassThru -ArgumentList "-Sta -NoProfile -ExecutionPolicy Bypass -File `"$root\tests\windows\dropbox.ps1`" -Out `"$out`" -Give `"$d-other\given.txt`" -X 800 -Y 200"
 Start-Sleep 4; $null = Ipc "open $d"; Start-Sleep 1
-[M]::Click(256, 217); $st = Ipc "state"; "row: $st"
-[M]::Drag(256, 217, 880, 330); Shot "day-dragout"
+# Rows: the folder "Made here", alpha (2), alpha, beta, outside.
+$r = Row 2; [M]::Click($r[0], $r[1]); $st = Ipc "state"; "row: $st"
+[M]::Drag($r[0], $r[1], 900, 330); Shot "day-dragout"
 Check "drag out to another app" ((Test-Path $out) -and (Get-Content $out) -like "$d\*") "$(Get-Content $out -ErrorAction SilentlyContinue)"
 Check "the dragged file is still here" ((Get-ChildItem $d).Count -ge 5) "$((Get-ChildItem $d).Name)"
-[M]::Drag(880, 330, 420, 560); Start-Sleep 1; Shot "day-dragin"
+$r = Row 7; [M]::Drag(900, 330, $r[0], $r[1]); Start-Sleep 1; Shot "day-dragin"
 Check "drag in from another app" ((Test-Path "$d\given.txt") -and (Test-Path "$d-other\given.txt")) "$((Get-ChildItem $d).Name)"
+Remove-Item "$d\given.txt" -ErrorAction SilentlyContinue; "g" | Set-Content "$d-other\given.txt"; Start-Sleep 2
+$r = Row 0; [M]::Drag(900, 330, $r[0], $r[1]); Start-Sleep 1; Shot "day-dragfolder"
+Check "drop on a folder goes into that folder" ((Test-Path "$d\Made here\given.txt") -and -not (Test-Path "$d\given.txt")) "$((Get-ChildItem $d -Recurse).FullName)"
+$n = (Get-ChildItem $d -Recurse).Count; $r = Row 2; [M]::Drag($r[0], $r[1], $r[0], $r[1] + 170); Start-Sleep 1
+Check "a drag inside the same folder changes nothing" ((Get-ChildItem $d -Recurse).Count -eq $n) "$((Get-ChildItem $d -Recurse).FullName)"
+$r = Row 2; [M]::Drag($r[0], $r[1], ($x0 + 290), ($y0 + 175)); Start-Sleep 1
+Check "drag onto a folder moves it there" ((Test-Path "$d\Made here\alpha.txt") -and -not (Test-Path "$d\alpha.txt")) "$((Get-ChildItem $d -Recurse).FullName)"
 Stop-Process $box -Force -ErrorAction SilentlyContinue
 
 # A network drive (this machine's own share).

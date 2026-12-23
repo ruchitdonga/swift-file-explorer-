@@ -209,6 +209,8 @@ pub struct OpsState {
     /// Items cut to the clipboard (drawn dimmed).
     pub cut: HashSet<PathBuf>,
     pub drag: Option<Drag>,
+    /// What was last dragged out of the window, and when that ended.
+    pub dragged_out: Option<(std::time::Instant, Vec<PathBuf>)>,
     pub drop_zones: Vec<(u64, Rect, Option<u32>)>,
     /// Sidebar "Quick access" area: dropping folders there pins them.
     pub pin_zone: Option<Rect>,
@@ -1559,11 +1561,30 @@ impl App {
             )
         });
         if !dropped.is_empty() {
-            let target = pos
+            // The last position egui saw is from before the drag came in, so
+            // ask Windows. Elsewhere the open folder takes the files.
+            #[cfg(windows)]
+            let at = crate::platform::windows::shell::pointer_in_window(self.hwnd).map(|(x, y)| {
+                let s = ctx.pixels_per_point();
+                egui::pos2(x as f32 / s, y as f32 / s)
+            });
+            #[cfg(not(windows))]
+            let at: Option<egui::Pos2> = None;
+            let target = at
                 .and_then(|p| self.drop_target(p, &[]))
                 .or_else(|| self.target_dir());
+            // Another app's files are copied, as the pointer says, unless
+            // Shift asks for a move. Swift's own drag that went out and came
+            // back acts like any drag inside the window.
+            let own = self.ops.dragged_out.take().is_some_and(|(at, paths)| {
+                at.elapsed().as_secs() < 2 && dropped.iter().all(|d| paths.contains(d))
+            });
+            let mode = match Self::drop_mode(&mods) {
+                DropMode::Auto if !own => DropMode::Copy,
+                m => m,
+            };
             match target {
-                Some(t) => self.transfer(dropped, t, Self::drop_mode(&mods)),
+                Some(t) => self.transfer(dropped, t, mode),
                 None => self.toast(ToastKind::Info, "Open a folder to drop files into"),
             }
         }
@@ -1590,6 +1611,7 @@ impl App {
                 if let Err(e) = shell::drag_out(self.hwnd, &paths) {
                     self.toast(ToastKind::Error, e);
                 }
+                self.ops.dragged_out = Some((std::time::Instant::now(), paths));
                 // A move out removes the files here.
                 self.refresh_dirs(&dirs, false);
                 return;

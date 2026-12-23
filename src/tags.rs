@@ -214,7 +214,10 @@ mod tests {
     fn tags_go_with_their_files() {
         let d = Path::new("/t");
         let mut t = Tags::default();
-        t.set(&[d.join("a"), d.join("a/in/x"), d.join("ab")], Some(1));
+        t.set(
+            &[d.join("a"), d.join("a").join("in").join("x"), d.join("ab")],
+            Some(1),
+        );
         t.moved(&d.join("a"), &d.join("b"));
         assert_eq!(t.get(&d.join("b")), Some(1));
         assert_eq!(t.get(&d.join("b").join("in").join("x")), Some(1));

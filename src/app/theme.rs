@@ -230,21 +230,22 @@ fn visuals(p: &Pal) -> Visuals {
     let button = p.button;
     let button_hover = mix(p.button, p.text, 0.08);
     let button_stroke = Stroke::new(1.0, p.card_stroke).color;
-    w.inactive.bg_fill = p.field;
+    // Check boxes, radio circles and slider tracks: clear even when off.
+    w.inactive.bg_fill = mix(p.field, p.text, 0.18);
     w.inactive.weak_bg_fill = button;
     w.inactive.bg_stroke = Stroke::new(1.0, button_stroke);
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
     w.inactive.corner_radius = r;
     w.inactive.expansion = 0.0;
 
-    w.hovered.bg_fill = p.field_hover;
+    w.hovered.bg_fill = mix(p.field, p.text, 0.28);
     w.hovered.weak_bg_fill = button_hover;
     w.hovered.bg_stroke = Stroke::new(1.0, button_stroke);
     w.hovered.fg_stroke = Stroke::new(1.0, p.text);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
 
-    w.active.bg_fill = p.field;
+    w.active.bg_fill = mix(p.field, p.text, 0.28);
     w.active.weak_bg_fill = mix(p.button, p.gap, 0.3);
     w.active.bg_stroke = Stroke::new(1.0, p.accent);
     w.active.fg_stroke = Stroke::new(1.0, p.text);

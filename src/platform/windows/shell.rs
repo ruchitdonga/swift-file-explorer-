@@ -477,6 +477,20 @@ pub fn drag_out(owner: isize, paths: &[PathBuf]) -> Result<(), String> {
     }
 }
 
+/// The mouse pointer inside Swift's window, in pixels from its top left.
+pub fn pointer_in_window(owner: isize) -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    // SAFETY: plain queries that write into `pt`.
+    unsafe {
+        GetCursorPos(&mut pt).ok()?;
+        ScreenToClient(hwnd(owner)?, &mut pt).as_bool()
+    }
+    .then_some((pt.x, pt.y))
+}
+
 /// While dragging: is the mouse pointer over another program's window (or
 /// the desktop) with a button still held? Asks Windows directly, because
 /// egui keeps the last position it saw inside the window once the pointer
