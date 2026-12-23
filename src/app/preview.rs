@@ -62,6 +62,11 @@ pub fn load_preview(path: &Path, kind: Kind, is_dir: bool, cancel: &Cancel) -> P
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let ext = crate::model::ext_of(&name);
+    if ext.eq_ignore_ascii_case("pdf")
+        && let Some((rgba, size)) = crate::convert::pdf::first_page(path, PREVIEW_PX * 2)
+    {
+        return PreviewData::Image(rgba, size);
+    }
     if (kind == Kind::Image && crate::thumbs::can_thumb(ext)) || crate::thumbs::can_shell_thumb(ext)
     {
         if let Some((rgba, size)) = crate::thumbs::thumbnail(path, PREVIEW_PX) {
@@ -82,10 +87,10 @@ pub fn load_preview(path: &Path, kind: Kind, is_dir: bool, cancel: &Cancel) -> P
         }
         let more = buf.len() > TEXT_BYTES;
         buf.truncate(TEXT_BYTES);
-        if buf.contains(&0) {
-            return PreviewData::Nothing;
-        }
-        return PreviewData::Text(String::from_utf8_lossy(&buf).into_owned(), more);
+        return match crate::util::decode_text(&buf) {
+            Some(t) => PreviewData::Text(t, more),
+            None => PreviewData::Nothing,
+        };
     }
     PreviewData::Nothing
 }
@@ -270,7 +275,9 @@ impl App {
             Content::Image(t) => {
                 let s = t.resolution_vec2() / ui.ctx().pixels_per_point();
                 let w = ui.available_width().min(s.x.max(1.0) * 1.5);
-                let scale = (w / s.x).min(360.0 / s.y.max(1.0));
+                // Room for the details and buttons below.
+                let h = (ui.available_height() - 190.0).clamp(80.0, 360.0);
+                let scale = (w / s.x).min(h / s.y.max(1.0));
                 let a = super::fx::progress(
                     ui.ctx(),
                     self.preview.loaded_at.elapsed().as_secs_f32(),
@@ -455,11 +462,13 @@ impl App {
                         let bytes = p.bytes.load(Ordering::Relaxed);
                         ui.weak("Size");
                         ui.horizontal(|ui| {
-                            ui.label(format!(
-                                "{} ({} bytes)",
-                                crate::util::fmt_size(bytes),
-                                crate::util::fmt_count(bytes as usize)
-                            ));
+                            let short = crate::util::fmt_size(bytes);
+                            let exact = crate::util::count_of(bytes as usize, "byte");
+                            ui.label(if short == exact {
+                                exact
+                            } else {
+                                format!("{short} ({exact})")
+                            });
                             if !done {
                                 ui.add(egui::Spinner::new().size(12.0));
                             }

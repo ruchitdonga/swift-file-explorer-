@@ -1044,7 +1044,7 @@ pub fn permanent_delete(paths: &[PathBuf], progress: &Progress, cancel: &Cancel)
     r
 }
 
-fn parents(paths: &[PathBuf]) -> Vec<PathBuf> {
+pub fn parents(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     for p in paths {
         if let Some(d) = p.parent()
@@ -1470,6 +1470,41 @@ impl OpHandle {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// Paths past 260 characters and read-only files: copy, rename, new
+    /// folder and delete must all manage them (Windows is the hard one).
+    #[test]
+    fn long_paths_and_read_only_files() {
+        let d = crate::fs::paths::test_dir("longpath");
+        let mut deep = d.join("src");
+        for _ in 0..6 {
+            deep.push("a folder with quite a long name, sixty characters or so long");
+        }
+        assert!(deep.as_os_str().len() > 300);
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("f.txt"), "x").unwrap();
+        let ro = deep.join("ro.txt");
+        fs::write(&ro, "read only").unwrap();
+        let mut perm = fs::metadata(&ro).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(&ro, perm).unwrap();
+
+        let none = &Cancel::new();
+        copy_tree(&d.join("src"), &d.join("dst"), &Progress::default(), none).unwrap();
+        let copy = d
+            .join("dst")
+            .join(deep.strip_prefix(d.join("src")).unwrap());
+        assert_eq!(fs::read(copy.join("ro.txt")).unwrap(), b"read only");
+        assert!(rename(&copy.join("f.txt"), "g.txt").is_ok());
+        assert!(copy.join("g.txt").exists());
+        assert!(create_new(&copy, true).is_ok());
+        assert!(create_new(&copy, false).is_ok());
+        // What a move to another drive does last.
+        remove_tree(&copy.join("ro.txt")).unwrap();
+        remove_tree(&d.join("src")).unwrap();
+        assert!(!d.join("src").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn verified_copy() {

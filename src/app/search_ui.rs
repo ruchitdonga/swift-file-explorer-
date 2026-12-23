@@ -295,9 +295,9 @@ impl App {
             "scanned"
         };
         let mut txt = format!(
-            "{} {what} · {} matches · {ms} ms",
+            "{} {what} · {} · {ms} ms",
             crate::util::fmt_count(scanned as usize),
-            crate::util::fmt_count(matches as usize)
+            crate::util::count_of(matches as usize, "match")
         );
         if let Some(f) = s.first_ms {
             txt.push_str(&format!(" (first result {f} ms)"));

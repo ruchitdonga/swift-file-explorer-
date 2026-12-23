@@ -72,7 +72,9 @@ fn write_replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.swift-rotate"));
-    std::fs::write(&tmp, bytes)?;
+    std::fs::write(&tmp, bytes).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
     if let Ok(md) = std::fs::metadata(path) {
         let _ = std::fs::set_permissions(&tmp, md.permissions());
     }

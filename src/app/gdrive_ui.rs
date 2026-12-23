@@ -543,7 +543,8 @@ impl App {
                     "Google says \"limit reached\", \"rate limit\" or \"Access blocked\"?",
                 )
                 .id_salt("gd-own-client")
-                .open(self.gdrive.show_own_client.then_some(true))
+                // Opened once after a failed sign-in; then it's the user's.
+.open(std::mem::take(&mut self.gdrive.show_own_client).then_some(true))
                 .show(ui, |ui| {
                         ui.label(
                             "rclone signs in through one Google app shared by every rclone user in the world, \

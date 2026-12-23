@@ -361,7 +361,13 @@ impl App {
                             if (ui.button("Go").clicked() || enter)
                                 && !self.net.address.trim().is_empty()
                             {
-                                go = Some(PathBuf::from(self.net.address.trim()));
+                                let a = self.net.address.trim();
+                                // "nas" means the computer \\nas.
+                                go = Some(if cfg!(windows) && !a.contains(['\\', '/', ':']) {
+                                    PathBuf::from(format!("\\\\{a}"))
+                                } else {
+                                    PathBuf::from(a)
+                                });
                             }
                             ui.add_space(8.0);
                             if ui

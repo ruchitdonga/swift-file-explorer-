@@ -90,7 +90,18 @@ impl App {
         let typing = ctx.egui_wants_keyboard_input() || self.ops.rename.is_some();
         let (events, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
         let cmd = |m: &Modifiers| m.command && !m.alt;
+        // The modifiers held when each key went down: by the end of the
+        // frame Alt may be up again, and Alt+P must not type a "p".
+        let mut held = mods;
         for ev in events {
+            if let Event::Key {
+                pressed: true,
+                modifiers,
+                ..
+            } = &ev
+            {
+                held = *modifiers;
+            }
             match ev {
                 Event::Key {
                     key,
@@ -100,8 +111,8 @@ impl App {
                 } => self.on_key(ctx, key, m, typing),
                 Event::Text(t)
                     if !typing
-                        && !cmd(&mods)
-                        && !mods.alt
+                        && !cmd(&held)
+                        && !held.alt
                         && t.chars().all(|c| !c.is_control())
                         && !t.trim().is_empty() =>
                 {

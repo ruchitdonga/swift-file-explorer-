@@ -84,9 +84,9 @@ pub fn show(ui: &mut Ui, pane: &mut Pane, actions: &mut Vec<Action>) {
         "Measuring…".to_string()
     } else {
         format!(
-            "{} in {} items  ·  click a folder to go in, Back to come out",
+            "{} in {}  ·  click a folder to go in, Back to come out",
             crate::util::fmt_size(total),
-            pane.list.entries.len()
+            crate::util::count_of(pane.list.entries.len(), "item")
         )
     };
     ui.painter().text(

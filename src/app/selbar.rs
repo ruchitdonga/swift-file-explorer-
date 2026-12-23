@@ -33,6 +33,8 @@ impl App {
             && !self.palette.open
             && !self.quicklook.open
             && self.ops.dialog.is_none();
+        // Messages move up to make room for the bar.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("selbar-shown"), show));
         // Keep the last count while it slides away.
         let count = if show {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique((ID, "n")), n));
@@ -117,7 +119,7 @@ impl App {
                                 egui::Popup::menu(&r)
                                     .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                                     .show(|ui| {
-                                        ui.set_min_width(170.0);
+                                        ui.set_width(170.0);
                                         for it in &convert {
                                             let l = crate::convert::label_for(it);
                                             if super::toolbar::menu_row(ui, None, &l, "", true) {

@@ -348,7 +348,11 @@ impl App {
                 (
                     !p.back.is_empty(),
                     !p.fwd.is_empty(),
-                    p.path().and_then(|x| x.parent()).is_some(),
+                    match &p.loc {
+                        Location::Archive { .. } => true,
+                        Location::DiskUsage(d) => d.parent().is_some(),
+                        _ => p.path().and_then(|x| x.parent()).is_some(),
+                    },
                 )
             };
             let clicked = segmented_icons(
@@ -444,7 +448,17 @@ impl App {
         let recycle = self.pane().loc == Location::RecycleBin;
         let mut cmd: Option<Cmd> = None;
         ui.spacing_mut().item_spacing.x = 2.0;
-        let compact = ui.available_width() < 560.0;
+        let room = ui.available_width();
+        // Compare (and its Copy and Sync buttons) needs room too.
+        let extra = match (self.tab().panes.len() > 1, self.compare.is_some()) {
+            (false, _) => 0.0,
+            (true, false) => 150.0,
+            (true, true) => 300.0,
+        };
+        let compact = room < 590.0 + extra;
+        // Very narrow: Sort, View and "…" stay; editing is on the selection
+        // bar, in the right-click menu and on the keyboard.
+        let tiny = room < 400.0 + extra * 0.4;
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("strip-compact"), compact));
         let new_btn = new_button(ui, &pal, in_folder);
@@ -469,7 +483,7 @@ impl App {
             (Glyph::Rename, "Rename", Cmd::Rename, on, None),
             (Glyph::Delete, "Delete", Cmd::Trash, on, None),
         ] {
-            if strip_button(ui, &pal, g, label, en, col, false).clicked() {
+            if !tiny && strip_button(ui, &pal, g, label, en, col, false).clicked() {
                 cmd = Some(c);
             }
         }

@@ -47,6 +47,20 @@ impl SideTree {
         }
     }
 
+    /// These folders changed on disk: read the open ones again.
+    pub fn changed(&self, ctx: &egui::Context, dirs: &[PathBuf], show_hidden: bool) {
+        for d in dirs.iter().filter(|d| self.open.contains(*d)) {
+            self.load(ctx, d, show_hidden);
+        }
+    }
+
+    /// Read every open folder again (hidden items were switched).
+    pub fn reload(&self, ctx: &egui::Context, show_hidden: bool) {
+        for d in &self.open {
+            self.load(ctx, d, show_hidden);
+        }
+    }
+
     /// Reads the subfolders on a worker: a slow or network folder never
     /// blocks the window. Only names are read, so cloud files stay online.
     fn load(&self, ctx: &egui::Context, p: &Path, show_hidden: bool) {

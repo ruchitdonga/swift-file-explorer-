@@ -71,6 +71,24 @@ fn open_render(src: &Path) -> Result<Pdf> {
     })
 }
 
+/// The first page drawn to fit `px` x `px`, for previews (worker only).
+pub fn first_page(src: &Path, px: u32) -> Option<(Vec<u8>, [usize; 2])> {
+    if std::fs::metadata(src).ok()?.len() > 200 * 1024 * 1024 {
+        return None;
+    }
+    let pdf = open_render(src).ok()?;
+    let page = pdf.pages().first()?;
+    let (w, h) = page.render_dimensions();
+    if !(w > 0.0 && h > 0.0) {
+        return None;
+    }
+    let scale = px as f32 / w.max(h);
+    let rgb = render_scaled(page, &hayro::RenderCache::new(), scale);
+    let size = [rgb.width() as usize, rgb.height() as usize];
+    let rgba = image::DynamicImage::ImageRgb8(rgb).to_rgba8();
+    Some((rgba.into_raw(), size))
+}
+
 fn open_edit(src: &Path) -> Result<Document> {
     let doc =
         Document::load(src).map_err(|e| Error::Msg(format!("Can't read {}: {e}", name_of(src))))?;
@@ -103,7 +121,14 @@ fn render_rgb<'a>(
     page: &'a hayro::hayro_syntax::page::Page<'a>,
     cache: &hayro::RenderCache<'a>,
 ) -> image::RgbImage {
-    let scale = DPI / 72.0;
+    render_scaled(page, cache, DPI / 72.0)
+}
+
+fn render_scaled<'a>(
+    page: &'a hayro::hayro_syntax::page::Page<'a>,
+    cache: &hayro::RenderCache<'a>,
+    scale: f32,
+) -> image::RgbImage {
     let pix = hayro::render(
         page,
         cache,

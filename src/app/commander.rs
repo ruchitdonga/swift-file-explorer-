@@ -161,9 +161,17 @@ impl App {
         ui.spacing_mut().item_spacing.x = 4.0;
         let ctx = ui.ctx().clone();
         for (k, label, tip) in KEYS {
-            let text = RichText::new(format!("{k}  {label}")).size(12.5);
-            let b = egui::Button::new(text).min_size(vec2(w, 24.0));
-            if ui.add(b).on_hover_text(tip).clicked() {
+            // The keys themselves only work with Commander keys on (otherwise
+            // F5 refreshes), so only then are they named.
+            let text = if self.settings.commander_keys {
+                format!("{k}  {label}")
+            } else {
+                label.to_string()
+            };
+            let text = RichText::new(text).size(12.5);
+            let b = egui::Button::new(text).truncate();
+            let h = ui.max_rect().height();
+            if ui.add_sized(vec2(w, h), b).on_hover_text(tip).clicked() {
                 match k {
                     "F3" => self.open_quicklook(),
                     "F4" => self.edit_selection(),

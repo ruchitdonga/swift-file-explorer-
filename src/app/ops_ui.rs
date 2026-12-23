@@ -84,6 +84,8 @@ pub enum After {
     Select,
     /// Start inline rename of the created item in this pane.
     Rename(u64),
+    /// Put the created items on the clipboard (copying out of an archive).
+    Clipboard,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -397,6 +399,20 @@ impl App {
         }
         match after {
             After::Nothing => {}
+            After::Clipboard => {
+                if !res.created.is_empty() && !res.cancelled {
+                    self.ops.cut.clear();
+                    let n = res.created.len();
+                    self.clip().set_files(res.created, false);
+                    self.toast(
+                        ToastKind::Info,
+                        format!(
+                            "Copied {} from the archive. Paste where you want.",
+                            plural(n)
+                        ),
+                    );
+                }
+            }
             After::Select => {
                 for t in &mut self.tabs {
                     for p in &mut t.panes {
@@ -451,6 +467,24 @@ impl App {
             Key::Y if ctrl => Cmd::Redo,
             Key::N if ctrl && m.shift => Cmd::NewFolder,
             Key::F10 if m.shift && cfg!(windows) => Cmd::MoreOptions,
+            // The Menu key: the right-click menu, by the focused item.
+            Key::Menu | Key::F10 if m.shift || key == Key::Menu => {
+                let p = self.pane();
+                let b = p.vs.body;
+                let row = p.cursor.unwrap_or(0) as f32 * super::view::row_h();
+                let y = if p.view == crate::settings::ViewMode::Details {
+                    (row - p.vs.scroll_y + super::view::row_h() * 0.7).clamp(0.0, b.height())
+                } else {
+                    b.height() / 3.0
+                };
+                let a = Action::ContextMenu {
+                    pane: p.id,
+                    pos: b.min + egui::vec2(90.0_f32.min(b.width() / 2.0), y),
+                    on_item: !p.selected().is_empty(),
+                };
+                self.actions.push(a);
+                return;
+            }
             _ => return,
         };
         self.run_cmd(ctx, cmd);
@@ -769,6 +803,8 @@ impl App {
                     && one.is_file()
                 {
                     self.open_checksums(one.clone());
+                } else {
+                    self.toast(ToastKind::Info, "Select one file for its checksums");
                 }
             }
             Cmd::WhoLocks => self.open_locks(sel.clone()),
@@ -907,6 +943,14 @@ impl App {
                     crate::fs::archive_view::extract(&file, &inner, &names, &dest, p, c)
                 });
             }
+            Cmd::Copy if !names.is_empty() => {
+                let title = format!("Copying {} from the archive", plural(names.len()));
+                self.spawn_op(title, JMode::Skip, After::Clipboard, move |p, c, _| {
+                    crate::fs::archive_view::extract_for_copy(&file, &inner, &names, p, c)
+                });
+            }
+            Cmd::Undo | Cmd::Redo => self.undo_redo(cmd == Cmd::Undo),
+            Cmd::Copy => {}
             _ => self.toast(
                 ToastKind::Info,
                 "Archives open read-only here. Extract files to change them.",
@@ -1314,7 +1358,10 @@ impl App {
                 // Shift+right-click: straight to Windows' own menu.
                 if cfg!(windows)
                     && ctx.input(|i| i.modifiers.shift)
-                    && self.pane().loc != Location::RecycleBin
+                    && !matches!(
+                        self.pane().loc,
+                        Location::RecycleBin | Location::Archive { .. }
+                    )
                 {
                     let a = self.active;
                     if let Some(i) = self.tabs[a].panes.iter().position(|p| p.id == pane) {
@@ -1359,6 +1406,17 @@ impl App {
                 });
             }
             Action::StartDrag { pane } => {
+                // Items in an archive or the bin aren't files on disk.
+                if self
+                    .pane_by_id(pane)
+                    .is_some_and(|p| matches!(p.loc, Location::Archive { .. }))
+                {
+                    self.toast(
+                        ToastKind::Info,
+                        "To take files out of an archive, copy and paste them, or right-click › Extract",
+                    );
+                    return;
+                }
                 if let Some(p) = self.pane_by_id(pane) {
                     let paths = p.selected_paths();
                     if !paths.is_empty() {
@@ -1405,6 +1463,7 @@ impl App {
                 .flat_map(|t| &t.panes)
                 .find(|p| p.id == *pane)?;
             let dir = match idx {
+                Some(_) if matches!(p.loc, Location::Archive { .. }) => return None,
                 Some(i) => p.list.path_of(*i)?,
                 None => match &p.loc {
                     Location::Folder(d) if p.search.is_none() => d.clone(),
@@ -2318,6 +2377,14 @@ impl App {
                             .enumerate()
                             .map(|(k, (p, d))| ops::rule_name(rule, &file_name(p), s + k, *d))
                             .collect();
+                        // The same name in two folders is no clash.
+                        let key = |k: usize| {
+                            (items[k].0.parent(), news[k].to_lowercase())
+                        };
+                        let mut uses = std::collections::HashMap::new();
+                        for k in 0..items.len() {
+                            *uses.entry(key(k)).or_insert(0u32) += 1;
+                        }
                         egui::Frame::new()
                             .fill(pal.field)
                             .corner_radius(8)
@@ -2328,7 +2395,7 @@ impl App {
                                         for (k, (p, _)) in items.iter().enumerate() {
                                             let old = file_name(p);
                                             let new = &news[k];
-                                            let dup = news.iter().filter(|n| n.eq_ignore_ascii_case(new)).count() > 1;
+                                            let dup = uses.get(&key(k)).is_some_and(|n| *n > 1);
                                             let bad = ops::validate_name(new).is_err();
                                             let changed = *new != old;
                                             if changed {
@@ -2336,6 +2403,10 @@ impl App {
                                             }
                                             if dup || bad {
                                                 problems += 1;
+                                            }
+                                            // Counted above; only so many are drawn.
+                                            if k >= 500 {
+                                                continue;
                                             }
                                             ui.label(egui::RichText::new(&old).color(pal.text2));
                                             ui.label(egui::RichText::new("→").color(pal.text3));
@@ -2355,7 +2426,7 @@ impl App {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new(if problems > 0 {
-                                format!("{changes} will change · {problems} conflict(s) will be skipped")
+                                format!("{changes} will change · {} will be skipped", crate::util::count_of(problems, "conflict"))
                             } else {
                                 format!("{changes} will change")
                             })
@@ -2421,11 +2492,8 @@ impl App {
                                 }
                                 _ => Vec::new(),
                             };
-                            let changed = paths
-                                .first()
-                                .and_then(|p| p.parent())
-                                .map(|d| vec![d.to_path_buf()])
-                                .unwrap_or_default();
+                            // Search results can sit in several folders.
+                            let changed = ops::parents(&paths);
                             OpResult {
                                 undo,
                                 errors,

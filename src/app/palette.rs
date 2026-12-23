@@ -303,6 +303,22 @@ impl App {
 
     fn palette_run(&mut self, d: Do) {
         match d {
+            Do::Cmd(
+                Cmd::Copy
+                | Cmd::Cut
+                | Cmd::CopyPath
+                | Cmd::Rename
+                | Cmd::Trash
+                | Cmd::Compress
+                | Cmd::Compress7z
+                | Cmd::Extract
+                | Cmd::Checksums
+                | Cmd::WhoLocks
+                | Cmd::AddToShelf
+                | Cmd::CreateShortcut,
+            ) if self.pane().selected().is_empty() => {
+                self.toast(super::ToastKind::Info, "Select something first");
+            }
             Do::Cmd(c) => self.actions.push(Action::Cmd(c)),
             Do::Go(l) => self.actions.push(Action::Navigate(l)),
             Do::View(v) => self.set_view(v),
@@ -310,12 +326,7 @@ impl App {
             Do::Dual => self.toggle_dual(),
             Do::Hidden => {
                 self.settings.show_hidden = !self.settings.show_hidden;
-                self.settings_dirty = true;
-                for t in &mut self.tabs {
-                    for p in &mut t.panes {
-                        p.rows_dirty = true;
-                    }
-                }
+                self.show_hidden_changed();
             }
             Do::Extensions => {
                 self.settings.show_extensions = !self.settings.show_extensions;

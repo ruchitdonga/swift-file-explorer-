@@ -160,6 +160,28 @@ fn effective_columns(cx: &ViewCtx) -> Vec<ColumnSpec> {
 /// Column x-ranges: Name stretches to fill the remaining width. In a
 /// narrow pane the columns shrink instead of running off the edge.
 fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f32, f32)> {
+    let least = |c: Column| match c {
+        Column::Size => 80.0,
+        Column::Name => 110.0,
+        Column::Modified | Column::Created | Column::DateTaken => 90.0,
+        _ => 60.0,
+    };
+    // Too narrow for all of them: leave out the last ones (never Name, and
+    // Size only once nothing else is left).
+    let mut cols: Vec<ColumnSpec> = cols.to_vec();
+    while cols.iter().map(|c| least(c.col)).sum::<f32>() > width - 4.0 {
+        let Some(k) = cols
+            .iter()
+            .rposition(|c| !matches!(c.col, Column::Name | Column::Size))
+            .or_else(|| {
+                cols.iter()
+                    .rposition(|c| c.col == Column::Size && cols.len() > 1)
+            })
+        else {
+            break;
+        };
+        cols.remove(k);
+    }
     let mut ws: Vec<f32> = cols
         .iter()
         .map(|c| c.width.max(c.col.min_width()))
@@ -184,12 +206,6 @@ fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f3
                 }
             }
         }
-        let least = |c: Column| match c {
-            Column::Size => 80.0,
-            Column::Name => 110.0,
-            Column::Modified | Column::Created | Column::DateTaken => 90.0,
-            _ => 60.0,
-        };
         let spare: f32 = cols
             .iter()
             .zip(&ws)
@@ -938,8 +954,7 @@ fn row_body(
                                 }
                             }
                             _ if compact => {}
-                            Column::Size if cell.width() > 120.0 => {
-                                // Bar + number, like a level meter.
+                            Column::Size => {
                                 let size = if e.is_dir() {
                                     match (cx.dir_size)(pane, i) {
                                         DirSize::Bytes(b) => Some(b),
@@ -955,7 +970,7 @@ fn row_body(
                                 };
                                 if let Some(size) = size {
                                     let txt = crate::util::fmt_size(size);
-                                    let r = cell.shrink2(vec2(10.0, 0.0));
+                                    let r = cell.shrink2(vec2(8.0, 0.0));
                                     paint_text(&p, r, &txt, font.clone(), weak, true);
                                 }
                             }
@@ -1027,7 +1042,7 @@ fn cell_text(pane: &Pane, cx: &mut ViewCtx, e: &Entry, i: u32, col: Column) -> S
             if e.is_dir() {
                 String::new()
             } else {
-                util::fmt_size_kb(e.size)
+                util::fmt_size(e.size)
             }
         }
         Column::Type => (cx.type_name)(e),

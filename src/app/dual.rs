@@ -104,7 +104,7 @@ impl App {
             .checkbox(&mut s.sync_nav, "Synchronous browsing")
             .changed();
         changed |= ui
-            .checkbox(&mut s.fkey_bar, "Function-key bar (F3…F8)")
+            .checkbox(&mut s.fkey_bar, "Button bar (View, Copy, Move…)")
             .changed();
         changed |= ui
             .checkbox(&mut s.dual_at_start, "Start in dual pane")

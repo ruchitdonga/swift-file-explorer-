@@ -127,12 +127,7 @@ impl App {
             }
         }
         if rows_changed {
-            self.settings_dirty = true;
-            for t in &mut self.tabs {
-                for p in &mut t.panes {
-                    p.rows_dirty = true;
-                }
-            }
+            self.show_hidden_changed();
         }
         ui.separator();
         if ui
@@ -193,6 +188,15 @@ impl App {
                 self.remember_view();
             }
         }
+    }
+
+    /// "Hidden items" was switched: every folder and the sidebar follow.
+    pub(super) fn show_hidden_changed(&mut self) {
+        self.settings_dirty = true;
+        for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+            p.rows_dirty = true;
+        }
+        self.side_tree.reload(&self.ctx, self.settings.show_hidden);
     }
 
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
@@ -376,9 +380,10 @@ impl App {
             });
             rule(ui);
             row(ui, "Text size", None, |ui| {
-                dirty |= ui
-                    .add(egui::Slider::new(&mut s.ui_scale, 0.8..=1.6).step_by(0.05))
-                    .drag_stopped();
+                // Applied when the slider is let go, or on a click or typed
+                // number (never mid-drag: the slider would move away).
+                let r = ui.add(egui::Slider::new(&mut s.ui_scale, 0.8..=1.6).step_by(0.05));
+                dirty |= r.drag_stopped() || (r.changed() && !r.dragged());
             });
             rule(ui);
             row(
@@ -422,6 +427,7 @@ impl App {
 
     fn files_page(&mut self, ui: &mut Ui) {
         let mut dirty = false;
+        let hidden_was = self.settings.show_hidden;
         card(ui, Some("Browsing"), |ui| {
             let s = &mut self.settings;
             row(ui, "New folders open in", None, |ui| {
@@ -556,6 +562,9 @@ impl App {
                 ),
             );
         });
+        if self.settings.show_hidden != hidden_was {
+            self.show_hidden_changed();
+        }
         if dirty {
             self.settings_dirty = true;
             super::apply_style(ui.ctx(), &self.settings);
@@ -598,8 +607,8 @@ impl App {
                 ui,
                 &mut dirty,
                 &mut s.fkey_bar,
-                "Function-key bar",
-                Some("F3 view, F4 edit, F5 copy, F6 move, F7 new folder, F8 delete."),
+                "Button bar",
+                Some("View, edit, copy or move to the other pane, new folder, delete."),
             );
         });
         card(ui, Some("Behaviour"), |ui| {

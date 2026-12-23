@@ -7,7 +7,7 @@ use crate::fs::search::{self, Hit, Query, SearchEvent, Stats};
 use crate::jobs::Cancel;
 use crate::model::{Kind, flags};
 use grep_regex::RegexMatcherBuilder;
-use grep_searcher::sinks::Lossy;
+use grep_searcher::sinks::Bytes;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,7 +53,8 @@ pub fn first_match(
     let _ = searcher.search_path(
         matcher,
         path,
-        Lossy(|lnum, line| {
+        Bytes(|lnum, line| {
+            let line = crate::util::decode_text(line).unwrap_or_default();
             let t: String = line.trim().chars().take(200).collect();
             found = Some((lnum, t.into_boxed_str()));
             Ok(false)

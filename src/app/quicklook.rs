@@ -122,6 +122,11 @@ fn load(path: &Path, is_dir: bool) -> QlData {
         .extension()
         .map(|e| e.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if ext.eq_ignore_ascii_case("pdf")
+        && let Some((rgba, size)) = crate::convert::pdf::first_page(path, IMAGE_PX)
+    {
+        return QlData::Image(rgba, size);
+    }
     if crate::thumbs::can_thumb(&ext) || crate::thumbs::can_shell_thumb(&ext) {
         let px = if crate::thumbs::can_thumb(&ext) {
             IMAGE_PX
@@ -136,10 +141,12 @@ fn load(path: &Path, is_dir: bool) -> QlData {
         use std::io::Read;
         if let Ok(f) = std::fs::File::open(crate::fs::paths::long_path(path)) {
             let mut buf = Vec::new();
-            if f.take(TEXT_BYTES as u64 + 1).read_to_end(&mut buf).is_ok() && !buf.contains(&0) {
+            if f.take(TEXT_BYTES as u64 + 1).read_to_end(&mut buf).is_ok() {
                 let more = buf.len() > TEXT_BYTES;
                 buf.truncate(TEXT_BYTES);
-                return QlData::Text(String::from_utf8_lossy(&buf).into_owned(), more);
+                if let Some(t) = crate::util::decode_text(&buf) {
+                    return QlData::Text(t, more);
+                }
             }
         }
     }
@@ -370,11 +377,17 @@ impl App {
                 let ui = &mut child;
                 // Header: name, details, position, close.
                 ui.horizontal(|ui| {
-                    ui.label(
+                    let name = egui::Label::new(
                         RichText::new(&*e.name)
                             .font(theme::semibold(16.0))
                             .color(pal.text),
                     );
+                    // A long name is cut short, never over the buttons.
+                    let w = (ui.available_width() - 420.0).max(120.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(w);
+                        ui.add(name.truncate());
+                    });
                     let mut detail = crate::model::type_name(&e.name, e.is_dir());
                     if !e.is_dir() {
                         detail.push_str(&format!("  ·  {}", crate::util::fmt_size(e.size)));
@@ -495,7 +508,7 @@ impl App {
                     Content::Folder(names, n) => {
                         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(body));
                         c.label(
-                            RichText::new(format!("{n} items"))
+                            RichText::new(crate::util::count_of(*n, "item"))
                                 .font(theme::semibold(14.0))
                                 .color(pal.text2),
                         );

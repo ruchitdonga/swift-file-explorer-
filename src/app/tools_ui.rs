@@ -35,13 +35,9 @@ fn read_text(p: &std::path::Path) -> Result<Vec<String>, String> {
         return Err(format!("{} is larger than 2 MB", p.display()));
     }
     let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-    if bytes.contains(&0) {
-        return Err(format!("{} is not a text file", p.display()));
-    }
-    Ok(String::from_utf8_lossy(&bytes)
-        .lines()
-        .map(str::to_owned)
-        .collect())
+    let text = crate::util::decode_text(&bytes)
+        .ok_or_else(|| format!("{} is not a text file", p.display()))?;
+    Ok(text.lines().map(str::to_owned).collect())
 }
 
 pub struct LocksWin {

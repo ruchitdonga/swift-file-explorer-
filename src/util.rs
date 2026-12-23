@@ -24,19 +24,37 @@ pub fn fmt_size(bytes: u64) -> String {
     }
 }
 
-/// Explorer-style size column: always in KB, rounded up.
-pub fn fmt_size_kb(bytes: u64) -> String {
-    let kb = bytes.div_ceil(1024);
-    let s = kb.to_string();
-    let mut out = String::with_capacity(s.len() + 4);
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
+/// "1 item", "2 items", "1,234 items".
+pub fn count_of(n: usize, one: &str) -> String {
+    let s = match one.strip_suffix("ch") {
+        _ if n == 1 => one.to_string(),
+        Some(_) => format!("{one}es"),
+        None => format!("{one}s"),
+    };
+    format!("{} {s}", fmt_count(n))
+}
+
+/// Text from a file's first bytes, or `None` for binary data. Knows UTF-8,
+/// UTF-16 with a byte-order mark (Notepad's "Unicode"), and falls back to
+/// Latin-1 for older Windows files.
+pub fn decode_text(b: &[u8]) -> Option<String> {
+    let wide = |b: &[u8], f: fn([u8; 2]) -> u16| {
+        let u: Vec<u16> = b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&u)
+    };
+    match b {
+        [0xFF, 0xFE, rest @ ..] => return Some(wide(rest, u16::from_le_bytes)),
+        [0xFE, 0xFF, rest @ ..] => return Some(wide(rest, u16::from_be_bytes)),
+        _ if b.contains(&0) => return None,
+        _ => {}
     }
-    out.push_str(" KB");
-    out
+    let b = b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b);
+    Some(match std::str::from_utf8(b) {
+        Ok(t) => t.to_owned(),
+        // Only the last character is cut off: the preview stopped there.
+        Err(e) if e.error_len().is_none() => String::from_utf8_lossy(&b[..e.valid_up_to()]).into(),
+        Err(_) => b.iter().map(|&c| c as char).collect(),
+    })
 }
 
 pub fn fmt_count(n: usize) -> String {
@@ -363,8 +381,6 @@ mod tests {
     fn sizes() {
         assert_eq!(fmt_size(0), "0 bytes");
         assert_eq!(fmt_size(1536), "1.5 KB");
-        assert_eq!(fmt_size_kb(1), "1 KB");
-        assert_eq!(fmt_size_kb(1_048_576 * 3), "3,072 KB");
         assert_eq!(fmt_count(1_234_567), "1,234,567");
     }
 
@@ -379,5 +395,20 @@ mod tests {
         assert!(!l.contains(&2));
         assert!(l.contains(&3));
         assert_eq!(l.cost(), 8);
+    }
+
+    #[test]
+    fn text_decoding() {
+        assert_eq!(decode_text(b"\xFF\xFEh\0i\0").as_deref(), Some("hi"));
+        assert_eq!(decode_text(b"\xEF\xBB\xBFhi").as_deref(), Some("hi"));
+        assert_eq!(decode_text(b"caf\xE9 ok").as_deref(), Some("café ok"));
+        assert_eq!(
+            decode_text("ab\u{e9}".as_bytes().split_last().unwrap().1).as_deref(),
+            Some("ab")
+        );
+        assert_eq!(decode_text(b"a\0b"), None);
+        assert_eq!(count_of(1, "match"), "1 match");
+        assert_eq!(count_of(2, "match"), "2 matches");
+        assert_eq!(count_of(0, "item"), "0 items");
     }
 }

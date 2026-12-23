@@ -414,15 +414,62 @@ fn extract_rar(
     Err("This build of Swift can't read RAR files".into())
 }
 
+/// Extract the named items to a fresh temporary folder, for the clipboard.
+/// `created` holds them; there is nothing to undo.
+pub fn extract_for_copy(
+    file: &Path,
+    inner: &str,
+    names: &[String],
+    p: &Progress,
+    cancel: &Cancel,
+) -> OpResult {
+    let dir = temp_root().join(crate::convert::scratch("copy"));
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return OpResult {
+            errors: vec![e.to_string()],
+            ..Default::default()
+        };
+    }
+    let mut res = extract(file, inner, names, &dir, p, cancel);
+    res.undo = None;
+    res.changed = Vec::new();
+    res.created = std::fs::read_dir(&dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    res
+}
+
+/// Where files taken out of archives wait while they are open or copied.
+fn temp_root() -> PathBuf {
+    std::env::temp_dir().join("swift-archive")
+}
+
+/// Remove what earlier sessions left there (worker only). Kept for three
+/// days: a program may still have a file open, or it's on the clipboard.
+pub fn clean_temp() {
+    let Ok(rd) = std::fs::read_dir(temp_root()) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|a| a.as_secs() > 3 * 24 * 3600);
+        if old && e.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Extract one file to a private temporary folder so it can be opened.
 pub fn extract_for_open(file: &Path, inner: &str, name: &str) -> Result<PathBuf, String> {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     file.hash(&mut h);
     inner.hash(&mut h);
-    let dir = std::env::temp_dir()
-        .join("swift-archive")
-        .join(format!("{:016x}", h.finish()));
+    let dir = temp_root().join(format!("{:016x}", h.finish()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let target = dir.join(name);
     let _ = std::fs::remove_file(&target);

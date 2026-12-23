@@ -284,6 +284,7 @@ impl App {
         apply_style(&ctx, &settings);
         let (out, rx) = msg::channel(Some(ctx.clone()));
         spawn_drive_watcher(out.clone());
+        std::thread::spawn(crate::fs::archive_view::clean_temp);
         {
             let out = out.clone();
             let _ = std::thread::Builder::new()
@@ -649,6 +650,8 @@ impl App {
                 self.dirsizes.invalidate(d);
             }
             self.refresh_dirs(&changed);
+            self.side_tree
+                .changed(&self.ctx, &changed, self.settings.show_hidden);
         }
         self.request_fonts();
     }
@@ -1550,8 +1553,12 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut dismiss = None;
+        let bar = ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::unique("selbar-shown")))
+            .unwrap_or(false);
+        let up = if bar { -92.0 } else { -36.0 };
         egui::Area::new(egui::Id::unique("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -36.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, up))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 for (i, t) in self.toasts.iter().enumerate() {
