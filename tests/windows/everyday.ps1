@@ -128,4 +128,15 @@ $null = Ipc "open $d"; Start-Sleep 1; [M]::WinE(); Start-Sleep 3
 $st = Ipc "state"; $front = [W]::Dump()[0]; Check "Win+E opens Swift" ($front -match "Swift" -and $st -match '"folder":null') "$front $st"; Shot "day-wine"
 Remove-ItemProperty $run SwiftWinE; Remove-ItemProperty $adv DisabledHotkeys
 $null = Ipc "quit"; Get-Content "$bin\err.txt" -ErrorAction SilentlyContinue
+
+# Automatic cleaning: the watcher looks every 20 seconds.
+Start-Sleep 3; Add-Content "$cfg\settings.toml" ""; $t = [IO.File]::ReadAllText("$cfg\settings.toml")
+[IO.File]::WriteAllText("$cfg\settings.toml", ($t -replace 'memory_auto_below = \d+', 'memory_auto_below = 99'))
+$hog = Start-Process "$bin\hog app.exe" -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -Command "$b = New-Object byte[] 300MB; for ($i = 0; $i -lt $b.Length; $i += 4096) { $b[$i] = 1 }; Start-Sleep 300; $b.Length"'
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 1; $hog.Refresh(); if ($hog.WorkingSet64 -gt 330MB) { break } }
+$full = $hog.WorkingSet64; Start-Sleep 2
+Start-Process $swift "`"$d`""; for ($i = 0; $i -lt 45; $i++) { Start-Sleep 1; $hog.Refresh(); if ($hog.WorkingSet64 -lt 100MB) { break } }
+Start-Sleep 2; Shot "day-memory-auto"
+Check "automatic cleaning" ($full -gt 300MB -and $hog.WorkingSet64 -lt 100MB) "$full -> $($hog.WorkingSet64) after $i s; $(Select-String memory_auto "$cfg\settings.toml")"
+Stop-Process $hog -Force -ErrorAction SilentlyContinue; $null = Ipc "quit"
 "$script:fail failed"; exit $script:fail

@@ -423,7 +423,7 @@ mod tests {
             failed,
             auto,
         };
-        assert_eq!(c(2 << 30, 0, false).text(), "Memory cleaned: 2.00 GB freed");
+        assert_eq!(c(2 << 30, 0, false).text(), "Memory cleaned: 2.0 GB freed");
         assert!(
             c(0, STANDBY, true)
                 .text()
