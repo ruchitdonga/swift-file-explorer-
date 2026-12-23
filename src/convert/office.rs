@@ -13,27 +13,14 @@ const SCRIPT: &str = r#"
 param([string]$app, [string]$src, [string]$out, [int]$fmt)
 $ErrorActionPreference = "Stop"
 if ($app -eq "word") {
-    # Opening a PDF makes Word ask "convert to an editable document?" even when hidden, which would
-    # hang. Switch that one prompt off for this run, then put your setting back exactly as it was.
-    $key = "HKCU:\Software\Microsoft\Office\16.0\Word\Options"
-    $isPdf = $src.ToLower().EndsWith(".pdf")
-    if ($isPdf) {
-        $old = (Get-ItemProperty $key -Name DisableConvertPdfWarning -ErrorAction SilentlyContinue).DisableConvertPdfWarning
-        New-Item $key -Force -ErrorAction SilentlyContinue | Out-Null
-        Set-ItemProperty $key -Name DisableConvertPdfWarning -Value 1 -Type DWord
-    }
-    try {
-        $a = New-Object -ComObject Word.Application
-        $a.DisplayAlerts = 0
-        $d = $a.Documents.Open($src, $false, $true, $false)
-        try { $d.SaveAs2($out, $fmt) } finally { $d.Close(0) }
-        if ($a.Documents.Count -eq 0) { $a.Quit() }
-    } finally {
-        if ($isPdf) {
-            if ($null -eq $old) { Remove-ItemProperty $key -Name DisableConvertPdfWarning -ErrorAction SilentlyContinue }
-            else { Set-ItemProperty $key -Name DisableConvertPdfWarning -Value $old -Type DWord }
-        }
-    }
+    $a = New-Object -ComObject Word.Application
+    $a.DisplayAlerts = 0
+    # Opening a PDF makes Word ask "convert to an editable document?" (with a "don't show again"
+    # box). Hidden, that question would hang, so Word is shown for PDFs.
+    if ($src.ToLower().EndsWith(".pdf")) { $a.Visible = $true; $a.Activate() }
+    $d = $a.Documents.Open($src, $false, $true, $false)
+    try { $d.SaveAs2($out, $fmt) } finally { $d.Close(0) }
+    if ($a.Documents.Count -eq 0) { $a.Quit() }
 } elseif ($app -eq "excel") {
     $a = New-Object -ComObject Excel.Application
     $a.DisplayAlerts = $false
@@ -189,7 +176,7 @@ fn run(mut cmd: Command, ctx: &Ctx) -> Result<()> {
 }
 
 fn office_save(app: &str, src: &Path, out: &Path, code: i32, ctx: &Ctx) -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("swift-office-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(super::scratch("office"));
     std::fs::create_dir_all(&dir)?;
     let script = dir.join("office.ps1");
     std::fs::write(&script, SCRIPT)?;
@@ -207,7 +194,9 @@ fn office_save(app: &str, src: &Path, out: &Path, code: i32, ctx: &Ctx) -> Resul
     .arg(&src)
     .arg(out)
     .arg(code.to_string());
-    run(cmd, ctx)
+    let r = run(cmd, ctx);
+    let _ = std::fs::remove_dir_all(&dir);
+    r
 }
 
 fn libreoffice_save(src: &Path, out: &Path, fmt: &str, ctx: &Ctx) -> Result<()> {
@@ -275,7 +264,7 @@ pub fn pdf_to_docx(src: &Path, ctx: &Ctx) -> Result<Vec<PathBuf>> {
         let exe = soffice().ok_or_else(|| {
             Error::Msg("PDF to DOCX needs Microsoft Word or LibreOffice installed".into())
         })?;
-        let dir = std::env::temp_dir().join(format!("swift-lo-pdf-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(super::scratch("lo-pdf"));
         std::fs::create_dir_all(&dir)?;
         let mut cmd = Command::new(exe);
         cmd.args([
@@ -339,8 +328,7 @@ pub fn convert(paths: &[PathBuf], fmt: &str, ctx: &Ctx) -> Result<Vec<PathBuf>> 
         }
         // Spreadsheet -> JSON: first sheet as CSV, then rows.
         if kind == "spreadsheet" && fmt == "json" {
-            let csv =
-                std::env::temp_dir().join(format!("swift-sheet-{}-{i}.csv", std::process::id()));
+            let csv = std::env::temp_dir().join(super::scratch("sheet") + ".csv");
             let (app, progid) = app_for(kind);
             if has_app(progid) {
                 office_save(app, src, &csv, 62, ctx)?;
@@ -366,7 +354,7 @@ pub fn convert(paths: &[PathBuf], fmt: &str, ctx: &Ctx) -> Result<Vec<PathBuf>> 
             // A folder "<name> slides" with one picture per slide.
             let stem = super::split_ext(&name).0;
             let folder = src.parent().unwrap_or(Path::new("."));
-            let tmp = folder.join(format!(".swift-slides-{}", std::process::id()));
+            let tmp = folder.join(format!(".{}", super::scratch("slides")));
             let _ = std::fs::remove_dir_all(&tmp);
             let r = (|| -> Result<()> {
                 if use_office {

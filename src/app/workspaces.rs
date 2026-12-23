@@ -80,7 +80,8 @@ impl App {
         let mut delete = None;
         for (i, w) in self.settings.workspaces.iter().enumerate() {
             ui.horizontal(|ui| {
-                let label = format!("{}  ·  {} tabs", w.name, w.tabs.len());
+                let n = w.tabs.len();
+                let label = format!("{}  ·  {n} tab{}", w.name, if n == 1 { "" } else { "s" });
                 let r = ui.add(
                     egui::Button::new(label)
                         .frame(false)

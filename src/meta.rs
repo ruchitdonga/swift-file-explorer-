@@ -142,7 +142,7 @@ impl MetaCache {
                             };
                         }
                     };
-                    let m = read(&key.0);
+                    let m = crate::jobs::guard(|| read(&key.0)).unwrap_or_default();
                     if tx.send((key, m)).is_err() {
                         return;
                     }

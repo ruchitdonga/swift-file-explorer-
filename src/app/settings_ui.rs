@@ -50,12 +50,7 @@ impl App {
         for size in crate::settings::IconSize::ALL {
             let on = view == ViewMode::Grid && self.settings.icon_size == size;
             if ui.radio(on, size.label()).clicked() && !on {
-                self.settings.icon_size = size;
-                self.settings_dirty = true;
-                super::apply_style(ui.ctx(), &self.settings);
-                self.thumbs.clear_queue();
-                self.set_view(ViewMode::Grid);
-                self.remember_view();
+                self.set_icon_view(size);
                 ui.close();
             }
         }

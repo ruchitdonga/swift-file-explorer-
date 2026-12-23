@@ -278,7 +278,16 @@ impl App {
                     q.op = id;
                     o2.send(Msg::Op(OpMsg::Conflict(q)))
                 };
-                let res = f(&progress, &cancel, &ask);
+                let res = crate::jobs::guard(|| f(&progress, &cancel, &ask)).unwrap_or_else(|| {
+                    OpResult {
+                        errors: vec![
+                            "Something went wrong inside Swift, so this stopped early. \
+                             Check the result before going on."
+                                .into(),
+                        ],
+                        ..Default::default()
+                    }
+                });
                 out.send(Msg::Op(OpMsg::Done {
                     op: id,
                     res,
@@ -2172,12 +2181,12 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(if no_bin {
                         format!(
-                            "This drive has no Recycle Bin, so {} will be deleted permanently. Undo won't bring them back. (On a cloud drive, the service may still keep them in its own bin.)",
+                            "This drive has no Recycle Bin, so {} will be deleted permanently. This can't be undone. (A cloud service may still keep a copy in its own bin.)",
                             plural(n)
                         )
                     } else {
                         format!(
-                            "{} will be deleted permanently. They will not go to the Recycle Bin and this can't be undone.",
+                            "{} will be deleted permanently. This skips the Recycle Bin and can't be undone.",
                             plural(n)
                         )
                     });

@@ -207,10 +207,11 @@ impl Thumbs {
                                 };
                             }
                         };
-                        let (rgba, size) = match thumbnail(&key.0, key.2) {
-                            Some((r, s)) => (Some(r), s),
-                            None => (None, [0, 0]),
-                        };
+                        let (rgba, size) =
+                            match crate::jobs::guard(|| thumbnail(&key.0, key.2)).flatten() {
+                                Some((r, s)) => (Some(r), s),
+                                None => (None, [0, 0]),
+                            };
                         if tx.send(Decoded { key, size, rgba }).is_err() {
                             return;
                         }

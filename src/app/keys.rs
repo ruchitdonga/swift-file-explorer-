@@ -3,6 +3,7 @@
 use super::App;
 use super::pane::Pane;
 use crate::model::Row;
+use crate::settings::IconSize;
 use eframe::egui::{self, Event, Key, Modifiers};
 use std::time::{Duration, Instant};
 
@@ -236,8 +237,22 @@ impl App {
             Key::A if ctrl => self.pane_mut().select_all(),
             Key::Num6 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Details),
             Key::Num5 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::List),
-            Key::Num2 | Key::Num3 | Key::Num4 if ctrl && m.shift => {
-                self.set_view(crate::settings::ViewMode::Grid)
+            // With Shift held, 1 arrives as "!".
+            Key::Num1 | Key::Exclamationmark if ctrl && m.shift => {
+                self.set_icon_view(IconSize::ExtraLarge)
+            }
+            Key::Num2 if ctrl && m.shift => self.set_icon_view(IconSize::Large),
+            Key::Num3 if ctrl && m.shift => self.set_icon_view(IconSize::Medium),
+            Key::Num4 if ctrl && m.shift => self.set_icon_view(IconSize::Small),
+            Key::Num7 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Tiles),
+            Key::Num8 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Content),
+            // A space inside a name being typed ("new f") is part of it.
+            Key::Space
+                if !m.any()
+                    && !self.pane().typeahead.is_empty()
+                    && self.pane().typeahead_at.elapsed() < Duration::from_millis(900) =>
+            {
+                type_ahead(self.pane_mut(), " ")
             }
             Key::Space if !ctrl && !m.shift && !m.alt => self.open_quicklook(),
             Key::Space if ctrl => {

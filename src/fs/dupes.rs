@@ -118,6 +118,12 @@ fn walk(root: &Path, cancel: &Cancel, stats: &DupStats) -> Tree {
     t
 }
 
+/// Oldest first; of equally old copies, the one highest up first.
+fn oldest_first(a: &(PathBuf, i64), b: &(PathBuf, i64)) -> std::cmp::Ordering {
+    let depth = |p: &PathBuf| p.components().count();
+    (a.1, depth(&a.0), &a.0).cmp(&(b.1, depth(&b.0), &b.0))
+}
+
 /// "Select duplicates (keep oldest)": everything but the oldest copy of
 /// each set. The sets overlap (a file can be in a duplicate folder and also
 /// have a copy elsewhere), so what one set keeps must survive the others:
@@ -228,7 +234,7 @@ pub fn find(root: &Path, focus: &[PathBuf], cancel: &Cancel, stats: &Arc<DupStat
                 }
             }
             for (_, mut fs) in full.into_iter().filter(|(_, g)| g.len() > 1) {
-                fs.sort_by_key(|(_, t)| *t);
+                fs.sort_by(oldest_first);
                 sets.push(DupSet {
                     size,
                     files: fs,
@@ -294,7 +300,7 @@ pub fn find(root: &Path, focus: &[PathBuf], cancel: &Cancel, stats: &Arc<DupStat
             }
         }
         for (_, mut ds) in by_content.into_iter().filter(|(_, g)| g.len() > 1) {
-            ds.sort_by_key(|(_, t)| *t);
+            ds.sort_by(oldest_first);
             let size = shape.get(&ds[0].0).map_or(0, |s| s.1);
             folder_sets.push(DupSet {
                 size,

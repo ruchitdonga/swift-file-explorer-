@@ -102,7 +102,7 @@ impl App {
                             if b(ui, "Cut", true).clicked() {
                                 cmd = Some(Cmd::Cut);
                             }
-                            if b(ui, "Rename", count == 1).clicked() {
+                            if b(ui, "Rename", true).clicked() {
                                 cmd = Some(Cmd::Rename);
                             }
                             if !convert.is_empty() {

@@ -52,7 +52,16 @@ fn run(rx: Receiver<Vec<PathBuf>>, out: Outbox<Msg>) {
             if matches!(ev.kind, notify::EventKind::Access(_)) {
                 return;
             }
+            let gone = matches!(
+                ev.kind,
+                notify::EventKind::Remove(_)
+                    | notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+            );
             for p in ev.paths {
+                // The open folder itself was deleted or renamed.
+                if gone {
+                    let _ = ev_tx.send(p.clone());
+                }
                 // The folder that changed is the parent of the item.
                 if let Some(d) = p.parent() {
                     let _ = ev_tx.send(d.to_path_buf());

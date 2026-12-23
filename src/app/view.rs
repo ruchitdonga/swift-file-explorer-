@@ -157,25 +157,57 @@ fn effective_columns(cx: &ViewCtx) -> Vec<ColumnSpec> {
     cols
 }
 
-/// Column x-ranges: Name stretches to fill the remaining width.
+/// Column x-ranges: Name stretches to fill the remaining width. In a
+/// narrow pane the columns shrink instead of running off the edge.
 fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f32, f32)> {
-    let others: f32 = cols
+    let mut ws: Vec<f32> = cols
         .iter()
-        .filter(|c| c.col != Column::Name)
         .map(|c| c.width.max(c.col.min_width()))
-        .sum();
-    let name_w = cols
-        .iter()
-        .find(|c| c.col == Column::Name)
-        .map_or(200.0, |c| c.width.max(width - others - 4.0));
+        .collect();
+    let room = width - 4.0;
+    let name = cols.iter().position(|c| c.col == Column::Name);
+    let total: f32 = ws.iter().sum();
+    if total <= room {
+        if let Some(n) = name {
+            ws[n] += room - total;
+        }
+    } else {
+        // Take the missing width from Name and Folder first, then from
+        // the others in proportion to what they can spare.
+        let mut over = total - room;
+        for floor in [200.0, 150.0] {
+            for (c, w) in cols.iter().zip(&mut ws) {
+                if matches!(c.col, Column::Name | Column::Path) {
+                    let cut = (*w - floor).clamp(0.0, over);
+                    *w -= cut;
+                    over -= cut;
+                }
+            }
+        }
+        let least = |c: Column| match c {
+            Column::Size => 80.0,
+            Column::Name => 110.0,
+            Column::Modified | Column::Created | Column::DateTaken => 90.0,
+            _ => 60.0,
+        };
+        let spare: f32 = cols
+            .iter()
+            .zip(&ws)
+            .map(|(c, w)| (w - least(c.col)).max(0.0))
+            .sum();
+        let k = if spare > 0.0 {
+            (over / spare).min(1.0)
+        } else {
+            0.0
+        };
+        for (c, w) in cols.iter().zip(&mut ws) {
+            *w -= (*w - least(c.col)).max(0.0) * k;
+        }
+    }
     let mut x = left;
     cols.iter()
-        .map(|c| {
-            let w = if c.col == Column::Name {
-                name_w
-            } else {
-                c.width.max(c.col.min_width())
-            };
+        .zip(ws)
+        .map(|(c, w)| {
             let r = (c.col, x, x + w);
             x += w;
             r
@@ -972,6 +1004,8 @@ fn empty_message(ui: &Ui, pane: &Pane, body: Rect) {
         e.as_str()
     } else if pane.trash.is_some() {
         "The Recycle Bin is empty."
+    } else if pane.search.is_some() {
+        "Nothing found."
     } else {
         "This folder is empty."
     };

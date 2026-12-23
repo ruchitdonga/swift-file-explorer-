@@ -8,6 +8,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+/// Run `f`, turning a panic into `None`. Decoders for images, PDFs, audio
+/// and archives can hit a bug on a damaged file; the worker must go on.
+pub fn guard<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
 static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
 
 pub fn next_gen() -> u64 {

@@ -189,9 +189,9 @@ fn main() {
 
 /// A path from the command line. Windows starts Swift for a drive with
 /// `"C:\"`, and the backslash turns the closing quote into part of the
-/// argument: `C:"`.
+/// argument: `C:"`, or `C:" ` (some launchers add a space at the end).
 fn path_arg(a: std::ffi::OsString) -> PathBuf {
-    match a.to_str().and_then(|s| s.strip_suffix('"')) {
+    match a.to_str().and_then(|s| s.trim_end().strip_suffix('"')) {
         Some(s) if cfg!(windows) || s.ends_with(':') => PathBuf::from(format!("{s}\\")),
         _ => PathBuf::from(a),
     }
@@ -200,6 +200,7 @@ fn path_arg(a: std::ffi::OsString) -> PathBuf {
 #[test]
 fn drive_argument() {
     assert_eq!(path_arg("C:\"".into()), PathBuf::from("C:\\"));
+    assert_eq!(path_arg("C:\" ".into()), PathBuf::from("C:\\"));
     assert_eq!(path_arg("/tmp/a b".into()), PathBuf::from("/tmp/a b"));
 }
 

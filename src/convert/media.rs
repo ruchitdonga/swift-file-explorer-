@@ -208,7 +208,7 @@ pub fn convert_subs(paths: &[PathBuf], fmt: &str, ctx: &Ctx) -> Result<Vec<PathB
         let stage = format!("{name} → {}", fmt.to_ascii_uppercase());
         ctx.report(i as f32 / paths.len() as f32, &stage);
         let text = read_text(&std::fs::read(src)?);
-        let tmp_dir = std::env::temp_dir().join(format!("swift-subs-{}-{i}", std::process::id()));
+        let tmp_dir = std::env::temp_dir().join(super::scratch("subs"));
         std::fs::create_dir_all(&tmp_dir)?;
         let clean = tmp_dir.join(format!("in.{}", super::ext_of(src)));
         std::fs::write(&clean, text)?;
@@ -576,7 +576,7 @@ fn compress_video(paths: &[PathBuf], p: &Params, ctx: &Ctx) -> Result<Vec<PathBu
         );
     }
     let target_mb = num(p, "target_mb", 25.0);
-    let log_dir = std::env::temp_dir().join(format!("swift-2pass-{}", std::process::id()));
+    let log_dir = std::env::temp_dir().join(super::scratch("2pass"));
     std::fs::create_dir_all(&log_dir)?;
     let log = s(&log_dir.join("pass"));
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };

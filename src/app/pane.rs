@@ -617,7 +617,9 @@ impl Pane {
                 .name("archive-list".into())
                 .spawn(move || {
                     let t0 = Instant::now();
-                    let ev = match crate::fs::archive_view::read_items(&file) {
+                    let ev = match crate::jobs::guard(|| crate::fs::archive_view::read_items(&file))
+                        .unwrap_or_else(|| Err("the file is damaged".into()))
+                    {
                         Ok(items) => {
                             let kids = crate::fs::archive_view::children(&items, &inner);
                             if !cancel.is_cancelled() {

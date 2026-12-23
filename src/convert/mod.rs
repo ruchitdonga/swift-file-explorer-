@@ -597,14 +597,20 @@ impl Job {
                 {
                     let mut n = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
                     while *n >= 2 && !ctx.cancel.load(Relaxed) {
-                        n = FREED.wait(n).unwrap_or_else(|e| e.into_inner());
+                        // With a timeout: a cancel may land just before the wait.
+                        n = FREED
+                            .wait_timeout(n, std::time::Duration::from_millis(300))
+                            .unwrap_or_else(|e| e.into_inner())
+                            .0;
                     }
                     *n += 1;
                 }
                 let r = if ctx.cancel.load(Relaxed) {
                     Err(Error::Cancelled)
                 } else {
-                    run(&paths, &item, &params, &ctx)
+                    crate::jobs::guard(|| run(&paths, &item, &params, &ctx)).unwrap_or_else(|| {
+                        Err("This file is damaged or unusual; Swift can't convert it".into())
+                    })
                 };
                 {
                     let mut n = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
@@ -658,6 +664,16 @@ pub fn split_ext(name: &str) -> (String, String) {
         Some(i) if i > 0 => (name[..i].to_string(), name[i + 1..].to_string()),
         _ => (name.to_string(), String::new()),
     }
+}
+
+/// A name for temporary files that no other running job uses.
+pub fn scratch(what: &str) -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "swift-{what}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Relaxed)
+    )
 }
 
 pub fn tmp_for(final_path: &Path) -> PathBuf {
@@ -837,6 +853,194 @@ mod tests {
         let tmp = out.tmp.clone();
         drop(out);
         assert!(!tmp.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Every dial item for every kind of file, for real. Slow and needs
+    /// ffmpeg, so it is run by hand: `cargo test every_item -- --ignored`.
+    #[test]
+    #[ignore]
+    fn every_item_runs() {
+        let d = crate::fs::paths::test_dir("every-item");
+        let ff = |args: &str, out: &str| {
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-loglevel", "error", "-y"])
+                .args(args.split(' '))
+                .arg(d.join(out))
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "ffmpeg couldn't make {out}");
+        };
+        ff(
+            "-f lavfi -i testsrc=d=1:s=321x241 -f lavfi -i sine=d=1 -shortest",
+            "50% clip.mp4",
+        );
+        ff("-f lavfi -i testsrc=d=1:s=64x48", "100%d odd.webm");
+        ff("-f lavfi -i sine=d=1", "tone, 'a'.mp3");
+        ff("-f lavfi -i sine=d=1", "tone.wav");
+        ff(
+            "-f lavfi -i testsrc=d=1:s=33x21 -frames:v 1 -update 1",
+            "50% off %03d.png",
+        );
+        ff(
+            "-f lavfi -i testsrc=d=1:s=33x21 -frames:v 1 -update 1",
+            "p#1.jpg",
+        );
+        std::fs::write(d.join("s.srt"), "1\n00:00:00,000 --> 00:00:01,000\nHé\n").unwrap();
+        std::fs::write(d.join("d.json"), r#"[{"a":1,"b":"x"},{"a":2}]"#).unwrap();
+        std::fs::write(d.join("y.yaml"), "a: 1\nb: [1, 2]\n").unwrap();
+        std::fs::write(d.join("t.csv"), "a,a,\n1,2,3\n").unwrap();
+        let ctx = Ctx::default();
+        let one = |p: &str| vec![d.join(p)];
+        let pdf = run(
+            &[d.join("p#1.jpg"), d.join("50% off %03d.png")],
+            "pdf",
+            &Params::new(),
+            &ctx,
+        )
+        .unwrap()
+        .remove(0);
+        std::fs::rename(&pdf, d.join("two.pdf")).unwrap();
+        let mut bad = Vec::new();
+        let mut n = 0;
+        for name in [
+            "50% clip.mp4",
+            "100%d odd.webm",
+            "tone, 'a'.mp3",
+            "tone.wav",
+            "50% off %03d.png",
+            "p#1.jpg",
+            "s.srt",
+            "d.json",
+            "y.yaml",
+            "t.csv",
+            "two.pdf",
+        ] {
+            let paths = one(name);
+            let kind = kind_of_all(&paths);
+            let mut items = formats_for(&paths);
+            items.extend(tools_for(&paths));
+            for item in items {
+                if !available(kind, item)
+                    || is_file_op(item)
+                    || item == "file:locks"
+                    || matches!(
+                        (kind, item),
+                        ("spreadsheet", "pdf" | "ods" | "html") | ("pdf", "docx")
+                    )
+                    || matches!(
+                        (name, item),
+                        ("100%d odd.webm", "mp3") | (_, "video:subs" | "pdf:unlock")
+                    )
+                {
+                    continue;
+                }
+                let mut p = Params::new();
+                for (k, v) in [
+                    ("box", "0.1,0.1,0.9,0.9"),
+                    ("start", "0.2"),
+                    ("end", "0.6"),
+                    ("pages", "1"),
+                    ("password", "x"),
+                    ("width", "20"),
+                    ("height", if kind == "video" { "240" } else { "20" }),
+                ] {
+                    p.insert(k.into(), v.into());
+                }
+                let ctx = Ctx::default();
+                n += 1;
+                match run(&paths, item, &p, &ctx) {
+                    Ok(out) => {
+                        for o in &out {
+                            if std::fs::metadata(o).map_or(0, |m| m.len()) == 0 {
+                                bad.push(format!("{name} {item}: empty {}", o.display()));
+                            }
+                            let _ = std::fs::remove_file(o).or_else(|_| std::fs::remove_dir_all(o));
+                        }
+                        if out.is_empty() && ctx.message.lock().unwrap().is_none() {
+                            bad.push(format!("{name} {item}: no output"));
+                        }
+                    }
+                    Err(e) => bad.push(format!("{name} {item}: {e}")),
+                }
+            }
+        }
+        let left = std::fs::read_dir(&d).unwrap().count();
+        assert!(
+            bad.is_empty(),
+            "{n} run, {} failed:\n{}",
+            bad.len(),
+            bad.join("\n")
+        );
+        assert_eq!(left, 11, "temporary files left behind");
+        eprintln!("{n} conversions ran");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Damaged files must give an error or a guarded panic, never a hang.
+    #[test]
+    #[ignore]
+    fn damaged_files() {
+        let dir = std::env::var("SWIFT_FUZZ_DIR").unwrap();
+        let d = crate::fs::paths::test_dir("damaged");
+        let mut seed = 1u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize
+        };
+        let mut tally = BTreeMap::<String, (u32, u32, u128)>::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let src = e.path();
+            let orig = std::fs::read(&src).unwrap();
+            let ext = ext_of(&src);
+            for round in 0..60 {
+                let mut b = orig.clone();
+                if round % 4 == 0 {
+                    b.truncate(rnd() % b.len().max(1));
+                } else {
+                    for _ in 0..(1 + round / 4) {
+                        let i = rnd() % b.len();
+                        b[i] = rnd() as u8;
+                    }
+                }
+                let f = d.join(format!("x{round}.{ext}"));
+                std::fs::write(&f, b).unwrap();
+                let t = std::time::Instant::now();
+                let r = crate::jobs::guard(|| {
+                    let _ = crate::thumbs::decode(&f, 256);
+                    let _ = crate::fs::archive_view::read_items(&f);
+                    let _ = crate::meta::read(&f);
+                    if ext == "pdf" {
+                        let _ = run(
+                            std::slice::from_ref(&f),
+                            "png",
+                            &Params::new(),
+                            &Ctx::default(),
+                        );
+                        let _ = run(
+                            std::slice::from_ref(&f),
+                            "txt",
+                            &Params::new(),
+                            &Ctx::default(),
+                        );
+                    }
+                });
+                let t = t.elapsed().as_millis();
+                let s = tally.entry(ext.clone()).or_default();
+                s.0 += 1;
+                s.1 += u32::from(r.is_none());
+                s.2 = s.2.max(t);
+                let _ = std::fs::remove_file(&f);
+            }
+        }
+        for (k, v) in &tally {
+            println!(
+                "{k}: {} files, {} panics caught, slowest {} ms",
+                v.0, v.1, v.2
+            );
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

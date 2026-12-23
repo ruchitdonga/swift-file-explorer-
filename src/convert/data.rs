@@ -262,22 +262,53 @@ pub fn read_table(text: &str, tsv: bool) -> Vec<Map<String, Value>> {
     let mut it = records
         .into_iter()
         .filter(|r| !(r.len() == 1 && r[0].is_empty()));
-    let header = it.next().unwrap_or_default();
-    it.map(|r| {
-        let mut m = Map::new();
-        for (i, h) in header.iter().enumerate() {
-            m.insert(
-                h.clone(),
-                Value::String(r.get(i).cloned().unwrap_or_default()),
-            );
+    let first = it.next().unwrap_or_default();
+    let rest: Vec<Vec<String>> = it.collect();
+    // Every column keeps its own name: repeated or missing ones get one,
+    // or their values would be lost.
+    let width = rest
+        .iter()
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0)
+        .max(first.len());
+    let mut header: Vec<Option<String>> = Vec::with_capacity(width);
+    for i in 0..width {
+        let base = match first.get(i).map(|h| h.trim()) {
+            Some(h) if !h.is_empty() => first[i].clone(),
+            _ if rest.iter().all(|r| r.get(i).is_none_or(String::is_empty)) => {
+                header.push(None); // an empty column
+                continue;
+            }
+            _ => format!("column {}", i + 1),
+        };
+        let mut name = base.clone();
+        let mut n = 2;
+        while header.contains(&Some(name.clone())) {
+            name = format!("{base} ({n})");
+            n += 1;
         }
-        m
-    })
-    .collect()
+        header.push(Some(name));
+    }
+    rest.into_iter()
+        .map(|r| {
+            let mut m = Map::new();
+            for (i, h) in header.iter().enumerate() {
+                let Some(h) = h else { continue };
+                m.insert(
+                    h.clone(),
+                    Value::String(r.get(i).cloned().unwrap_or_default()),
+                );
+            }
+            m
+        })
+        .collect()
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
+    // Control characters aren't allowed in XML at all.
+    s.replace(|c: char| c < ' ' && !matches!(c, '\t' | '\n' | '\r'), "")
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -634,5 +665,13 @@ mod tests {
         assert_eq!(rows[0]["b"], "x;\"y\"");
         assert_eq!(col_name(0), "A");
         assert_eq!(col_name(27), "AB");
+    }
+
+    #[test]
+    fn odd_csv_headers_lose_nothing() {
+        let r = read_table("a,a,,\n1,2,3,\n4,5,6,\n", false);
+        let keys: Vec<&str> = r[0].keys().map(String::as_str).collect();
+        assert_eq!(keys, ["a", "a (2)", "column 3"]);
+        assert_eq!(r[1]["column 3"], "6");
     }
 }

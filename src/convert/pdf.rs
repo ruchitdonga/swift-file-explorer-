@@ -183,7 +183,7 @@ fn pages_out(src: &Path, ext: &str, ctx: &Ctx) -> Result<PathBuf> {
     }
     let stem = super::split_ext(&name).0;
     let folder = src.parent().unwrap_or(Path::new("."));
-    let tmp = folder.join(format!(".swift-pages-{}", std::process::id()));
+    let tmp = folder.join(format!(".{}", super::scratch("pages")));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp)?;
     let width = n.to_string().len();

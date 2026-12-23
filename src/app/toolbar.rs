@@ -451,7 +451,7 @@ impl App {
         egui::Popup::menu(&new_btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
-                ui.set_min_width(200.0);
+                ui.set_width(230.0);
                 if menu_item(ui, Glyph::NewFolder, "Folder", "Ctrl+Shift+N") {
                     cmd = Some(Cmd::NewFolder);
                 }
@@ -578,6 +578,16 @@ impl App {
         if let Some(c) = cmd {
             self.actions.push(Action::Cmd(c));
         }
+    }
+
+    /// The icons view at this size.
+    pub(super) fn set_icon_view(&mut self, size: crate::settings::IconSize) {
+        self.settings.icon_size = size;
+        self.settings_dirty = true;
+        super::apply_style(&self.ctx, &self.settings);
+        self.thumbs.clear_queue();
+        self.set_view(crate::settings::ViewMode::Grid);
+        self.remember_view();
     }
 
     pub(super) fn set_view(&mut self, v: crate::settings::ViewMode) {

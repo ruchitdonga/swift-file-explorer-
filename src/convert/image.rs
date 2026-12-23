@@ -148,6 +148,8 @@ fn ffmpeg_encode(im: &DynamicImage, path: &Path, ext: &str, quality: Option<u8>)
             "deflate",
             "-f",
             "image2",
+            "-update",
+            "1",
         ]
         .map(String::from)
         .to_vec(),

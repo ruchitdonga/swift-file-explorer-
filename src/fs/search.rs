@@ -128,7 +128,19 @@ impl Matcher {
             Matcher::Fuzzy(t.chars().filter(|c| !c.is_whitespace()).collect())
         } else {
             // Space-separated words must all appear (any order).
-            Matcher::Substring(t.split_whitespace().map(str::to_string).collect())
+            // "Quoted words" stay together.
+            let mut words = Vec::new();
+            for (i, part) in t.split('"').enumerate() {
+                if i % 2 == 1 && !part.trim().is_empty() {
+                    words.push(part.to_string());
+                } else {
+                    words.extend(part.split_whitespace().map(str::to_string));
+                }
+            }
+            if words.is_empty() {
+                return Matcher::All;
+            }
+            Matcher::Substring(words)
         }
     }
 
@@ -688,6 +700,9 @@ mod tests {
         let m = Matcher::new("2024 tax", false);
         assert!(m.score("Tax return 2024.pdf").is_some());
         assert!(m.score("tax 2023.pdf").is_none());
+        let m = Matcher::new("\"tax return\" 2024", false);
+        assert!(m.score("Tax return 2024.pdf").is_some());
+        assert!(m.score("return tax 2024.pdf").is_none());
         assert!(Matcher::new("ÜBER", false).score("über-cool.txt").is_some());
         // Exact name ranks above prefix ranks above inner match.
         let m = Matcher::new("notes", false);

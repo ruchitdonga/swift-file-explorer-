@@ -254,7 +254,8 @@ impl App {
                 let _ = std::thread::Builder::new()
                     .name("preview".into())
                     .spawn(move || {
-                        let data = load_preview(&path, kind, dir, &cancel);
+                        let data = crate::jobs::guard(|| load_preview(&path, kind, dir, &cancel))
+                            .unwrap_or(PreviewData::Nothing);
                         if !cancel.is_cancelled() {
                             out.send(Msg::Preview { generation, data });
                         }
