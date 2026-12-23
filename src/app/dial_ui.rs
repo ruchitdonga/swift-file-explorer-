@@ -97,7 +97,7 @@ fn fit_text(
             line(hint, 11.0, false, 8.0),
         ]);
     }
-    for size in [13.5, 12.0, 11.0, 10.0] {
+    for size in [13.5, 12.0, 11.0, 10.0, 9.0] {
         tries.push(vec![line(label, size, true, 0.0)]);
         if let Some((a, b)) = label.split_once(' ') {
             tries.push(vec![
@@ -123,6 +123,9 @@ fn fit_text(
     }
     (ideal, tries.pop().unwrap_or_default())
 }
+
+/// The hub's text size when the usual one is too wide.
+const HUB_SMALL: f32 = 11.5;
 
 /// Point at radius `r`, `deg` clockwise from the top.
 fn polar(c: Pos2, r: f32, deg: f32) -> Pos2 {
@@ -633,10 +636,14 @@ impl App {
                 } else {
                     egui::FontId::proportional(12.0)
                 };
-                let main_w = p
-                    .layout_no_wrap(main.clone(), main_font.clone(), pal.text)
-                    .size()
-                    .x;
+                let width =
+                    |f: &egui::FontId| p.layout_no_wrap(main.clone(), f.clone(), pal.text).size().x;
+                // A wide font: a little smaller rather than cut.
+                let mut main_font = main_font;
+                if width(&main_font) > rin * 1.7 {
+                    main_font.size = HUB_SMALL;
+                }
+                let main_w = width(&main_font);
                 crisp_text(
                     &p,
                     c + vec2(0.0, 21.0),
@@ -1182,6 +1189,10 @@ mod tests {
         .collect();
         selections.push(vec!["a.png".into(), "b.mp3".into()]);
         selections.push(vec![dir.clone()]);
+        // With another font (a Linux without Inter) labels may be drawn a
+        // little smaller, but must still fit.
+        let own_font = cfg!(windows)
+            || std::path::Path::new("/usr/share/fonts/opentype/inter/Inter-SemiBold.otf").exists();
         let mut checked = 0;
         let mut bad = std::collections::BTreeSet::new();
         for pass in 0..2 {
@@ -1231,12 +1242,13 @@ mod tests {
                                     && (hint.is_empty() || lines.iter().any(|l| !l.bold));
                                 checked += 1;
                                 // The hub names the hovered item in full.
+                                let hub = if own_font { 13.0 } else { HUB_SMALL };
                                 if convert::available(kind, item)
-                                    && width(&label, 13.0, true) > R_IN * 1.7
+                                    && width(&label, hub, true) > R_IN * 1.7
                                 {
                                     bad.insert(format!("{label} is cut in the hub"));
                                 }
-                                if !fits || (!full && n <= shown && convert::available(kind, item)) {
+                                if !fits || (own_font && !full && n <= shown && convert::available(kind, item)) {
                                     bad.insert(format!(
                                         "{label} / {hint}, {n} tiles, tile {slot}: fits={fits} {lines:?}"
                                     ));
