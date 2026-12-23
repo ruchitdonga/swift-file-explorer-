@@ -33,6 +33,7 @@ fn place_icon(p: &egui::Painter, r: Rect, loc: &Location, accent: egui::Color32)
         Location::Home => return icons::home(p, r, accent),
         Location::ThisPc | Location::DiskUsage(_) => line::PC,
         Location::Network => line::NETWORK,
+        Location::Memory => line::MEMORY,
         Location::Gallery => line::IMAGE,
         Location::RecycleBin => line::TRASH,
         Location::Duplicates(..) => line::SEARCH,
@@ -629,6 +630,10 @@ impl App {
                 }
                 if menu_row(ui, None, "Invert selection", "", true) {
                     cmd = Some(Cmd::InvertSelection);
+                }
+                ui.separator();
+                if menu_row(ui, None, "Memory (RAM)", "", true) {
+                    self.actions.push(Action::Navigate(Location::Memory));
                 }
                 ui.separator();
                 if menu_row(ui, Some(Glyph::Settings), "Properties", "Alt+Enter", true) {

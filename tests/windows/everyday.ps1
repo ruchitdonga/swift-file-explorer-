@@ -94,6 +94,21 @@ $r = Row 2; [M]::Drag($r[0], $r[1], ($x0 + 290), ($y0 + 175)); Start-Sleep 1
 Check "drag onto a folder moves it there" ((Test-Path "$d\Made here\alpha.txt") -and -not (Test-Path "$d\alpha.txt")) "$((Get-ChildItem $d -Recurse).FullName)"
 Stop-Process $box -Force -ErrorAction SilentlyContinue
 
+# Cleaning memory: an idle app that holds 300 MB, first skipped, then cleaned.
+Copy-Item "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "$bin\hog app.exe"
+$hog = Start-Process "$bin\hog app.exe" -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -Command "$b = New-Object byte[] 300MB; for ($i = 0; $i -lt $b.Length; $i += 4096) { $b[$i] = 1 }; Start-Sleep 300; $b.Length"'
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 1; $hog.Refresh(); if ($hog.WorkingSet64 -gt 330MB) { break } }
+$full = $hog.WorkingSet64
+$p = Start-Process $swift "--clean-memory 1 `"HOG app.exe`"" -PassThru -Wait; $hog.Refresh()
+Check "a skipped app keeps its memory" ($p.ExitCode -eq 0x4000 -and $hog.WorkingSet64 -gt 300MB) "exit $($p.ExitCode), $full -> $($hog.WorkingSet64)"
+$p = Start-Process $swift "--clean-memory 1" -PassThru -Wait; $hog.Refresh()
+Check "an idle app gives memory back" ($p.ExitCode -eq 0x4000 -and $hog.WorkingSet64 -lt 100MB -and -not $hog.HasExited) "exit $($p.ExitCode), $full -> $($hog.WorkingSet64)"
+foreach ($a in 2, 4, 8, 16, 32, 64, 128) { $p = Start-Process $swift "--clean-memory $a" -PassThru -Wait; Check "memory area $a cleans" ($p.ExitCode -eq 0x4000) ("exit 0x{0:X}" -f $p.ExitCode) }
+$null = Ipc "open $d"; Start-Sleep 1; Keys "^k" 800; Keys "go to memory" 800; Keys "{ENTER}" 3500; Shot "day-memory"
+Keys "^k" 800; Keys "clean memory now" 800; Keys "{ENTER}" 9000; Shot "day-memory-cleaned"
+$st = Ipc "state"; Check "Swift answers after cleaning" ($st -match '"app":"swift"') "$st"
+Stop-Process $hog -Force -ErrorAction SilentlyContinue
+
 # A network drive (this machine's own share).
 net use Z: \\localhost\C$ 2>&1 | Out-Null
 if (Test-Path Z:\) {
@@ -113,4 +128,15 @@ $null = Ipc "open $d"; Start-Sleep 1; [M]::WinE(); Start-Sleep 3
 $st = Ipc "state"; $front = [W]::Dump()[0]; Check "Win+E opens Swift" ($front -match "Swift" -and $st -match '"folder":null') "$front $st"; Shot "day-wine"
 Remove-ItemProperty $run SwiftWinE; Remove-ItemProperty $adv DisabledHotkeys
 $null = Ipc "quit"; Get-Content "$bin\err.txt" -ErrorAction SilentlyContinue
+
+# Automatic cleaning: the watcher looks every 20 seconds.
+Start-Sleep 3; Add-Content "$cfg\settings.toml" ""; $t = [IO.File]::ReadAllText("$cfg\settings.toml")
+[IO.File]::WriteAllText("$cfg\settings.toml", ($t -replace 'memory_auto_below = \d+', 'memory_auto_below = 99'))
+$hog = Start-Process "$bin\hog app.exe" -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -Command "$b = New-Object byte[] 300MB; for ($i = 0; $i -lt $b.Length; $i += 4096) { $b[$i] = 1 }; Start-Sleep 300; $b.Length"'
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep 1; $hog.Refresh(); if ($hog.WorkingSet64 -gt 330MB) { break } }
+$full = $hog.WorkingSet64; Start-Sleep 2
+Start-Process $swift "`"$d`""; for ($i = 0; $i -lt 45; $i++) { Start-Sleep 1; $hog.Refresh(); if ($hog.WorkingSet64 -lt 100MB) { break } }
+Start-Sleep 2; Shot "day-memory-auto"
+Check "automatic cleaning" ($full -gt 300MB -and $hog.WorkingSet64 -lt 100MB) "$full -> $($hog.WorkingSet64) after $i s; $(Select-String memory_auto "$cfg\settings.toml")"
+Stop-Process $hog -Force -ErrorAction SilentlyContinue; $null = Ipc "quit"
 "$script:fail failed"; exit $script:fail

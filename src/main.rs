@@ -14,6 +14,7 @@ mod icon_art;
 mod ipc;
 mod jobs;
 mod locks;
+mod memory;
 mod meta;
 mod model;
 mod msg;
@@ -108,6 +109,10 @@ fn main() {
     if args.iter().any(|a| a == "--version") {
         println!("swift {}", env!("CARGO_PKG_VERSION"));
         return;
+    }
+    // The administrator part of "Clean memory" (see memory.rs).
+    if let Some(code) = memory::helper_main(&args) {
+        std::process::exit(code);
     }
     #[cfg(windows)]
     if args.iter().any(|a| a == "--uninstall") {

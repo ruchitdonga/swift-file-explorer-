@@ -229,6 +229,16 @@ cargo test
   Explorer. Type `\\server` or `\\server\share` at the top to go there,
   or map a network drive. On Linux it lists the shares your desktop
   mounted (smb, sftp, WebDAV via gvfs).
+- **Memory cleaner** (This PC › Memory, the … menu, or "Clean memory now" in
+  the command palette): shows how full the RAM is and which apps use the most.
+  *Clean now* (Windows) asks Windows to take back memory that isn't being
+  used: idle apps, the system file cache, waiting file changes, modified
+  pages, cached files, duplicate memory and the registry cache. Nothing is
+  closed. System areas need an administrator, so Windows asks each time;
+  cleaning only apps doesn't. Automatic cleaning (off by default; when free
+  memory is low, or on a timer) runs while Swift is open, cleans only apps
+  and skips the one in front. Apps can be switched off so they are never
+  touched. No registry keys are changed. On Linux the page only shows usage.
 - **Phones, USB drives and SSDs in the sidebar**: every drive letter
   (internal disks, USB sticks, SD cards, external SSDs and hard disks) shows
   its free space; drives on USB get the USB icon and Eject. Phones, tablets

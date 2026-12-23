@@ -9,6 +9,7 @@ pub mod explorer_catch;
 pub mod helpers;
 pub mod hotkey;
 pub mod install;
+pub mod memory;
 pub mod mft;
 pub mod preview_host;
 pub mod props;

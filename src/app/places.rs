@@ -230,6 +230,47 @@ impl App {
         resp.on_hover_text(tip).clicked()
     }
 
+    /// How full the RAM is. True when clicked.
+    fn memory_card(&mut self, ui: &mut Ui, pal: &theme::Pal) -> bool {
+        let (text, used) = self.memory_summary(ui.ctx());
+        let (r, resp) = card(ui, pal, vec2(272.0, 76.0));
+        let ir = Rect::from_min_size(pos2(r.left() + 18.0, r.center().y - 14.0), vec2(28.0, 28.0));
+        super::vector::draw(ui.painter(), ir, icons::line::MEMORY, pal.accent);
+        let x = r.left() + 62.0;
+        let line = |top: f32, bottom: f32| {
+            Rect::from_min_max(
+                pos2(x, r.top() + top),
+                pos2(r.right() - 14.0, r.top() + bottom),
+            )
+        };
+        let p = ui.painter();
+        view::paint_text(
+            p,
+            line(10.0, 30.0),
+            "Memory (RAM)",
+            theme::semibold(14.0),
+            pal.text,
+            false,
+        );
+        let bar = line(36.0, 42.0);
+        p.rect_filled(bar, CornerRadius::same(3), pal.content);
+        p.rect_filled(
+            Rect::from_min_size(bar.min, vec2(bar.width() * used, bar.height())),
+            CornerRadius::same(3),
+            pal.accent,
+        );
+        view::paint_text(
+            p,
+            line(46.0, 70.0),
+            &text,
+            FontId::proportional(12.0),
+            pal.text3,
+            false,
+        );
+        resp.on_hover_text("See what uses memory, and clean it")
+            .clicked()
+    }
+
     /// Open a drive or device: in Swift, or in Explorer for phones.
     fn open_drive(&mut self, d: &DriveInfo) {
         if d.shell_only() {
@@ -310,6 +351,11 @@ impl App {
                             .filter(|d| d.kind == DriveKind::Network)
                             .cloned()
                             .collect();
+                        ui.add_space(18.0);
+                        section(ui, &pal, "Memory");
+                        if self.memory_card(ui, &pal) {
+                            self.actions.push(Action::Navigate(Location::Memory));
+                        }
                         if !net.is_empty() {
                             ui.add_space(18.0);
                             section(ui, &pal, "Network locations");

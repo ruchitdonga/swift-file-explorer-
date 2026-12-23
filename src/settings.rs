@@ -318,6 +318,12 @@ pub struct Settings {
     pub single_click: bool,
     /// Show protected operating system files (Windows hidden + system).
     pub show_system: bool,
+    /// Memory page: areas to clean (bits of `memory::AREAS`), apps never to
+    /// touch, and automatic cleaning (0 = off).
+    pub memory_areas: u32,
+    pub memory_keep: Vec<String>,
+    pub memory_auto_below: u32,
+    pub memory_auto_hours: u32,
 }
 
 /// How tightly rows are packed.
@@ -395,6 +401,10 @@ impl Default for Settings {
             check_boxes: false,
             single_click: false,
             show_system: false,
+            memory_areas: crate::memory::DEFAULT_AREAS,
+            memory_keep: Vec::new(),
+            memory_auto_below: 0,
+            memory_auto_hours: 0,
         }
     }
 }
