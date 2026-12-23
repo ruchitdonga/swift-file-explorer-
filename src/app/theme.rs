@@ -255,7 +255,7 @@ fn visuals(p: &Pal) -> Visuals {
 pub fn apply(ctx: &egui::Context, s: &Settings) {
     set_accent(s.accent);
     super::view::set_row_height(s.density.row_height());
-    super::view::set_drag_anywhere(s.drag_anywhere);
+    super::view::set_drag_anywhere(s.drag_whole_row);
     super::view::set_icon_px(s.icon_size.px());
     super::view::set_click_options(s.check_boxes, s.single_click);
     ctx.set_theme(match s.theme {

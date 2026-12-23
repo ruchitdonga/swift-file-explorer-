@@ -15,10 +15,10 @@ use eframe::epaint::text::{LayoutJob, TextFormat, TextWrapping};
 
 static ROW_H_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x41E0_0000); // 28.0
 
-static DRAG_ANYWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static DRAG_ANYWHERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Drag files from anywhere on their row (else only from the name, with
-/// the rest of the row starting an area select). Settings.
+/// Drag unselected files from anywhere on their row. Off (the default) is
+/// File Explorer's way, see `drags_item`. Settings.
 pub fn set_drag_anywhere(on: bool) {
     DRAG_ANYWHERE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -37,8 +37,8 @@ pub const HEADER_H: f32 = 26.0;
 pub struct ViewState {
     pub scroll_y: f32,
     pub view_h: f32,
-    /// Rubber band start in content coordinates, plus whether it adds to
-    /// the existing selection (Ctrl held).
+    /// Selection box start in content coordinates, plus whether it flips
+    /// the items it touches (Ctrl held).
     pub band: Option<(Pos2, bool)>,
     pub band_base: Vec<u32>,
     /// Content-space rect of the list body (for drop targets etc.).
@@ -343,7 +343,7 @@ fn row_interact(
     pane: &mut Pane,
     row: usize,
     resp: &egui::Response,
-    name_rect: Rect,
+    drag_area: &[Rect],
     check: Rect,
     actions: &mut Vec<Action>,
 ) {
@@ -399,23 +399,35 @@ fn row_interact(
     if resp.drag_started() {
         let origin = ui
             .input(|inp| inp.pointer.press_origin())
-            .unwrap_or(name_rect.center());
+            .or(resp.interact_pointer_pos())
+            .unwrap_or(resp.rect.center());
+        let on_name = drag_area.iter().any(|r| r.contains(origin));
         let anywhere = DRAG_ANYWHERE.load(std::sync::atomic::Ordering::Relaxed);
-        if anywhere || name_rect.contains(origin) {
+        if drags_item(anywhere, on_name, pane.sel.contains(i)) {
             // Drag the item(s): select first if needed.
             if !pane.sel.contains(i) {
                 pane.select_only_row(row);
             }
             actions.push(Action::StartDrag { pane: pane.id });
         } else {
-            start_band(ui, pane, origin, mods.command);
+            start_band(pane, origin, mods);
         }
     }
 }
 
-fn start_band(ui: &Ui, pane: &mut Pane, origin: Pos2, additive: bool) {
+/// Does a drag that starts on an item move the item (true) or draw a
+/// selection box (false)? Like File Explorer: the icon and name drag it, a
+/// selected item drags from anywhere, blank space next to it draws a box.
+fn drags_item(anywhere: bool, on_name: bool, selected: bool) -> bool {
+    anywhere || on_name || selected
+}
+
+/// Start a selection box. Ctrl flips the items it touches, Shift adds them,
+/// otherwise it replaces the selection.
+fn start_band(pane: &mut Pane, origin: Pos2, mods: egui::Modifiers) {
+    let additive = mods.command || mods.shift;
     let content = pos2(origin.x, origin.y - pane.vs.body.top() + pane.vs.scroll_y);
-    pane.vs.band = Some((content, additive));
+    pane.vs.band = Some((content, mods.command));
     pane.vs.band_base = if additive {
         pane.sel.iter().collect()
     } else {
@@ -424,13 +436,12 @@ fn start_band(ui: &Ui, pane: &mut Pane, origin: Pos2, additive: bool) {
     if !additive {
         pane.sel.clear();
     }
-    let _ = ui;
 }
 
 /// Update an active rubber band. `rows_in` maps a content-space rect to
 /// the rows it touches.
 fn update_band(ui: &Ui, pane: &mut Pane, rows_in: &dyn Fn(Rect) -> Vec<usize>) -> Option<Rect> {
-    let (start, _additive) = pane.vs.band?;
+    let (start, flip) = pane.vs.band?;
     let (down, pos) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
     let pos = pos?;
     let body = pane.vs.body;
@@ -451,7 +462,8 @@ fn update_band(ui: &Ui, pane: &mut Pane, rows_in: &dyn Fn(Rect) -> Vec<usize>) -
     let rows = rows_in(content_rect);
     for &r in &rows {
         if let Some(Row::Item(i)) = pane.rows.get(r) {
-            pane.sel.set(*i, true);
+            pane.sel
+                .set(*i, !(flip && pane.vs.band_base.binary_search(i).is_ok()));
         }
     }
     if let Some(&last) = rows.last() {
@@ -666,8 +678,7 @@ fn row_body(
         let origin = ui
             .input(|i| i.pointer.press_origin())
             .unwrap_or(body.center());
-        let add = ui.input(|i| i.modifiers.command);
-        start_band(ui, pane, origin, add);
+        start_band(pane, origin, ui.input(|i| i.modifiers));
     }
     actions.push(Action::DropZone {
         pane: pane.id,
@@ -876,14 +887,21 @@ fn row_body(
                                     } else {
                                         paint_text(&p, text_r, name, font.clone(), c, false);
                                     }
+                                    let name_font = if content {
+                                        super::theme::semibold(13.5)
+                                    } else {
+                                        font.clone()
+                                    };
                                     let w = p
-                                        .layout_no_wrap(name.to_owned(), font.clone(), c)
+                                        .layout_no_wrap(name.to_owned(), name_font, c)
                                         .size()
                                         .x
                                         .min(text_r.width());
+                                    // Full row height: no dead strip above or
+                                    // below the name.
                                     name_rect = Rect::from_min_max(
-                                        icon.left_top() - vec2(4.0, 2.0),
-                                        pos2(text_r.left() + w + 4.0, icon.bottom() + 2.0),
+                                        pos2(icon.left() - 4.0, rect.top()),
+                                        pos2(text_r.left() + w + 6.0, rect.bottom()),
                                     );
                                 }
                             }
@@ -916,7 +934,7 @@ fn row_body(
                             }
                         }
                     }
-                    row_interact(ui, pane, row, &resp, name_rect, check_rect, actions);
+                    row_interact(ui, pane, row, &resp, &[name_rect], check_rect, actions);
                     if e.is_dir() {
                         actions.push(Action::DropZone {
                             pane: pane.id,
@@ -1052,6 +1070,7 @@ pub fn thumb_px(ppp: f32) -> u32 {
 }
 
 /// A Tiles cell: icon on the left; name, type and size on the right.
+/// Returns the part that drags the item (icon and name).
 #[allow(clippy::too_many_arguments)]
 fn paint_tile(
     ui: &Ui,
@@ -1063,7 +1082,7 @@ fn paint_tile(
     i: u32,
     cx: &mut ViewCtx,
     actions: &mut Vec<Action>,
-) {
+) -> Rect {
     let pal = super::theme::pal(ui);
     let icon = Rect::from_min_size(
         pos2(rect.left() + 10.0, rect.center().y - 24.0),
@@ -1080,7 +1099,7 @@ fn paint_tile(
         actions.push(Action::RenameEditor {
             rect: Rect::from_min_size(text.min, vec2(text.width(), 22.0)),
         });
-        return;
+        return rect;
     }
     let (strong, weak) = if solid {
         (
@@ -1128,6 +1147,19 @@ fn paint_tile(
             false,
         );
     }
+    let name_w = p
+        .layout_no_wrap(
+            display_name(e, cx.show_ext).to_owned(),
+            super::theme::semibold(13.0),
+            strong,
+        )
+        .size()
+        .x
+        .min(text.width());
+    Rect::from_min_max(
+        icon.min - vec2(4.0, 4.0),
+        pos2(text.left() + name_w + 6.0, icon.bottom() + 4.0),
+    )
 }
 
 /// One cell of the icon layout: the icon plus up to two lines of name.
@@ -1168,8 +1200,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
         let origin = ui
             .input(|i| i.pointer.press_origin())
             .unwrap_or(body.center());
-        let add = ui.input(|i| i.modifiers.command);
-        start_band(ui, pane, origin, add);
+        start_band(pane, origin, ui.input(|i| i.modifiers));
     }
     actions.push(Action::DropZone {
         pane: pane.id,
@@ -1338,7 +1369,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 // Soft tint selection: normal text colours.
                 let solid = false;
                 if tiles {
-                    paint_tile(ui, &p, rect, e, solid, pane, i, cx, actions);
+                    let hit = paint_tile(ui, &p, rect, e, solid, pane, i, cx, actions);
                     let mut check_rect = Rect::NOTHING;
                     if check_boxes() {
                         check_rect =
@@ -1347,7 +1378,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                             paint_check(ui, &p, check_rect, selected, solid);
                         }
                     }
-                    row_interact(ui, pane, row, &resp, rect, check_rect, actions);
+                    row_interact(ui, pane, row, &resp, &[hit], check_rect, actions);
                     if e.is_dir() {
                         actions.push(Action::DropZone {
                             pane: pane.id,
@@ -1379,6 +1410,9 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     pos2(rect.left() + 4.0, icon.bottom() + 2.0),
                     pos2(rect.right() - 4.0, rect.bottom() - 2.0),
                 );
+                // The icon and the name drag the item; the rest of the cell
+                // starts a selection box.
+                let mut hits = [icon, Rect::NOTHING];
                 if cx.renaming == Some(i) {
                     actions.push(Action::RenameEditor { rect: text_r });
                 } else {
@@ -1402,6 +1436,10 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     job.halign = egui::Align::Center;
                     let g = p.layout_job(job);
                     let text_h = g.size().y;
+                    hits[1] = Rect::from_center_size(
+                        pos2(text_r.center().x, text_r.top() + text_h / 2.0),
+                        g.size() + vec2(8.0, 6.0),
+                    );
                     p.galley(pos2(text_r.center().x, text_r.top()), g, c);
                     // Selected: a short accent bar just under the name.
                     if selected {
@@ -1423,7 +1461,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                         paint_check(ui, &p, check_rect, selected, solid);
                     }
                 }
-                row_interact(ui, pane, row, &resp, rect, check_rect, actions);
+                row_interact(ui, pane, row, &resp, &hits, check_rect, actions);
                 if e.is_dir() {
                     actions.push(Action::DropZone {
                         pane: pane.id,
@@ -1462,5 +1500,22 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
     }
     if pane.rows.is_empty() {
         empty_message(ui, pane, body);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_or_select_like_explorer() {
+        // (anywhere setting, on icon/name, already selected)
+        assert!(drags_item(false, true, false), "name drags");
+        assert!(
+            drags_item(false, false, true),
+            "selected drags from anywhere"
+        );
+        assert!(!drags_item(false, false, false), "blank space draws a box");
+        assert!(drags_item(true, false, false), "whole-row setting");
     }
 }

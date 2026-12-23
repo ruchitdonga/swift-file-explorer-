@@ -464,9 +464,11 @@ impl App {
             switch_row(
                 ui,
                 &mut dirty,
-                &mut s.drag_anywhere,
+                &mut s.drag_whole_row,
                 "Drag from anywhere on a row",
-                Some("Off: drag by the name only; the rest of the row starts an area select."),
+                Some(
+                    "Off, like File Explorer: drag by the icon or name (or anywhere on a selected item); dragging from blank space draws a selection box.",
+                ),
             );
         });
         card(ui, Some("Search"), |ui| {

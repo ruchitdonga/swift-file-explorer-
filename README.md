@@ -341,9 +341,11 @@ cargo test
 - **One view everywhere**: changing the layout, sort or grouping applies
   to every folder (turn on View › Remember view per folder for Explorer's
   per-folder behaviour).
-- **Drag and drop**: drag files from anywhere on their row (Settings can
-  switch back to name-only, like Explorer); area select starts from empty
-  space. While dragging, a preview shows the item's icon or thumbnail, a
+- **Drag and drop, like File Explorer**: the icon or name drags a file, a
+  selected item drags from anywhere, and blank space (also on a row, next
+  to the name or in the other columns) draws a selection box. Ctrl flips
+  the items the box touches, Shift adds them. Settings › Files & folders
+  can make the whole row drag instead. While dragging, a preview shows the item's icon or thumbnail, a
   stack with a count badge for several items, and what the drop will do.
 - **Two folders side by side**: click a pane to make it the active one (the
   sidebar, address bar and keys act on it). Right-click a folder in the

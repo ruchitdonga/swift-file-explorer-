@@ -26,6 +26,7 @@ impl App {
             && self.ops.rename.is_none()
             && self.ops.menu.is_none()
             && self.dial.open.is_none()
+            && p.vs.band.is_none()
             // Never over a window or dialog.
             && !self.settings_ui.open
             && self.props.is_none()

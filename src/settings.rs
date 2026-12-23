@@ -285,8 +285,9 @@ pub struct Settings {
     /// Dual pane: opening or leaving a folder in one pane does the same
     /// in the other when it has a folder of that name.
     pub sync_nav: bool,
-    /// Drag files from anywhere on their row (off: only from the name).
-    pub drag_anywhere: bool,
+    /// Drag unselected files from anywhere on their row. Off (default) is
+    /// Explorer's way: blank space on a row starts a selection box.
+    pub drag_whole_row: bool,
     /// Off (default): one view, sort and grouping for every folder.
     /// On: each folder remembers its own, like Explorer's per-folder views.
     pub per_folder_view: bool,
@@ -370,7 +371,7 @@ impl Default for Settings {
             fkey_bar: true,
             dual_at_start: false,
             sync_nav: false,
-            drag_anywhere: true,
+            drag_whole_row: false,
             per_folder_view: false,
             default_sort: SortSpec::default(),
             default_group: GroupBy::None,
