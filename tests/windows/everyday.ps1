@@ -16,8 +16,11 @@ public static class M {
   public static void Click(int x,int y){ SetCursorPos(x,y); Thread.Sleep(150); B(2); B(4); Thread.Sleep(300); }
   public static void Drag(int x,int y,int u,int v){ SetCursorPos(x,y); Thread.Sleep(200); B(2);
     for(int i=1;i<=30;i++){ SetCursorPos(x+(u-x)*i/30,y+(v-y)*i/30); mouse_event(1,0,0,0,UIntPtr.Zero); Thread.Sleep(40);} Thread.Sleep(700); B(4); Thread.Sleep(900); }
-  public static void Press(int x,int y,int dx,int hold){ SetCursorPos(x,y); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(hold/2);
-    for(int i=1;i<=4;i++){ SetCursorPos(x+dx*i/4,y); Thread.Sleep(15);} Thread.Sleep(hold/2); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(900); }
+  // Moves in the input stream, in order with the buttons, as a real mouse does.
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  static void Move(int x,int y){ int w=GetSystemMetrics(0), h=GetSystemMetrics(1); mouse_event(0x8001,(x*65536+w-1)/w,(y*65536+h-1)/h,0,UIntPtr.Zero); }
+  public static void Press(int x,int y,int dx,int hold){ Move(x,y); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(hold/2);
+    for(int i=1;i<=4;i++){ Move(x+dx*i/4,y); Thread.Sleep(15);} Thread.Sleep(hold/2); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(900); }
   public static void WinE(){ keybd_event(0x5B,0,0,UIntPtr.Zero); keybd_event(0x45,0,0,UIntPtr.Zero); Thread.Sleep(60); keybd_event(0x45,0,2,UIntPtr.Zero); keybd_event(0x5B,0,2,UIntPtr.Zero); }
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L,T,Rt,B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
@@ -33,6 +36,7 @@ function Keys($k, $ms = 900) { [System.Windows.Forms.SendKeys]::SendWait($k); St
 function Sel($p) { $null = Ipc "open $p"; Start-Sleep -Milliseconds 1200 }
 Start-Process $swift "`"$d`"" -RedirectStandardError "$bin\err.txt"; Start-Sleep 7
 $st = Ipc "state"; $h = [int64]([regex]::Match($st, '"hwnd":(\d+)').Groups[1].Value)
+$null = [M]::SetWindowPos([IntPtr]$h, [IntPtr]::Zero, 100, 6, 0, 0, 5); Start-Sleep 1 # clear of the taskbar
 $wr = [M]::Rect($h); $x0 = $wr[0]; $y0 = $wr[1]; "row: window at $wr"; Shot "day-start"
 Check "Swift knows its own window" (($wr[2] - $wr[0]) -gt 400) "$wr"
 # The middle of the name in row $i of the list.
