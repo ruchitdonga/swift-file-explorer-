@@ -1833,6 +1833,8 @@ impl eframe::App for App {
         crate::platform::windows::titlebar::menu_theme(theme::pal_ctx(&ctx).dark);
         if self.opts.pick.is_some() && self.frames < 3 {
             ctx.request_repaint();
+            // Started by a background helper: ask for the keyboard too.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         if self.opts.pick.is_some() && self.frames == 3 {
             // Shown above the browser at first; now a normal window.

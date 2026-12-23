@@ -144,6 +144,14 @@ fn aside(exe: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Windows: end helpers left over from before an update, start missing ones.
+#[cfg(windows)]
+pub fn refresh_helpers() {
+    if let Ok(exe) = std::env::current_exe() {
+        crate::platform::windows::helpers::refresh(aside(&exe));
+    }
+}
+
 /// Delete the executable a previous update moved aside.
 pub fn cleanup() {
     if let Ok(exe) = std::env::current_exe() {
@@ -172,6 +180,8 @@ pub fn update(dir: &Path, progress: &dyn Fn(String)) -> State {
         .filter(|cur| crate::fs::paths::same_path(cur, &target))
         .and_then(|cur| {
             let old = aside(&cur);
+            #[cfg(windows)]
+            crate::platform::windows::helpers::stop_stale(&old);
             let _ = std::fs::remove_file(&old);
             std::fs::rename(&cur, &old).ok().map(|_| (cur, old))
         });
@@ -459,6 +469,8 @@ mod release {
         }
         // The running file can be renamed (not overwritten) on Windows.
         let old = aside(&cur);
+        #[cfg(windows)]
+        crate::platform::windows::helpers::stop_stale(&old);
         let _ = std::fs::remove_file(&old);
         if let Err(e) = std::fs::rename(&cur, &old) {
             let _ = std::fs::remove_file(&new);

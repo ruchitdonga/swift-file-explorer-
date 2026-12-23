@@ -91,6 +91,7 @@ pub fn install(desktop: bool) -> std::io::Result<PathBuf> {
         // An older installed copy may be running; move it aside first.
         if exe.exists() {
             let old = dir.join("swift.exe.old");
+            super::helpers::stop_stale(&old);
             let _ = std::fs::remove_file(&old);
             let _ = std::fs::rename(&exe, &old);
         }

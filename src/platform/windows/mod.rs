@@ -6,6 +6,7 @@ pub mod default_fm;
 pub mod devices;
 pub mod dialogs;
 pub mod explorer_catch;
+pub mod helpers;
 pub mod hotkey;
 pub mod install;
 pub mod mft;

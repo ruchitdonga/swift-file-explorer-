@@ -74,6 +74,18 @@ impl PickRequest {
     }
 }
 
+/// Debug builds only, for the automated Windows test: with SWIFT_FAKE_PICK
+/// set, print that file's lines as the picked paths instead of showing the
+/// picker window.
+#[cfg(debug_assertions)]
+pub fn fake_pick() -> bool {
+    let Some(list) = std::env::var_os("SWIFT_FAKE_PICK") else {
+        return false;
+    };
+    print!("{}", std::fs::read_to_string(list).unwrap_or_default());
+    true
+}
+
 /// True when the browser started us as its native-messaging host.
 pub fn is_host_launch(args: &[String]) -> bool {
     args.iter()

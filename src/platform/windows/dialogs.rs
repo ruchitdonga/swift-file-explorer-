@@ -13,7 +13,9 @@
 //! folder pickers are left alone. If anything goes wrong the Windows dialog
 //! comes back.
 
-use super::hotkey::{class_of, current_program, name_box, names_text, press_ok, set_text};
+use super::hotkey::{
+    class_of, current_program, name_box, name_box_id, names_text, press_ok, set_text,
+};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -21,8 +23,9 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARA
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_OWNER, GetDlgItem, GetForegroundWindow, GetWindow, GetWindowTextW, IsWindow,
-    IsWindowVisible, PostMessageW, SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, WM_COMMAND,
+    BM_CLICK, GW_OWNER, GetDlgItem, GetForegroundWindow, GetWindow, IsWindow, IsWindowVisible,
+    PostMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SendMessageTimeoutW, SetForegroundWindow,
+    ShowWindow, WM_COMMAND, WM_GETTEXT,
 };
 use windows::core::PCWSTR;
 use winreg::RegKey;
@@ -66,11 +69,23 @@ pub fn set_enabled(exe: &Path, on: bool) -> std::io::Result<()> {
 }
 
 fn text_of(h: HWND) -> String {
-    let mut buf = [0u16; 512];
-    // SAFETY: buf is a valid output buffer; WM_GETTEXT is marshalled for
-    // standard controls in other processes.
-    let n = unsafe { GetWindowTextW(h, &mut buf) }.max(0) as usize;
-    String::from_utf16_lossy(&buf[..n])
+    let mut buf = [0u16; 1024];
+    let mut n = 0usize;
+    // SAFETY: WM_GETTEXT is marshalled across processes (GetWindowText
+    // isn't, for controls); buf outlives the call and its size is passed;
+    // the timeout keeps a hung program from blocking us.
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            h,
+            WM_GETTEXT,
+            WPARAM(buf.len()),
+            LPARAM(buf.as_mut_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            500,
+            Some(&mut n),
+        );
+    }
+    String::from_utf16_lossy(&buf[..n.min(buf.len())])
 }
 
 /// The label of the dialog's OK button, without the `&` accelerator.
@@ -105,11 +120,41 @@ pub fn is_open_label(label: &str) -> bool {
     !l.contains("folder") && OPEN.iter().any(|o| l.starts_with(o))
 }
 
+/// A Save button or a folder picker's button, which we leave alone.
+pub fn is_save_or_folder_label(label: &str) -> bool {
+    const SAVE: [&str; 12] = [
+        "save",
+        "speichern",
+        "enregistrer",
+        "guardar",
+        "salva",
+        "opslaan",
+        "zapisz",
+        "сохранить",
+        "保存",
+        "저장",
+        "kaydet",
+        "सहेजें",
+    ];
+    let l = label.trim().to_lowercase();
+    l.contains("folder") || SAVE.iter().any(|o| l.starts_with(o))
+}
+
+/// Is this an Open dialog? `box_id` is the File name box's control id:
+/// Windows uses 0x47C for opening files (its current Save dialog and
+/// folder picker use others), whatever the button says: apps can rename it
+/// to "Attach" or "Upload".
+pub fn is_open_dialog(box_id: i32, label: &str) -> bool {
+    !is_save_or_folder_label(label) && (is_open_label(label) || box_id == 0x47C)
+}
+
 /// An Open dialog in front that we should take over?
 fn open_dialog(h: HWND) -> bool {
     // SAFETY: plain window queries.
     let visible = unsafe { IsWindowVisible(h) }.as_bool();
-    visible && class_of(h) == "#32770" && name_box(h).is_some() && is_open_label(&ok_label(h))
+    visible
+        && class_of(h) == "#32770"
+        && name_box_id(h).is_some_and(|(_, id)| is_open_dialog(id, &ok_label(h)))
 }
 
 /// `Images (*.png;*.jpg)` → `.png,.jpg`; "All files" → "" (anything).
@@ -177,7 +222,27 @@ fn closes_within(dlg: HWND, ms: u64) -> bool {
     !alive(dlg)
 }
 
-/// Type the picked files into the dialog and press Open.
+/// Press the OK button and wait for the dialog to close. Some programs
+/// ignore the plain command, so the second try clicks the button itself.
+fn press_and_wait(dlg: HWND) -> bool {
+    press_ok(dlg);
+    if closes_within(dlg, 1500) {
+        return true;
+    }
+    restore(dlg); // a click needs the dialog shown and in front
+    std::thread::sleep(Duration::from_millis(100));
+    // SAFETY: plain window calls on the dialog's own button.
+    unsafe {
+        if let Ok(btn) = GetDlgItem(Some(dlg), 1) {
+            let _ = PostMessageW(Some(btn), BM_CLICK, WPARAM(0), LPARAM(0));
+        }
+    }
+    closes_within(dlg, 1500)
+}
+
+/// Type the picked files into the dialog and press Open. If the dialog
+/// refuses (one file only, a missing file…) it stays open, with the names
+/// filled in, so the user sees why.
 fn answer(dlg: HWND, files: &[PathBuf]) {
     let Some(edit) = name_box(dlg) else {
         return restore(dlg);
@@ -189,19 +254,22 @@ fn answer(dlg: HWND, files: &[PathBuf]) {
             let Some(dir) = many.first().and_then(|f| f.parent()) else {
                 return restore(dlg);
             };
-            set_text(edit, &dir.to_string_lossy());
+            let dir = dir.to_string_lossy();
+            set_text(edit, &dir);
             press_ok(dlg);
-            std::thread::sleep(Duration::from_millis(400));
+            // The dialog clears the box once it has opened the folder.
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(4) && text_of(edit) == dir {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            std::thread::sleep(Duration::from_millis(150));
             let Some(edit) = name_box(dlg) else {
                 return restore(dlg);
             };
             set_text(edit, &names_text(many));
         }
     }
-    press_ok(dlg);
-    // If the dialog refused (one file only, a missing file…), show it so
-    // the user sees why.
-    if !closes_within(dlg, 1500) {
+    if !press_and_wait(dlg) {
         restore(dlg);
     }
 }
@@ -258,7 +326,7 @@ fn take_over(dlg: HWND, exe: &Path) {
 pub fn run_agent() {
     let w = super::wide(AGENT_MUTEX);
     // SAFETY: w is NUL-terminated; the mutex lives as long as this process.
-    let Ok(_one) = (unsafe { CreateMutexW(None, false, PCWSTR(w.as_ptr())) }) else {
+    let Ok(one) = (unsafe { CreateMutexW(None, false, PCWSTR(w.as_ptr())) }) else {
         return;
     };
     // SAFETY: reads this thread's last error, set by CreateMutexW.
@@ -268,13 +336,14 @@ pub fn run_agent() {
     let Ok(me) = std::env::current_exe() else {
         return;
     };
+    let watch = super::helpers::Watch::new("--dialog-agent", one);
     let mut seen: HashSet<isize> = HashSet::new();
     let mut last_check = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(150));
         if last_check.elapsed() > Duration::from_secs(3) {
             last_check = Instant::now();
-            if !is_enabled() {
+            if !is_enabled() || watch.replaced() {
                 break;
             }
             seen.retain(|&h| alive(HWND(h as *mut _)));
@@ -304,6 +373,15 @@ mod tests {
         assert_eq!(accept_from_filter("All files (*.*)"), "");
         assert_eq!(accept_from_filter("Text (*.txt, *.md)"), ".txt,.md");
         assert_eq!(accept_from_filter("Documents"), "");
+    }
+
+    #[test]
+    fn open_dialogs_by_id_or_label() {
+        assert!(is_open_dialog(0x47C, "attach"), "renamed button");
+        assert!(is_open_dialog(0x480, "open"), "old-style dialog");
+        assert!(!is_open_dialog(0x47C, "save"));
+        assert!(!is_open_dialog(0x480, "select folder"));
+        assert!(!is_open_dialog(0x480, "ok"));
     }
 
     #[test]

@@ -141,6 +141,10 @@ fn main() {
     // Another app's Open dialog asked for files (see dialogs.rs).
     if args.iter().any(|a| a == "--pick-dialog") {
         let req = picker::PickRequest::for_dialog(&args);
+        #[cfg(debug_assertions)]
+        if picker::fake_pick() {
+            return;
+        }
         let settings = settings::Settings::load();
         let start = settings.last_folder.clone().filter(|p| p.is_dir());
         run_ui(settings, start, false, t0, Some(req.clone()));
@@ -163,6 +167,10 @@ fn main() {
         return;
     }
     update::cleanup();
+    #[cfg(windows)]
+    if !std::env::args().any(|a| a == "--bench-startup") {
+        update::refresh_helpers();
+    }
     let mut start: Option<PathBuf> = None;
     let mut bench_startup = false;
     for a in std::env::args_os().skip(1) {

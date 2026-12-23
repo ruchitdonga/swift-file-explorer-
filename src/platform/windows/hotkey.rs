@@ -22,10 +22,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_CONTROL, MOD_NOREPEAT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, EnumChildWindows, GetClassNameW, GetDlgCtrlID, GetDlgItem,
-    GetForegroundWindow, GetParent, IsWindowVisible, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
-    PeekMessageW, PostMessageW, QS_ALLINPUT, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_COMMAND,
-    WM_HOTKEY, WM_SETTEXT,
+    ASFW_ANY, AllowSetForegroundWindow, EnumChildWindows, GWL_STYLE, GetClassNameW, GetDlgCtrlID,
+    GetDlgItem, GetForegroundWindow, GetParent, GetWindowLongW, MSG, MsgWaitForMultipleObjects,
+    PM_REMOVE, PeekMessageW, PostMessageW, QS_ALLINPUT, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+    WM_COMMAND, WM_HOTKEY, WM_SETTEXT, WS_VISIBLE,
 };
 use windows::core::{BOOL, PCWSTR};
 
@@ -83,13 +83,14 @@ pub fn win_e_active() -> bool {
 
 /// `swift --win-e-agent`. Returns when Win+E is turned off in Settings.
 pub fn run_agent() {
-    let Some(_one) = named_mutex(AGENT_MUTEX) else {
+    let Some(one) = named_mutex(AGENT_MUTEX) else {
         return;
     };
     // SAFETY: reads this thread's last error, set by CreateMutexW.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return;
     }
+    let watch = super::helpers::Watch::new("--win-e-agent", one);
     let mut active = None;
     loop {
         if active.is_none() {
@@ -103,7 +104,7 @@ pub fn run_agent() {
         if wait_hotkey(5000) == Some(HK_WIN_E) {
             open_swift();
         }
-        if !super::default_fm::win_e_agent_wanted() {
+        if !super::default_fm::win_e_agent_wanted() || watch.replaced() {
             break;
         }
     }
@@ -217,25 +218,34 @@ pub(super) fn class_of(h: HWND) -> String {
 
 /// The "File name" edit box of a standard Open/Save dialog, if `dlg` is one.
 pub(super) fn name_box(dlg: HWND) -> Option<HWND> {
+    name_box_id(dlg).map(|(h, _)| h)
+}
+
+/// The File name box and the control id that identified it (0x47C in Open
+/// dialogs, 0x480 in folder pickers and old-style dialogs).
+pub(super) fn name_box_id(dlg: HWND) -> Option<(HWND, i32)> {
     if dlg.is_invalid() || class_of(dlg) != "#32770" {
         return None;
     }
     // Control ids of the file name box (cmb13 / edt1 in dlgs.h); the edit
     // sits inside a ComboBoxEx32 → ComboBox in the modern dialog.
     struct Find {
-        edit: Option<HWND>,
+        edit: Option<(HWND, i32)>,
     }
     unsafe extern "system" fn visit(h: HWND, lp: LPARAM) -> BOOL {
         // SAFETY: lp points to the Find below, alive for the enumeration.
         let f = unsafe { &mut *(lp.0 as *mut Find) };
         // SAFETY: plain window queries on a window Windows handed us.
         unsafe {
-            if class_of(h) == "Edit" && IsWindowVisible(h).as_bool() {
+            // The box's own WS_VISIBLE style, not IsWindowVisible: that says
+            // no for everything inside a dialog we have hidden.
+            let shown = GetWindowLongW(h, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0;
+            if shown && class_of(h) == "Edit" {
                 let mut p = h;
                 for _ in 0..3 {
                     let id = GetDlgCtrlID(p);
                     if id == 0x47C || id == 0x480 {
-                        f.edit = Some(h);
+                        f.edit = Some((h, id));
                         return BOOL(0);
                     }
                     match GetParent(p) {

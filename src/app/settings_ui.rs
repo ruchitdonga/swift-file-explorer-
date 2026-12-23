@@ -1018,6 +1018,22 @@ fn turn_on_portable() -> std::io::Result<()> {
     )
 }
 
+/// "Running", or a Start button when a switched-on helper isn't.
+#[cfg(windows)]
+fn helper_state(ui: &mut Ui, flag: &str) {
+    use crate::platform::windows::helpers;
+    let pal = super::theme::pal(ui);
+    if helpers::is_running(flag) {
+        ui.label(egui::RichText::new("Running").small().color(pal.text2));
+    } else if ui
+        .small_button("Start")
+        .on_hover_text("The background helper isn't running")
+        .clicked()
+    {
+        std::thread::spawn(helpers::start_missing);
+    }
+}
+
 /// "Open in Swift" menu entry, Win+E and file-dialog jump (Windows; the
 /// registry is written only when a box is clicked). True when
 /// `dialog_jump` changed.
@@ -1099,6 +1115,9 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
                 st.extras_error = set(c, fm::set_explorer_catch);
                 st.explorer_catch = None;
             }
+            if catch_on {
+                helper_state(ui, "--explorer-agent");
+            }
         },
     );
     rule(ui);
@@ -1110,7 +1129,7 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
         ui,
         "Use Swift for Open dialogs in other apps",
         Some(
-            "When an app shows Windows' Open dialog (to attach or upload a file), Swift opens \
+            "When an app or a website shows Windows' Open dialog (to attach or upload a file), Swift opens \
              instead and hands it the files you pick. Hold Shift to get Windows' dialog. \
              Save dialogs and folder pickers stay as they are.",
         ),
@@ -1125,6 +1144,9 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
             {
                 st.extras_error = set(d, crate::platform::windows::dialogs::set_enabled);
                 st.open_dialogs = None;
+            }
+            if dlg_on {
+                helper_state(ui, "--dialog-agent");
             }
         },
     );

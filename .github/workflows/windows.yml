@@ -1,0 +1,31 @@
+# Runs Swift's Windows helpers on a real Windows machine: real Open dialogs,
+# a real Chrome upload and "Show in folder". Started by hand, or by pushing
+# to the windows-checks branch.
+name: Windows checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-checks]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked
+      - name: Helpers
+        shell: powershell
+        run: powershell -Sta -NoProfile -ExecutionPolicy Bypass -File tests/windows/helpers.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-shots
+          path: shots/*

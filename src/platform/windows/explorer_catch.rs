@@ -46,13 +46,14 @@ enum Seen {
 
 /// `swift --explorer-agent`. Returns when the setting is turned off.
 pub fn run_agent() {
-    let Some(_one) = super::hotkey::named_mutex_pub(AGENT_MUTEX) else {
+    let Some(one) = super::hotkey::named_mutex_pub(AGENT_MUTEX) else {
         return;
     };
     // SAFETY: reads this thread's last error, set by CreateMutexW.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return;
     }
+    let watch = super::helpers::Watch::new("--explorer-agent", one);
     super::shell::com_init();
     // SAFETY: COM is initialised on this thread.
     let Ok(sw) = (unsafe { CoCreateInstance::<_, IShellWindows>(&ShellWindows, None, CLSCTX_ALL) })
@@ -67,7 +68,7 @@ pub fn run_agent() {
         std::thread::sleep(Duration::from_millis(250));
         if last_check.elapsed() > Duration::from_secs(5) {
             last_check = Instant::now();
-            if !super::default_fm::explorer_catch_wanted() {
+            if !super::default_fm::explorer_catch_wanted() || watch.replaced() {
                 return;
             }
         }
