@@ -324,7 +324,8 @@ cargo test
   current folder work too.
 - **Commander tools** (Double Commander / Total Commander style): in dual
   pane, a bar under the panes has F3 View, F4 Edit, F5 Copy and F6 Move to
-  the other pane, F7 New folder, F8 Delete. Settings › Commander keys makes
+  the other pane, F7 New folder, F8 Delete. (That button bar can be
+  switched off in Settings.) Settings › Commander keys makes
   those keys (and Tab to switch panes) work from the keyboard; refresh moves
   to Ctrl+R and dual pane to Ctrl+F3.
 - **Explorer-style menus**: View has Extra large / Large / Medium / Small

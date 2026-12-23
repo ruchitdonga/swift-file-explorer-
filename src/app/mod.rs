@@ -223,6 +223,8 @@ pub struct App {
     settings: Settings,
     settings_dirty: bool,
     last_save: Instant,
+    /// Hash of the open tabs as last saved (see `tabs_hash`).
+    saved_tabs: Option<u64>,
     out: Outbox<Msg>,
     rx: Receiver<Msg>,
     tabs: Vec<Tab>,
@@ -299,6 +301,7 @@ impl App {
             settings,
             settings_dirty: false,
             last_save: Instant::now(),
+            saved_tabs: None,
             out: out.clone(),
             rx,
             tabs: Vec::new(),
@@ -929,6 +932,7 @@ impl App {
         let text = self.settings.to_toml();
         self.settings_dirty = false;
         self.last_save = Instant::now();
+        self.saved_tabs = Some(self.tabs_hash());
         if force {
             let _ = crate::settings::save_blocking(&text);
         } else {
@@ -1124,6 +1128,17 @@ impl App {
         if let Some(t) = copied.filter(|t| !t.is_empty()) {
             self.clip().set_text(t);
         }
+    }
+
+    fn tabs_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.active.hash(&mut h);
+        for t in &self.tabs {
+            t.pinned.hash(&mut h);
+            t.pane().path().hash(&mut h);
+        }
+        h.finish()
     }
 
     fn capture_session(&mut self) {
@@ -2012,8 +2027,20 @@ impl eframe::App for App {
         self.dial_ui(&ctx);
         self.toasts_ui(&ctx);
         self.handle_actions(&ctx);
-        if self.settings_dirty && self.last_save.elapsed() > Duration::from_secs(10) {
-            self.save_settings(false);
+        // Remember the open tabs soon after they change, not only on exit:
+        // Windows shutting down or a crash would lose them.
+        let tabs = self.tabs_hash();
+        if *self.saved_tabs.get_or_insert(tabs) != tabs && !self.opts.bench_startup {
+            self.settings_dirty = true;
+        }
+        if self.settings_dirty && self.opts.pick.is_none() {
+            const EVERY: Duration = Duration::from_secs(10);
+            let since = self.last_save.elapsed();
+            if since > EVERY {
+                self.save_settings(false);
+            } else {
+                ctx.request_repaint_after(EVERY - since + Duration::from_millis(50));
+            }
         }
         // Keep the slow-drive spinner animating.
         if self.tabs.iter().any(|t| t.panes.iter().any(|p| p.loading)) {
