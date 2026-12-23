@@ -114,6 +114,99 @@ impl Listing {
         self.entries.len()
     }
 
+    /// Items were renamed, moved (`Some(new path)`) or deleted (`None`):
+    /// update what is listed. Returns the new index of each old entry, or
+    /// `None` when nothing here changed.
+    pub fn follow(
+        &mut self,
+        moves: &HashMap<PathBuf, Option<PathBuf>>,
+    ) -> Option<Vec<Option<u32>>> {
+        // Where a path went: `None` = unaffected.
+        let went = |p: &Path| -> Option<Option<PathBuf>> {
+            p.ancestors().find_map(|a| {
+                let to = moves.get(a)?;
+                Some(to.as_ref().map(|to| match p.strip_prefix(a) {
+                    Ok(rest) if !rest.as_os_str().is_empty() => to.join(rest),
+                    _ => to.clone(),
+                }))
+            })
+        };
+        let old_dirs = Arc::clone(&self.dirs);
+        let dir_went: Vec<_> = old_dirs.iter().map(|d| went(Path::new(&**d))).collect();
+        // Only folders that hold a changed item need a look at their entries.
+        let touched: Vec<bool> = old_dirs
+            .iter()
+            .map(|d| moves.keys().any(|k| k.parent() == Some(Path::new(&**d))))
+            .collect();
+        if !touched.contains(&true) && dir_went.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut dirs: Vec<Box<str>> = old_dirs.to_vec();
+        for (d, w) in dirs.iter_mut().zip(&dir_went) {
+            if let Some(Some(to)) = w {
+                *d = to.to_string_lossy().into();
+            }
+        }
+        let mut entries = Vec::with_capacity(self.entries.len());
+        let mut scores = Vec::new();
+        let mut lines = HashMap::new();
+        let mut map = Vec::with_capacity(self.entries.len());
+        for (i, e) in self.entries.iter().enumerate() {
+            let d = e.dir as usize;
+            let mut e = e.clone();
+            let own = if touched[d] {
+                moves.get(&model::entry_path(&old_dirs, &e))
+            } else {
+                None
+            };
+            match own {
+                Some(None) => {
+                    map.push(None);
+                    continue;
+                }
+                Some(Some(to)) => {
+                    if let (Some(dir), Some(name)) = (to.parent(), to.file_name()) {
+                        let dir: Box<str> = dir.to_string_lossy().into();
+                        e.name = name.to_string_lossy().into();
+                        e.dir = match dirs.iter().position(|x| *x == dir) {
+                            Some(at) => at as u32,
+                            None => {
+                                dirs.push(dir);
+                                (dirs.len() - 1) as u32
+                            }
+                        };
+                    }
+                }
+                None if matches!(dir_went[d], Some(None)) => {
+                    map.push(None);
+                    continue;
+                }
+                None => {}
+            }
+            let at = entries.len() as u32;
+            map.push(Some(at));
+            if let Some(s) = self.scores.as_ref().and_then(|s| s.get(i)) {
+                scores.push(*s);
+            }
+            if let Some(l) = self.lines.remove(&(i as u32)) {
+                lines.insert(at, l);
+            }
+            entries.push(e);
+        }
+        self.order = self
+            .order
+            .iter()
+            .filter_map(|&i| map.get(i as usize).copied().flatten())
+            .collect();
+        self.entries = Arc::new(entries);
+        self.dirs = Arc::new(dirs);
+        if self.scores.is_some() {
+            self.scores = Some(Arc::new(scores));
+        }
+        self.lines = lines;
+        Some(map)
+    }
+
     /// Append a batch (only valid while we hold the only reference).
     pub fn push_batch(&mut self, batch: Vec<Entry>) {
         let start = self.entries.len() as u32;
@@ -1118,6 +1211,42 @@ impl Pane {
         }
     }
 
+    /// Keep search results true after a rename, move or delete, without
+    /// searching again.
+    pub fn follow(&mut self, moves: &HashMap<PathBuf, Option<PathBuf>>, out: &Outbox<Msg>) {
+        if self.search.is_none() {
+            return;
+        }
+        let Some(map) = self.list.follow(moves) else {
+            return;
+        };
+        if let Some(s) = &mut self.search {
+            s.dir_index = (0u32..)
+                .zip(self.list.dirs.iter())
+                .map(|(i, d)| (d.clone(), i))
+                .collect();
+        }
+        let mut sel = Selection::default();
+        sel.resize(self.list.len());
+        for i in self.sel.iter() {
+            if let Some(Some(n)) = map.get(i as usize) {
+                sel.set(*n, true);
+            }
+        }
+        self.sel = sel;
+        // The rows still hold the old numbers until they are rebuilt.
+        for r in &mut self.rows {
+            if let Row::Item(i) = r {
+                *i = map.get(*i as usize).copied().flatten().unwrap_or(u32::MAX);
+            }
+        }
+        self.rows.retain(|r| *r != Row::Item(u32::MAX));
+        self.cursor = self.cursor.filter(|c| *c < self.rows.len());
+        self.anchor = None;
+        self.rows_dirty = true;
+        self.resort(out);
+    }
+
     /// Stop a running search, keeping its results. True if one was running.
     pub fn stop_search(&mut self) -> bool {
         match &mut self.search {
@@ -1154,5 +1283,47 @@ impl Pane {
 
     pub fn is_slow(&self) -> bool {
         self.loading && self.last_batch.elapsed().as_secs_f32() > 2.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn results_follow_renames_and_deletes() {
+        let e = |name: &str, dir| Entry {
+            name: name.into(),
+            dir,
+            size: 0,
+            mtime: 0,
+            flags: 0,
+        };
+        let mut l = Listing {
+            entries: Arc::new(vec![e("a", 0), e("b", 1), e("c", 1), e("d", 2)]),
+            dirs: Arc::new(vec!["/r".into(), "/r/x".into(), "/r/x/y".into()]),
+            order: vec![3, 2, 1, 0],
+            ..Default::default()
+        };
+        l.lines.insert(3, "hit".into());
+        let mv = |v: &[(&str, Option<&str>)]| -> HashMap<PathBuf, Option<PathBuf>> {
+            v.iter()
+                .map(|(a, b)| (PathBuf::from(a), b.map(PathBuf::from)))
+                .collect()
+        };
+        assert!(l.follow(&mv(&[("/other/a", None)])).is_none());
+        let map = l
+            .follow(&mv(&[("/r/x/b", None), ("/r/a", Some("/r/n/a2"))]))
+            .unwrap();
+        assert_eq!(map, [Some(0), None, Some(1), Some(2)]);
+        assert_eq!(l.order, [2, 1, 0]);
+        assert_eq!(l.path_of(0), Some("/r/n/a2".into()));
+        assert_eq!(l.lines.get(&2).map(|s| &**s), Some("hit"));
+        // A folder takes what is inside along.
+        l.follow(&mv(&[("/r/x", Some("/r/z"))])).unwrap();
+        assert_eq!(l.path_of(1), Some("/r/z/c".into()));
+        assert_eq!(l.path_of(2), Some("/r/z/y/d".into()));
+        l.follow(&mv(&[("/r/z", None)])).unwrap();
+        assert_eq!(l.len(), 1);
     }
 }

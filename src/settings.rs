@@ -1,6 +1,7 @@
 //! Settings persisted as a small TOML file in the config directory.
 //! Loaded once at startup; saved from a worker thread.
 
+use crate::fs::search::{DateFilter, KindFilter};
 use crate::model::{GroupBy, SortSpec};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -165,6 +166,20 @@ pub struct SavedSearch {
     pub name: String,
     pub folder: PathBuf,
     pub text: String,
+    /// The choices from the search menu.
+    pub filters: SearchOpts,
+}
+
+/// Search options shared by all panes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SearchOpts {
+    pub kind: KindFilter,
+    pub date: DateFilter,
+    pub min_mb: String,
+    pub max_mb: String,
+    pub whole_drive: bool,
+    pub contents: bool,
 }
 
 /// View settings remembered per folder.

@@ -1,0 +1,84 @@
+# Everyday use of the real Swift window on Windows, with keys and mouse:
+# files, clipboard, Recycle Bin, Windows' own menu, dragging to and from
+# another app, a network drive and Win+E.
+. "$PSScriptRoot\common.ps1"
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Threading; using System.Text;
+public static class M {
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  static void B(uint f){ mouse_event(f,0,0,0,UIntPtr.Zero); Thread.Sleep(80); }
+  public static void Click(int x,int y){ SetCursorPos(x,y); Thread.Sleep(150); B(2); B(4); Thread.Sleep(300); }
+  public static void Drag(int x,int y,int u,int v){ SetCursorPos(x,y); Thread.Sleep(200); B(2);
+    for(int i=1;i<=30;i++){ SetCursorPos(x+(u-x)*i/30,y+(v-y)*i/30); mouse_event(1,0,0,0,UIntPtr.Zero); Thread.Sleep(40);} Thread.Sleep(700); B(4); Thread.Sleep(900); }
+  public static void WinE(){ keybd_event(0x5B,0,0,UIntPtr.Zero); keybd_event(0x45,0,0,UIntPtr.Zero); Thread.Sleep(60); keybd_event(0x45,0,2,UIntPtr.Zero); keybd_event(0x5B,0,2,UIntPtr.Zero); }
+  public static bool MenuOpen(){ IntPtr h=IntPtr.Zero; while((h=FindWindowEx(IntPtr.Zero,h,"#32768",null))!=IntPtr.Zero) if(IsWindowVisible(h)) return true; return false; }
+}
+"@
+$cfg = Join-Path $env:RUNNER_TEMP "daycfg"; New-Item -ItemType Directory -Force $cfg | Out-Null; $env:SWIFT_CONFIG_DIR = $cfg
+$d = Join-Path $env:RUNNER_TEMP "day"; New-Item -ItemType Directory -Force $d, "$d-other" | Out-Null
+"a" | Set-Content "$d\alpha.txt"; "b" | Set-Content "$d\beta.txt"; "o" | Set-Content "$d-other\outside.txt"; "g" | Set-Content "$d-other\given.txt"
+[IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`nanimations = false`nwindow_size = [760.0, 700.0]`n")
+function Keys($k, $ms = 900) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $ms }
+function Sel($p) { $null = Ipc "open $p"; Start-Sleep -Milliseconds 1200 }
+Start-Process $swift "`"$d`"" -RedirectStandardError "$bin\err.txt"; Start-Sleep 7
+$st = Ipc "state"; $h = [int64]([regex]::Match($st, '"hwnd":(\d+)').Groups[1].Value)
+$null = [M]::SetWindowPos([IntPtr]$h, [IntPtr]::Zero, 0, 0, 760, 700, 0x40); Start-Sleep 1; Shot "day-start"; "$st"
+
+Sel "$d\alpha.txt"; Keys "^c"
+$c = [System.Windows.Forms.Clipboard]::GetFileDropList(); Check "copied files reach other apps" ($c -contains "$d\alpha.txt") "$c"
+Keys "^v" 1500; Check "paste a copy next to it" ((Get-ChildItem $d -Filter "alpha*").Count -eq 2) "$((Get-ChildItem $d).Name)"
+Sel "$d\alpha.txt"; Keys "{F2}"; Keys "^a"; Keys "renamed.txt"; Keys "{ENTER}" 1500
+Check "rename" ((Test-Path "$d\renamed.txt") -and -not (Test-Path "$d\alpha.txt")) "$((Get-ChildItem $d).Name)"
+Keys "^z" 1500; Check "undo rename" (Test-Path "$d\alpha.txt") "$((Get-ChildItem $d).Name)"
+$l = New-Object Collections.Specialized.StringCollection; $null = $l.Add("$d-other\outside.txt"); [System.Windows.Forms.Clipboard]::SetFileDropList($l)
+Keys "^v" 1500; Check "paste files copied in another app" ((Test-Path "$d\outside.txt") -and (Test-Path "$d-other\outside.txt")) "$((Get-ChildItem $d).Name)"
+Keys "^+n" 1200; Keys "Made here"; Keys "{ENTER}" 1200; Check "new folder" (Test-Path "$d\Made here") "$((Get-ChildItem $d).Name)"
+
+Sel "$d\beta.txt"; Keys "{DEL}" 2500
+$rb = (New-Object -ComObject Shell.Application).Namespace(10)
+Check "delete goes to the Recycle Bin" (-not (Test-Path "$d\beta.txt") -and @($rb.Items() | ? { $_.Name -like "beta*" }).Count -ge 1) "$(@($rb.Items() | % { $_.Name }))"
+Keys "^z" 2500; Check "undo brings it back" ((Test-Path "$d\beta.txt") -and (Get-Content "$d\beta.txt") -eq "b") "$((Get-ChildItem $d).Name)"
+
+Sel "$d\beta.txt"; Keys "+{F10}" 4000; Check "Windows' own menu opens" ([M]::MenuOpen()) "no menu"; Shot "day-menu"
+Keys "{ESC}" 800; Keys "{ESC}" 500; Check "and closes" (-not [M]::MenuOpen()) "still open"
+$st = Ipc "state"; Check "Swift answers after the menu" ($st -match "beta") "$st"
+Sel "$d\beta.txt"; Keys "%{ENTER}" 3000; Shot "day-properties"; [W]::Dump() | ? { $_ -match "ropert|front" }; Keys "{ESC}"
+
+# To and from another app with the mouse. Rows sit right of the sidebar.
+$out = Join-Path $env:RUNNER_TEMP "dropped.txt"; Remove-Item $out -ErrorAction SilentlyContinue
+$box = Start-Process powershell -PassThru -ArgumentList "-Sta -NoProfile -ExecutionPolicy Bypass -File `"$root\tests\windows\dropbox.ps1`" -Out `"$out`" -Give `"$d-other\given.txt`" -X 780 -Y 200"
+Start-Sleep 4; $null = Ipc "open $d"; Start-Sleep 1
+[M]::Click(256, 217); $st = Ipc "state"; "row: $st"
+[M]::Drag(256, 217, 880, 330); Shot "day-dragout"
+Check "drag out to another app" ((Test-Path $out) -and (Get-Content $out) -like "$d\*") "$(Get-Content $out -ErrorAction SilentlyContinue)"
+Check "the dragged file is still here" ((Get-ChildItem $d).Count -ge 5) "$((Get-ChildItem $d).Name)"
+[M]::Drag(880, 330, 420, 560); Start-Sleep 1; Shot "day-dragin"
+Check "drag in from another app" ((Test-Path "$d\given.txt") -and (Test-Path "$d-other\given.txt")) "$((Get-ChildItem $d).Name)"
+Stop-Process $box -Force -ErrorAction SilentlyContinue
+
+# A network drive (this machine's own share).
+net use Z: \\localhost\C$ 2>&1 | Out-Null
+if (Test-Path Z:\) {
+  $null = Ipc "open Z:\Windows"; Start-Sleep 4; $st = Ipc "state"; Check "open a network drive" ($st -match 'Z:') "$st"; Shot "day-network"
+  $null = Ipc "open \\localhost\C$\Windows"; Start-Sleep 3; $st = Ipc "state"; Check "open a network path" ($st -match 'localhost') "$st"
+} else { Check "network drive made for the test" $false "net use failed" }
+net use Z: /delete /y 2>&1 | Out-Null
+
+# Win+E, set up the way the switch in Settings does it.
+$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"; if (-not (Test-Path $run)) { New-Item -Force $run | Out-Null }
+$adv = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+Set-ItemProperty $run SwiftWinE "`"$swift`" --win-e-agent"; Set-ItemProperty $adv DisabledHotkeys "E"
+Get-Process explorer | Stop-Process -Force; Start-Sleep 5
+if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep 5 }
+Start-Process $swift "--win-e-agent"; Start-Sleep 7
+$null = Ipc "open $d"; Start-Sleep 1; [M]::WinE(); Start-Sleep 3
+$st = Ipc "state"; $front = [W]::Dump()[0]; Check "Win+E opens Swift" ($front -match "Swift" -and $st -match '"folder":null') "$front $st"; Shot "day-wine"
+Remove-ItemProperty $run SwiftWinE; Remove-ItemProperty $adv DisabledHotkeys
+$null = Ipc "quit"; Get-Content "$bin\err.txt" -ErrorAction SilentlyContinue
+"$script:fail failed"; exit $script:fail

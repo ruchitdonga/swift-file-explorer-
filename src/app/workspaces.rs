@@ -5,7 +5,7 @@ use super::pane::Location;
 use super::{App, ToastKind};
 use crate::settings::Workspace;
 use eframe::egui::{self, Ui};
-use std::path::Path;
+use std::path::PathBuf;
 
 impl App {
     /// Save the current (unpinned) tabs under `name`, replacing a
@@ -18,15 +18,20 @@ impl App {
         let unpinned: Vec<usize> = (0..self.tabs.len())
             .filter(|&i| !self.tabs[i].pinned)
             .collect();
-        let tabs: Vec<_> = unpinned
+        // Only folder tabs are kept; `active` counts those.
+        let folders: Vec<(usize, PathBuf)> = unpinned
             .iter()
-            .filter_map(|&i| self.tabs[i].pane().path().map(Path::to_path_buf))
+            .filter_map(|&i| Some((i, self.tabs[i].pane().path()?.to_path_buf())))
             .collect();
+        let active = folders
+            .iter()
+            .position(|(i, _)| *i == self.active)
+            .unwrap_or(0);
+        let tabs: Vec<PathBuf> = folders.into_iter().map(|(_, p)| p).collect();
         if tabs.is_empty() {
             self.toast(ToastKind::Info, "Open some folder tabs first");
             return;
         }
-        let active = unpinned.iter().position(|&i| i == self.active).unwrap_or(0);
         let ws = Workspace {
             name: name.to_string(),
             tabs,

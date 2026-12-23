@@ -26,6 +26,8 @@ pub fn name(tag: u8) -> &'static str {
 #[derive(Default)]
 pub struct Tags {
     map: BTreeMap<String, u8>,
+    /// Tags of items deleted this session, given back when they return.
+    gone: BTreeMap<String, u8>,
     dirty: bool,
 }
 
@@ -43,7 +45,10 @@ impl Tags {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|s| toml::from_str::<BTreeMap<String, u8>>(&s).ok())
             .unwrap_or_default();
-        Self { map, dirty: false }
+        Self {
+            map,
+            ..Default::default()
+        }
     }
 
     pub fn save(&mut self) {
@@ -84,6 +89,31 @@ impl Tags {
         self.dirty = true;
     }
 
+    /// `from` is now called `to`: its tag, and those of everything inside
+    /// it, go along.
+    pub fn moved(&mut self, from: &Path, to: &Path) {
+        for (p, tag) in take_within(&mut self.map, from) {
+            let new = match Path::new(&p).strip_prefix(from) {
+                Ok(rest) if !rest.as_os_str().is_empty() => to.join(rest),
+                _ => to.to_path_buf(),
+            };
+            self.map.insert(key(&new), tag);
+            self.dirty = true;
+        }
+    }
+
+    pub fn deleted(&mut self, p: &Path) {
+        let v = take_within(&mut self.map, p);
+        self.dirty |= !v.is_empty();
+        self.gone.extend(v);
+    }
+
+    pub fn restored(&mut self, p: &Path) {
+        let v = take_within(&mut self.gone, p);
+        self.dirty |= !v.is_empty();
+        self.map.extend(v);
+    }
+
     /// (tag, count) for tags in use.
     pub fn counts(&self) -> Vec<(u8, usize)> {
         let mut c = [0usize; 7];
@@ -108,6 +138,18 @@ impl Tags {
     }
 }
 
+/// Take out the tags of `p` and of everything inside it.
+fn take_within(map: &mut BTreeMap<String, u8>, p: &Path) -> Vec<(String, u8)> {
+    let keys: Vec<String> = map
+        .keys()
+        .filter(|k| Path::new(k).starts_with(p))
+        .cloned()
+        .collect();
+    keys.into_iter()
+        .filter_map(|k| map.remove_entry(&k))
+        .collect()
+}
+
 // One store for the whole app (tiny, uncontended lock).
 static STORE: std::sync::Mutex<Option<Tags>> = std::sync::Mutex::new(None);
 
@@ -128,10 +170,59 @@ pub fn set_tag(paths: &[PathBuf], tag: Option<u8>) {
     });
 }
 
+/// Keep tags on their files after a finished file operation.
+pub fn follow(done: &crate::fs::ops::Undo) {
+    use crate::fs::ops::Undo;
+    with(|t| {
+        match done {
+            Undo::Rename(v) | Undo::Move(v) => {
+                // Two steps, so files that swap names keep their own tags.
+                let taken: Vec<Tags> = v
+                    .iter()
+                    .map(|(from, _)| Tags {
+                        map: take_within(&mut t.map, from).into_iter().collect(),
+                        ..Default::default()
+                    })
+                    .collect();
+                for ((from, to), mut one) in v.iter().zip(taken) {
+                    one.moved(from, to);
+                    t.dirty |= !one.map.is_empty();
+                    t.map.extend(one.map);
+                }
+            }
+            Undo::Trash { paths, .. } => paths.iter().for_each(|p| t.deleted(p)),
+            Undo::Restore(paths) => paths.iter().for_each(|p| t.restored(p)),
+            _ => {}
+        }
+        t.save();
+    });
+}
+
 pub fn tag_counts() -> Vec<(u8, usize)> {
     with(|t| t.counts()).unwrap_or_default()
 }
 
 pub fn tagged(tag: u8) -> Vec<PathBuf> {
     with(|t| t.paths_with(tag)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_go_with_their_files() {
+        let d = Path::new("/t");
+        let mut t = Tags::default();
+        t.set(&[d.join("a"), d.join("a/in/x"), d.join("ab")], Some(1));
+        t.moved(&d.join("a"), &d.join("b"));
+        assert_eq!(t.get(&d.join("b")), Some(1));
+        assert_eq!(t.get(&d.join("b").join("in").join("x")), Some(1));
+        assert_eq!(t.get(&d.join("a")), None);
+        assert_eq!(t.get(&d.join("ab")), Some(1), "only a similar name");
+        t.deleted(&d.join("b"));
+        assert_eq!(t.counts(), vec![(1, 1)]);
+        t.restored(&d.join("b"));
+        assert_eq!(t.counts(), vec![(1, 3)]);
+    }
 }

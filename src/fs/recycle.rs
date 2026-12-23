@@ -49,7 +49,7 @@ mod imp {
     use super::*;
 
     pub fn list() -> Result<Listing, String> {
-        let items = trash::os_limited::list().map_err(|e| e.to_string())?;
+        let items = trash::os_limited::list().map_err(|e| crate::fs::ops::trash_error(&e))?;
         let with_size = items
             .into_iter()
             .map(|it| {
@@ -76,7 +76,7 @@ mod imp {
 
     /// Permanently delete. Only after the user confirmed in a dialog.
     pub fn purge(items: Vec<TrashItem>) -> Result<(), String> {
-        trash::os_limited::purge_all(items).map_err(|e| e.to_string())
+        trash::os_limited::purge_all(items).map_err(|e| crate::fs::ops::trash_error(&e))
     }
 }
 

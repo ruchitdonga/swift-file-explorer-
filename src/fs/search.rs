@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 pub const MAX_RESULTS: u64 = 50_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum KindFilter {
     #[default]
     Any,
@@ -64,7 +64,7 @@ impl KindFilter {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum DateFilter {
     #[default]
     Any,

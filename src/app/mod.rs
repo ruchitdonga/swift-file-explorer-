@@ -652,7 +652,7 @@ impl App {
             for d in &changed {
                 self.dirsizes.invalidate(d);
             }
-            self.refresh_dirs(&changed);
+            self.refresh_dirs(&changed, true);
             self.side_tree
                 .changed(&self.ctx, &changed, self.settings.show_hidden);
         }
@@ -734,12 +734,14 @@ impl App {
     }
 
     /// Refresh every pane showing one of `dirs`.
-    fn refresh_dirs(&mut self, dirs: &[PathBuf]) {
+    /// `keep_search`: search results are up to date already.
+    fn refresh_dirs(&mut self, dirs: &[PathBuf], keep_search: bool) {
         let out = self.out.clone();
         for t in &mut self.tabs {
             for p in &mut t.panes {
                 if let Some(path) = p.path()
                     && dirs.iter().any(|d| crate::fs::paths::same_path(d, path))
+                    && !(keep_search && p.search.is_some())
                 {
                     p.reload(&out, true);
                 }
@@ -1607,7 +1609,11 @@ impl App {
                                     egui::Sense::hover(),
                                 );
                                 ui.painter().rect_filled(r, CornerRadius::same(2), c);
-                                ui.label(&t.text);
+                                // Long paths wrap instead of running off the window.
+                                ui.scope(|ui| {
+                                    ui.set_max_width(340.0);
+                                    ui.add(egui::Label::new(&t.text).wrap());
+                                });
                                 if ui.small_button("×").clicked() {
                                     dismiss = Some(i);
                                 }

@@ -381,6 +381,7 @@ impl App {
         }
         if let Some(s) = run_saved.and_then(|i| self.settings.saved_searches.get(i).cloned()) {
             self.navigate(Location::Folder(s.folder));
+            self.search_opts = s.filters;
             let p = self.pane_mut();
             p.search_text = s.text;
             p.search_dirty_at = Some(std::time::Instant::now());

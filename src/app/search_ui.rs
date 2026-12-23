@@ -9,16 +9,7 @@ use std::time::{Duration, Instant};
 pub const DEBOUNCE: Duration = Duration::from_millis(120);
 pub const SEARCH_ID: &str = "searchbox";
 
-/// Search options shared by all panes.
-#[derive(Clone, Debug, Default)]
-pub struct SearchOpts {
-    pub kind: KindFilter,
-    pub date: DateFilter,
-    pub min_mb: String,
-    pub max_mb: String,
-    pub whole_drive: bool,
-    pub contents: bool,
-}
+pub use crate::settings::SearchOpts;
 
 impl SearchOpts {
     fn active(&self) -> bool {
@@ -96,7 +87,7 @@ impl App {
         egui::Popup::menu(&btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
-                self.search_options_ui(ui);
+                super::theme::form_popup(ui, |ui| self.search_options_ui(ui));
             });
     }
 
@@ -169,7 +160,8 @@ impl App {
         ui.separator();
         let text = self.pane().search_text.trim().to_string();
         let folder = self.pane().path().map(|p| p.to_path_buf());
-        ui.add_enabled_ui(!text.is_empty() && folder.is_some(), |ui| {
+        let can_save = !text.is_empty() || self.search_opts.active();
+        ui.add_enabled_ui(can_save && folder.is_some(), |ui| {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.saved_search_name)
@@ -183,6 +175,7 @@ impl App {
                     && let Some(folder) = folder
                 {
                     let name = match self.saved_search_name.trim() {
+                        "" if text.is_empty() => "Filtered files".to_string(),
                         "" => text.clone(),
                         n => n.to_string(),
                     };
@@ -192,6 +185,7 @@ impl App {
                             name,
                             folder,
                             text: text.clone(),
+                            filters: self.search_opts.clone(),
                         });
                     self.saved_search_name.clear();
                     self.settings_dirty = true;
@@ -206,8 +200,10 @@ impl App {
         }
         if changed {
             self.settings_dirty = true;
+            // A filter alone (say, images from this week) is a search too.
+            let filtered = self.search_opts.active();
             let p = self.pane_mut();
-            if !p.search_text.is_empty() || p.search.is_some() {
+            if filtered || !p.search_text.is_empty() || p.search.is_some() {
                 p.search_dirty_at = Some(Instant::now());
             }
         }

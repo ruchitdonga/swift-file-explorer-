@@ -35,6 +35,39 @@ pub trait Trasher: Send + Sync {
 
 pub struct OsTrash;
 
+/// A Recycle Bin problem in plain words (the crate's own text is a dump of
+/// its internals).
+pub fn trash_error(e: &trash::Error) -> String {
+    let missing = |p: &Path| {
+        format!(
+            "{} is no longer there. It was moved, renamed or deleted.",
+            p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()
+        )
+    };
+    match e {
+        trash::Error::Unknown { description } | trash::Error::Os { description, .. } => {
+            description.clone()
+        }
+        #[cfg(all(
+            unix,
+            not(target_os = "macos"),
+            not(target_os = "ios"),
+            not(target_os = "android")
+        ))]
+        trash::Error::FileSystem { path, source } => {
+            if source.kind() == io::ErrorKind::NotFound {
+                missing(path)
+            } else {
+                describe_io_error(source, path)
+            }
+        }
+        trash::Error::TargetedRoot => "a whole drive can't be deleted".into(),
+        trash::Error::CouldNotAccess { target } => missing(Path::new(target)),
+        trash::Error::CanonicalizePath { original } => missing(original),
+        other => other.to_string(),
+    }
+}
+
 impl Trasher for OsTrash {
     fn trash(&self, paths: &[PathBuf]) -> Result<(), String> {
         if paths.is_empty() {
@@ -46,7 +79,7 @@ impl Trasher for OsTrash {
                 crate::fs::paths::display(p)
             ));
         }
-        trash::delete_all(paths).map_err(|e| e.to_string())
+        trash::delete_all(paths).map_err(|e| trash_error(&e))
     }
 
     fn has_bin(&self, path: &Path) -> bool {
@@ -81,7 +114,7 @@ impl Trasher for OsTrash {
             if chosen.is_empty() {
                 return Err("the items are no longer in the Recycle Bin".into());
             }
-            trash::os_limited::restore_all(chosen).map_err(|e| e.to_string())
+            trash::os_limited::restore_all(chosen).map_err(|e| trash_error(&e))
         }
         #[cfg(not(any(
             windows,
@@ -541,6 +574,8 @@ pub struct OpResult {
     pub created: Vec<PathBuf>,
     /// Not deleted: their drive has no Recycle Bin, so ask the user first.
     pub no_bin: Vec<PathBuf>,
+    /// Deleted for good.
+    pub gone: Vec<PathBuf>,
 }
 
 /// Ask the UI, blocking this worker until it answers (or cancel).
@@ -984,7 +1019,7 @@ pub fn run_transfer(
         changed,
         cancelled: cancel.is_cancelled(),
         created,
-        no_bin: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -1037,8 +1072,9 @@ pub fn permanent_delete(paths: &[PathBuf], progress: &Progress, cancel: &Cancel)
             break;
         }
         progress.set_current(p);
-        if let Err(e) = remove_tree(p) {
-            r.errors.push(describe_io_error(&e, p));
+        match remove_tree(p) {
+            Ok(()) => r.gone.push(p.clone()),
+            Err(e) => r.errors.push(describe_io_error(&e, p)),
         }
         progress.done_files.fetch_add(1, Ordering::Relaxed);
     }

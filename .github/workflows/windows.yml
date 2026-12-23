@@ -1,5 +1,5 @@
 # Runs Swift's Windows helpers on a real Windows machine: real Open dialogs,
-# a real Chrome upload and "Show in folder". Started by hand, or by pushing
+# a real Chrome upload and "Show in folder", and everyday use. Started by hand, or by pushing
 # to the windows-checks branch.
 name: Windows checks
 
@@ -22,6 +22,11 @@ jobs:
       - name: Unit tests
         run: cargo test --locked
   windows:
+    name: ${{ matrix.script }}
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [helpers, everyday]
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -38,11 +43,11 @@ jobs:
           gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa
           7z x mesa/*.7z -omesa/x 'x64/*.dll' >/dev/null; ls -R mesa/x | head -40
           mkdir -p "$RUNNER_TEMP/swiftbin" && cp mesa/x/x64/*.dll "$RUNNER_TEMP/swiftbin/" && ls "$RUNNER_TEMP/swiftbin"
-      - name: Helpers
+      - name: Checks
         shell: powershell
-        run: powershell -Sta -NoProfile -ExecutionPolicy Bypass -File tests/windows/helpers.ps1
+        run: powershell -Sta -NoProfile -ExecutionPolicy Bypass -File tests/windows/${{ matrix.script }}.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-shots
+          name: shots-${{ matrix.script }}
           path: shots/*

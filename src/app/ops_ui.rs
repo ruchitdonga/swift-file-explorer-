@@ -382,7 +382,28 @@ impl App {
                 no_bin: true,
             });
         }
+        // What went where, for tags and for lists that aren't one folder.
+        let mut moves: std::collections::HashMap<PathBuf, Option<PathBuf>> =
+            res.gone.iter().map(|p| (p.clone(), None)).collect();
+        let mut restored: Vec<PathBuf> = Vec::new();
+        match &res.undo {
+            Some(ops::Undo::Rename(v) | ops::Undo::Move(v)) => {
+                moves.extend(v.iter().map(|(from, to)| (from.clone(), Some(to.clone()))));
+            }
+            Some(ops::Undo::Trash { paths, .. }) => {
+                moves.extend(paths.iter().map(|p| (p.clone(), None)));
+            }
+            Some(ops::Undo::Restore(paths)) => restored = paths.clone(),
+            _ => {}
+        }
+        if !res.gone.is_empty() {
+            crate::tags::follow(&ops::Undo::Trash {
+                paths: res.gone,
+                at: 0,
+            });
+        }
         if let Some(u) = res.undo {
+            crate::tags::follow(&u);
             match mode {
                 JMode::Record => self.ops.journal.push(u),
                 JMode::Undo => {
@@ -397,12 +418,33 @@ impl App {
                 JMode::Skip => {}
             }
         }
-        self.refresh_dirs(&res.changed);
         let out = self.out.clone();
+        if !moves.is_empty() {
+            for t in &mut self.tabs {
+                for p in &mut t.panes {
+                    p.follow(&moves, &out);
+                }
+            }
+        }
+        self.refresh_dirs(&res.changed, !moves.is_empty());
+        // Restored items show up again in searches of their folder.
+        for t in &mut self.tabs {
+            for p in &mut t.panes {
+                if p.search.as_ref().is_some_and(|s| {
+                    restored
+                        .iter()
+                        .any(|r| crate::fs::paths::is_within(r, &s.root))
+                }) {
+                    p.reload(&out, true);
+                }
+            }
+        }
         for t in &mut self.tabs {
             for p in &mut t.panes {
                 if p.loc == Location::RecycleBin {
                     p.reload(&out, false);
+                } else if matches!(p.loc, Location::Tagged(_)) {
+                    p.reload(&out, true);
                 }
             }
         }
@@ -425,15 +467,18 @@ impl App {
             After::Select => {
                 for t in &mut self.tabs {
                     for p in &mut t.panes {
-                        let Some(dir) = p.path().map(Path::to_path_buf) else {
+                        let dir = p.path().map(Path::to_path_buf);
+                        if dir.is_none() && !matches!(p.loc, Location::Tagged(_)) {
                             continue;
-                        };
+                        }
                         let names: Vec<Box<str>> = res
                             .created
                             .iter()
                             .filter(|c| {
-                                c.parent()
-                                    .is_some_and(|d| crate::fs::paths::same_path(d, &dir))
+                                dir.as_ref().is_none_or(|dir| {
+                                    c.parent()
+                                        .is_some_and(|d| crate::fs::paths::same_path(d, dir))
+                                })
                             })
                             .filter_map(|c| c.file_name().map(|n| n.to_string_lossy().into()))
                             .collect();
@@ -1546,7 +1591,7 @@ impl App {
                     self.toast(ToastKind::Error, e);
                 }
                 // A move out removes the files here.
-                self.refresh_dirs(&dirs);
+                self.refresh_dirs(&dirs, false);
                 return;
             }
         }

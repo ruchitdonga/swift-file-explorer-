@@ -164,6 +164,14 @@ fn base_palette(dark: bool) -> Pal {
     }
 }
 
+/// A popup that holds text fields and check boxes. Menus hide the outline of
+/// everything in them, which leaves those invisible until they are used.
+pub fn form_popup(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let style = ui.ctx().global_style();
+    ui.set_style(style);
+    ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
+}
+
 /// Palette for the current theme.
 pub fn pal(ui: &Ui) -> Pal {
     palette(ui.visuals().dark_mode)

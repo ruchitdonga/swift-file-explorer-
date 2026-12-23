@@ -17,6 +17,29 @@ enum TabMenu {
     CloseOthers,
 }
 
+/// The icon of an open place, in its tab and in the address bar.
+fn place_icon(p: &egui::Painter, r: Rect, loc: &Location, accent: egui::Color32) {
+    use super::icons::{self, line};
+    let els = match loc {
+        Location::Folder(_) => return icons::folder(p, r, false),
+        Location::Archive { file, .. } => {
+            let ext = file.extension().unwrap_or_default().to_string_lossy();
+            return icons::archive(p, r, &ext);
+        }
+        Location::Tagged(t) => {
+            p.circle_filled(r.center(), 5.0, crate::tags::color(*t));
+            return;
+        }
+        Location::Home => return icons::home(p, r, accent),
+        Location::ThisPc | Location::DiskUsage(_) => line::PC,
+        Location::Network => line::NETWORK,
+        Location::Gallery => line::IMAGE,
+        Location::RecycleBin => line::TRASH,
+        Location::Duplicates(..) => line::SEARCH,
+    };
+    super::vector::draw(p, r, els, accent);
+}
+
 impl App {
     pub(super) fn tab_bar(&mut self, ui: &mut Ui) {
         let pal = theme::pal(ui);
@@ -92,10 +115,7 @@ impl App {
                         vec2(14.0, 14.0),
                     )
                 };
-                match t.pane().loc {
-                    Location::Home => super::icons::home(&painter, ir, pal.accent),
-                    _ => super::icons::folder(&painter, ir, false),
-                }
+                place_icon(&painter, ir, &t.pane().loc, pal.accent);
                 if t.pinned {
                     painter.circle_filled(
                         egui::pos2(rect.right() - 7.0, rect.top() + 7.0),
@@ -246,7 +266,7 @@ impl App {
             let resp = resp.on_hover_text("Workspaces: save and switch sets of tabs");
             egui::Popup::menu(&resp)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| self.workspace_menu(ui));
+                .show(|ui| theme::form_popup(ui, |ui| self.workspace_menu(ui)));
             self.update_pill(ui);
             if super::custom_frame() {
                 title_bar_rest(ui, &pal);
@@ -711,10 +731,7 @@ impl App {
         ui.spacing_mut().item_spacing.x = 0.0;
         let (ir, _) = ui.allocate_exact_size(vec2(22.0, 14.0), egui::Sense::hover());
         let icon_rect = Rect::from_min_size(ir.min, vec2(14.0, 14.0));
-        match self.pane().loc {
-            Location::Folder(_) => super::icons::folder(ui.painter(), icon_rect, false),
-            _ => super::icons::home(ui.painter(), icon_rect, pal.accent),
-        }
+        place_icon(ui.painter(), icon_rect, &self.pane().loc, pal.accent);
         match self.pane().loc.clone() {
             Location::Folder(p) => {
                 let crumbs = crate::fs::paths::breadcrumbs(&p);

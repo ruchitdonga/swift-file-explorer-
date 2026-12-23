@@ -785,7 +785,7 @@ impl App {
                     .iter()
                     .filter_map(|o| o.parent().map(PathBuf::from))
                     .collect();
-                self.refresh_dirs(&dirs);
+                self.refresh_dirs(&dirs, false);
                 let here = self.pane().path().map(PathBuf::from);
                 let names: Vec<_> = outputs
                     .iter()

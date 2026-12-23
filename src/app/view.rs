@@ -1479,7 +1479,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     job.wrap = TextWrapping {
                         max_width: text_r.width(),
                         max_rows: 2,
-                        break_anywhere: true,
+                        break_anywhere: false,
                         overflow_character: Some('…'),
                     };
                     job.halign = egui::Align::Center;
