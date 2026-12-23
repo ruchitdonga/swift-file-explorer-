@@ -165,6 +165,43 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "SwiftWinE";
 const ADDED_E: &str = "WinEHotkeyAdded";
 
+// ---------------------------------------------------------------------------
+// "Open folders from other apps in Swift": a sign-in helper that catches new
+// File Explorer windows (see explorer_catch.rs). One registry value only.
+
+const CATCH_VALUE: &str = "SwiftExplorerCatch";
+
+pub const CATCH_KEYS: [&str; 1] = [
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run  (value SwiftExplorerCatch: swift.exe --explorer-agent)",
+];
+
+/// The helper keeps running while its sign-in entry exists.
+pub fn explorer_catch_wanted() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(RUN)
+        .and_then(|k| k.get_value::<String, _>(CATCH_VALUE))
+        .is_ok_and(|v| v.contains("--explorer-agent"))
+}
+
+/// Turn the helper on (sign-in entry + start it now) or off (remove the
+/// entry; the helper sees that within 5 seconds and quits). Only on click.
+pub fn set_explorer_catch(exe: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if on {
+        let (run, _) = hkcu.create_subkey(RUN)?;
+        run.set_value(
+            CATCH_VALUE,
+            &format!("\"{}\" --explorer-agent", exe.display()),
+        )?;
+        let _ = std::process::Command::new(exe)
+            .arg("--explorer-agent")
+            .spawn();
+    } else if let Ok(run) = hkcu.open_subkey_with_flags(RUN, winreg::enums::KEY_ALL_ACCESS) {
+        let _ = run.delete_value(CATCH_VALUE);
+    }
+    Ok(())
+}
+
 /// The Win+E agent keeps running while its sign-in entry exists.
 pub fn win_e_agent_wanted() -> bool {
     RegKey::predef(HKEY_CURRENT_USER)

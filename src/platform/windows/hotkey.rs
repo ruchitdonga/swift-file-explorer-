@@ -54,6 +54,11 @@ fn wait_hotkey(ms: u32) -> Option<i32> {
     hit
 }
 
+/// A named mutex for other agents (one per sign-in session).
+pub(super) fn named_mutex_pub(name: &str) -> Option<windows::Win32::Foundation::HANDLE> {
+    named_mutex(name)
+}
+
 fn named_mutex(name: &str) -> Option<windows::Win32::Foundation::HANDLE> {
     let w = super::wide(name);
     // SAFETY: w is NUL-terminated and outlives the call.

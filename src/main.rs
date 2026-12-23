@@ -153,6 +153,11 @@ fn main() {
         return;
     }
     #[cfg(windows)]
+    if args.iter().any(|a| a == "--explorer-agent") {
+        platform::windows::explorer_catch::run_agent();
+        return;
+    }
+    #[cfg(windows)]
     if args.iter().any(|a| a == "--win-e-agent") {
         platform::windows::hotkey::run_agent();
         return;

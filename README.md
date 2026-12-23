@@ -213,6 +213,14 @@ cargo test
 - **Honest time left**: the transfer speed is measured over the last few
   seconds of real copying (not counting files, waiting in the queue or
   pauses), and the time left reads "3 h 20 min" or "2 days 4 h".
+- **Open folders from other apps in Swift** (opt-in, Settings ›
+  Integration): many apps skip Windows' default-folder setting ("Show in
+  folder" in browsers, "Reveal in File Explorer" in editors, Discord…)
+  and start File Explorer directly. With this on, a small sign-in helper
+  watches Explorer's list of windows; when a new one opens on a folder, it
+  closes it and opens that folder in Swift with the same file selected.
+  Nothing is injected into Explorer. Explorer windows that were already
+  open, and Home, This PC, phones and Control Panel, stay in Explorer.
 - **This PC and Network**, like File Explorer: *This PC* (sidebar) shows
   your folders, every drive and device with how full it is, and network
   locations. *Network* lists network drives and the computers and devices
@@ -715,6 +723,14 @@ entries; your Swift settings are kept.
 the path in `HKCU\Control Panel\Desktop\Wallpaper`.
 
 Swift reads (never writes) these keys to check the state above.
+
+**"Open folders from other apps in Swift"** (Settings › Integration, off by
+default). One value, written when you turn it on and removed when you turn
+it off or uninstall:
+
+- `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, value
+  `SwiftExplorerCatch` = `"swift.exe" --explorer-agent` (starts the small
+  helper at sign-in).
 
 **Read only, never written** (to fill the sidebar like File Explorer):
 

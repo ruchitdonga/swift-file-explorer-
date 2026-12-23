@@ -20,6 +20,9 @@ pub struct SettingsUi {
     pub menu_entry: Option<bool>,
     #[cfg(windows)]
     pub win_e: Option<bool>,
+    /// "Open folders from other apps in Swift" (None = read again).
+    #[cfg(windows)]
+    pub explorer_catch: Option<bool>,
     /// "Use Swift for Open dialogs" (registry state, None = read again).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub open_dialogs: Option<bool>,
@@ -1066,6 +1069,36 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
             std::thread::spawn(fm::restart_explorer);
         }
     });
+    rule(ui);
+    let catch_on = *st
+        .explorer_catch
+        .get_or_insert_with(fm::explorer_catch_wanted);
+    let mut c = catch_on;
+    row(
+        ui,
+        "Open folders from other apps in Swift",
+        Some(
+            "\"Show in folder\" in browsers, \"Reveal in File Explorer\" in editors and other \
+             apps call File Explorer directly, past the default setting. With this on, a new \
+             Explorer window on a folder is closed and the folder opens in Swift instead, with \
+             the same file selected. Explorer windows that were already open, and Home, This \
+             PC, phones and Control Panel, stay in Explorer.",
+        ),
+        |ui| {
+            if switch(ui, &mut c)
+                .on_hover_text(format!(
+                    "Runs a small background helper (started at sign-in while this is on) that \
+                     watches Explorer's list of open windows. Nothing is injected into Explorer.\n\
+                     Registry: {}",
+                    fm::CATCH_KEYS.join("\n")
+                ))
+                .changed()
+            {
+                st.extras_error = set(c, fm::set_explorer_catch);
+                st.explorer_catch = None;
+            }
+        },
+    );
     rule(ui);
     let dlg_on = *st
         .open_dialogs
