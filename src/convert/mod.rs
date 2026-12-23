@@ -316,13 +316,13 @@ pub fn hint_for(item: &str) -> &'static str {
         "ico" => "icon",
         "pdf" => "document",
         "zip" => "archive",
-        "7z" => "small archive",
-        "tar.gz" => "Linux archive",
-        "mp4" => "plays anywhere",
+        "7z" => "smaller",
+        "tar.gz" => "Linux",
+        "mp4" => "universal",
         "webm" => "web video",
         "mkv" => "keeps tracks",
         "mov" => "Apple",
-        "mp3" => "plays anywhere",
+        "mp3" => "universal",
         "m4a" | "aac" => "small",
         "flac" => "lossless",
         "wav" => "raw audio",
@@ -333,6 +333,32 @@ pub fn hint_for(item: &str) -> &'static str {
         "docx" => "Word",
         "csv" => "spreadsheet",
         "json" => "data",
+        "svg" => "vector",
+        "hevc" => "small, 4K",
+        "av1" => "smallest",
+        "avi" => "older PCs",
+        "apng" => "animation",
+        "aiff" => "raw audio",
+        "alac" => "lossless",
+        "wma" => "Windows",
+        "srt" => "universal",
+        "ass" => "styled",
+        "vtt" => "web",
+        "cbz" => "comic",
+        "odt" | "ods" | "odp" => "LibreOffice",
+        "rtf" => "rich text",
+        "xlsx" => "Excel",
+        "tsv" => "tabs",
+        "pptx" => "PowerPoint",
+        "ppt" => "older PCs",
+        "yaml" | "toml" => "config",
+        "xml" => "data",
+        "jsonl" => "data lines",
+        "ttf" => "desktop",
+        "woff" | "woff2" => "web",
+        "glb" => "web 3D",
+        "stl" => "3D print",
+        "obj" | "ply" | "off" => "3D model",
         "archive:extract" => "here",
         _ => "",
     }
@@ -777,6 +803,13 @@ mod tests {
             ffmpeg::exe().is_some(),
             "avif needs ffmpeg"
         );
+    }
+
+    #[test]
+    fn every_format_has_a_hint() {
+        for f in FORMATS.iter().flat_map(|(_, f)| f.iter()).chain(&ARCHIVES) {
+            assert!(!hint_for(f).is_empty(), "{f}");
+        }
     }
 
     #[test]

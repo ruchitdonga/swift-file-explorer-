@@ -11,12 +11,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 const R_IN: f32 = 52.0;
-const R_OUT: f32 = 150.0;
+const R_OUT: f32 = 165.0;
 const R_MAX: f32 = 230.0;
 
-/// Outer radius leaving each label about 58 px of arc.
+/// Outer radius: grows with the number of tiles so labels have room.
 pub fn ring_radius(n: usize) -> f32 {
-    (18.5 * n as f32 - 50.0).round().clamp(R_OUT, R_MAX)
+    (20.0 * n as f32 - 10.0).round().clamp(R_OUT, R_MAX)
 }
 
 /// Wedge under offset (dx, dy) from the centre (clockwise from the top).
@@ -28,6 +28,100 @@ pub fn wedge_at(dx: f32, dy: f32, n: usize, r_out: f32) -> Option<usize> {
     let span = 360.0 / n as f32;
     let from_top = (90.0 - (-dy).atan2(dx).to_degrees()).rem_euclid(360.0);
     Some((((from_top + span / 2.0).rem_euclid(360.0)) / span) as usize % n)
+}
+
+/// One line of a tile's text: text, size, bold, and its offset below the
+/// label's anchor.
+#[derive(Clone, Debug, PartialEq)]
+struct Line {
+    text: String,
+    size: f32,
+    bold: bool,
+    dy: f32,
+}
+
+/// Does a `w` x `h` box centred at (x, y) from the dial's centre lie inside
+/// the tile around angle `mid`, clear of its edges?
+fn box_fits(
+    (x, y): (f32, f32),
+    (w, h): (f32, f32),
+    mid: f32,
+    half: f32,
+    (r0, r1): (f32, f32),
+) -> bool {
+    const SIDE: f32 = 9.0;
+    // Nearest point of the box to the hub.
+    let near = ((x.abs() - w / 2.0).max(0.0)).hypot((y.abs() - h / 2.0).max(0.0));
+    if near < r0 + 4.0 {
+        return false;
+    }
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .iter()
+        .all(|(sx, sy)| {
+            let (px, py) = (x + sx * w / 2.0, y + sy * h / 2.0);
+            let d = px.hypot(py);
+            let deg = px.atan2(-py).to_degrees();
+            let off = (deg - mid + 180.0).rem_euclid(360.0) - 180.0;
+            let left = half - off.abs();
+            // Distance to the nearer straight edge of the tile.
+            let clear = if left >= 90.0 {
+                d
+            } else {
+                d * left.to_radians().sin()
+            };
+            d <= r1 - 5.0 && clear >= SIDE
+        })
+}
+
+/// Lay out a tile's text so it stays inside the tile: label and hint, then
+/// the label alone, wrapped, then smaller. Returns the anchor radius and
+/// the lines. `width` measures a text at a size (bold or not).
+fn fit_text(
+    label: &str,
+    hint: &str,
+    mid: f32,
+    half: f32,
+    (r0, r1): (f32, f32),
+    width: &dyn Fn(&str, f32, bool) -> f32,
+) -> (f32, Vec<Line>) {
+    let line = |text: &str, size: f32, bold: bool, dy: f32| Line {
+        text: text.to_string(),
+        size,
+        bold,
+        dy,
+    };
+    let mut tries: Vec<Vec<Line>> = Vec::new();
+    if !hint.is_empty() {
+        tries.push(vec![
+            line(label, 13.5, true, -8.0),
+            line(hint, 11.0, false, 8.0),
+        ]);
+    }
+    for size in [13.5, 12.0, 11.0, 10.0] {
+        tries.push(vec![line(label, size, true, 0.0)]);
+        if let Some((a, b)) = label.split_once(' ') {
+            tries.push(vec![
+                line(a, size, true, -size * 0.6),
+                line(b, size, true, size * 0.6),
+            ]);
+        }
+    }
+    let ideal = r0 + (r1 - r0) * 0.56;
+    for t in &tries {
+        // The usual radius first, then further out or in.
+        for k in 0..=24 {
+            let step = (k + 1) / 2;
+            let r = ideal + step as f32 * 2.0 * if k % 2 == 1 { 1.0 } else { -1.0 };
+            let at = polar(pos2(0.0, 0.0), r, mid);
+            if t.iter().all(|l| {
+                let w = width(&l.text, l.size, l.bold);
+                box_fits((at.x, at.y + l.dy), (w, l.size), mid, half, (r0, r1))
+            }) {
+                return (r, t.clone());
+            }
+        }
+    }
+    (ideal, tries.pop().unwrap_or_default())
 }
 
 /// Point at radius `r`, `deg` clockwise from the top.
@@ -371,6 +465,29 @@ impl App {
                 let anim = self.settings.animations;
                 let age = d.opened.elapsed().as_secs_f32();
                 let hover_col = hover.map(|_| pal.accent);
+                // Text is laid out for the resting tile, so it never moves.
+                let measure = |t: &str, size: f32, bold: bool| {
+                    let font = if bold {
+                        super::theme::semibold(size)
+                    } else {
+                        egui::FontId::proportional(size)
+                    };
+                    p.layout_no_wrap(t.to_string(), font, pal.text).size().x
+                };
+                let label_pos = |i: usize, item: &str, hint: &str| {
+                    let mid = i as f32 * span;
+                    let band = (R_IN + 6.0, r_out - 6.0);
+                    let (r, lines) = fit_text(
+                        &convert::label_for(item),
+                        hint,
+                        mid,
+                        span / 2.0,
+                        band,
+                        &measure,
+                    );
+                    (r, mid, lines)
+                };
+                let mut labels = Vec::new();
                 for (i, item) in d.items.iter().enumerate() {
                     let mid = i as f32 * span;
                     let on = hover == Some(i);
@@ -384,8 +501,7 @@ impl App {
                     if appear <= 0.0 {
                         continue;
                     }
-                    let gap = (3.0_f32).min(span * 0.12);
-                    let (a0, a1) = (mid - span / 2.0 + gap / 2.0, mid + span / 2.0 - gap / 2.0);
+                    let (a0, a1) = (mid - span / 2.0, mid + span / 2.0);
                     let r0 = rin + 6.0;
                     let r1 = r0 + (rout - 6.0 - r0) * (0.6 + 0.4 * appear) + 6.0 * f;
                     let alpha = fade * appear;
@@ -422,24 +538,33 @@ impl App {
                         a(super::theme::mix(rest, pal.accent, f)),
                     );
                     let hint = if d.tools { "" } else { convert::hint_for(item) };
-                    let at = polar(c, (r0 + r1) / 2.0, mid);
-                    let lift = if hint.is_empty() { 0.0 } else { 7.0 };
-                    // Fixed sizes (no size animation) and pixel-snapped, so
-                    // the text stays sharp.
-                    crisp_text(
-                        &p,
-                        at - vec2(0.0, lift),
-                        convert::label_for(item),
-                        super::theme::semibold(13.5),
-                        a(super::theme::mix(pal.text, pal.on_accent, f)),
-                    );
-                    if !hint.is_empty() {
+                    labels.push((label_pos(i, item, hint), f, alpha));
+                }
+                // Gaps of one even width, cut between the tiles.
+                if n > 1 {
+                    for i in 0..n {
+                        let edge = (i as f32 + 0.5) * span;
+                        p.line_segment(
+                            [polar(c, rin, edge), polar(c, rout - 1.5, edge)],
+                            Stroke::new(4.0, shade(pal.chrome)),
+                        );
+                    }
+                }
+                for ((r, mid, lines), f, alpha) in labels {
+                    let at = polar(c, r, mid);
+                    for l in lines {
+                        let (font, col) = if l.bold {
+                            (super::theme::semibold(l.size), pal.text)
+                        } else {
+                            (egui::FontId::proportional(l.size), pal.text2)
+                        };
+                        let col = super::theme::mix(col, pal.on_accent, f);
                         crisp_text(
                             &p,
-                            at + vec2(0.0, 8.0),
-                            hint.to_string(),
-                            egui::FontId::proportional(11.0),
-                            a(super::theme::mix(pal.text2, pal.on_accent, f)),
+                            at + vec2(0.0, l.dy),
+                            l.text,
+                            font,
+                            col.gamma_multiply(alpha),
                         );
                     }
                 }
@@ -1029,5 +1154,42 @@ mod tests {
         assert_eq!(ring_radius(4), R_OUT);
         assert!(ring_radius(14) > R_OUT);
         assert_eq!(ring_radius(40), R_MAX);
+    }
+
+    #[test]
+    fn every_label_stays_inside_its_tile() {
+        // A little wider than the real font.
+        let width = |t: &str, size: f32, bold: bool| {
+            t.chars().count() as f32 * size * if bold { 0.62 } else { 0.56 }
+        };
+        let usage = Default::default();
+        for name in [
+            "a.png", "a.mp4", "a.mp3", "a.pdf", "a.docx", "a.zip", "a.csv", "a.xyz",
+        ] {
+            for tools in [false, true] {
+                let items = convert::dial_items(&[PathBuf::from(name)], tools, &usage);
+                let n = items.len();
+                let band = (R_IN + 6.0, ring_radius(n) - 6.0);
+                let half = 180.0 / n.max(1) as f32;
+                for (i, item) in items.iter().enumerate() {
+                    let mid = i as f32 * 2.0 * half;
+                    let hint = if tools { "" } else { convert::hint_for(item) };
+                    let label = convert::label_for(item);
+                    let (r, lines) = fit_text(&label, hint, mid, half, band, &width);
+                    let at = polar(pos2(0.0, 0.0), r, mid);
+                    for l in &lines {
+                        let w = width(&l.text, l.size, l.bold);
+                        assert!(
+                            box_fits((at.x, at.y + l.dy), (w, l.size), mid, half, band),
+                            "{name} tools={tools} {n} tiles: {l:?}"
+                        );
+                    }
+                    assert!(
+                        lines.len() > 1 || hint.is_empty(),
+                        "{name}: hint of {label} dropped"
+                    );
+                }
+            }
+        }
     }
 }
