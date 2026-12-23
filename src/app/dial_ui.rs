@@ -292,23 +292,32 @@ impl App {
         let mut send_away = false;
         egui::Area::new(egui::Id::unique("dial"))
             .order(egui::Order::Tooltip)
-            .fixed_pos(c - vec2(rout + 8.0, rout + 8.0))
+            .fixed_pos(c - vec2(rout + 16.0, rout + 16.0))
             .interactable(d.picking || d.job.is_some())
             .show(ctx, |ui| {
                 let (rect, resp) = ui.allocate_exact_size(
-                    vec2(2.0 * (rout + 8.0), 2.0 * (rout + 8.0)),
+                    vec2(2.0 * (rout + 16.0), 2.0 * (rout + 16.0)),
                     egui::Sense::click(),
                 );
                 let p = ui.painter_at(rect);
                 let shade = |col: Color32| col.gamma_multiply(fade);
-                // Shadow and ring.
-                p.circle_filled(
-                    c + vec2(0.0, 4.0),
-                    rout + 4.0,
-                    Color32::from_black_alpha((60.0 * fade) as u8),
-                );
+                // Soft layered shadow, the disc and a faint accent halo.
+                for (grow_by, a) in [(7.0, 18.0), (4.0, 30.0), (1.5, 45.0)] {
+                    p.circle_filled(
+                        c + vec2(0.0, 5.0),
+                        rout + grow_by,
+                        Color32::from_black_alpha((a * fade) as u8),
+                    );
+                }
                 p.circle_filled(c, rout, shade(pal.chrome));
-                p.circle_stroke(c, rout, Stroke::new(1.0, shade(pal.card_stroke)));
+                p.circle_stroke(
+                    c,
+                    rout,
+                    Stroke::new(
+                        1.0,
+                        shade(super::theme::mix(pal.card_stroke, pal.accent, 0.25)),
+                    ),
+                );
                 if let Some(job) = d.job.as_ref() {
                     // Progress gauge.
                     let f = job.ctx.fraction();
@@ -359,42 +368,80 @@ impl App {
                 } else {
                     d.hover
                 };
-                // Inner track, a shade off the ring, so the wedges read as
-                // a band around the hub.
-                annulus(&p, c, rin, rout - 4.0, 0.0, 360.0, shade(pal.content));
+                let anim = self.settings.animations;
+                let age = d.opened.elapsed().as_secs_f32();
+                let hover_col = hover.map(|i| family_color(d.items[i]));
                 for (i, item) in d.items.iter().enumerate() {
                     let mid = i as f32 * span;
                     let on = hover == Some(i);
                     let f = super::fx::fade(ctx, super::fx::id(("dial-wedge", i)), on, 0.12);
+                    // Tiles fan out one after another as the dial opens.
+                    let appear = if anim {
+                        super::fx::ease_out(((age - i as f32 * 0.018) / 0.18).clamp(0.0, 1.0))
+                    } else {
+                        1.0
+                    };
+                    if appear <= 0.0 {
+                        continue;
+                    }
+                    let col = family_color(item);
+                    let gap = (3.2_f32).min(span * 0.12);
+                    let (a0, a1) = (mid - span / 2.0 + gap / 2.0, mid + span / 2.0 - gap / 2.0);
+                    let r0 = rin + 6.0;
+                    let r1 = r0 + (rout - 6.0 - r0) * (0.6 + 0.4 * appear) + 7.0 * f;
+                    let alpha = fade * appear;
+                    let a = |c: Color32| c.gamma_multiply(alpha);
+                    // Soft glow around the hovered tile.
                     if f > 0.0 {
-                        // The hovered wedge pops out a little.
-                        annulus(
+                        annulus2(
                             &p,
                             c,
-                            rin + 2.0,
-                            rout - 4.0 + 6.0 * f,
-                            mid - span / 2.0 + 0.6,
-                            mid + span / 2.0 - 0.6,
-                            shade(pal.accent.gamma_multiply(f)),
+                            r1,
+                            r1 + 10.0 * f,
+                            a0,
+                            a1,
+                            a(col.gamma_multiply(0.35 * f)),
+                            Color32::TRANSPARENT,
                         );
                     }
-                    p.line_segment(
-                        [
-                            polar(c, rin + 8.0, mid - span / 2.0),
-                            polar(c, rout - 12.0, mid - span / 2.0),
-                        ],
-                        Stroke::new(1.0, shade(pal.divider.gamma_multiply(0.7))),
+                    // The tile: a tint of its colour, filling in when hovered
+                    // (darker inside, brighter outside).
+                    let rest_in =
+                        super::theme::mix(pal.chrome, col, if pal.dark { 0.10 } else { 0.08 });
+                    let rest_out =
+                        super::theme::mix(pal.chrome, col, if pal.dark { 0.20 } else { 0.16 });
+                    let hot_in = super::theme::mix(col, Color32::BLACK, 0.18);
+                    let hot_out = super::theme::mix(col, Color32::WHITE, 0.10);
+                    annulus2(
+                        &p,
+                        c,
+                        r0,
+                        r1,
+                        a0,
+                        a1,
+                        a(super::theme::mix(rest_in, hot_in, f)),
+                        a(super::theme::mix(rest_out, hot_out, f)),
+                    );
+                    // A thin bright edge on the outside of every tile.
+                    annulus(
+                        &p,
+                        c,
+                        r1 - 2.0,
+                        r1,
+                        a0,
+                        a1,
+                        a(col.gamma_multiply(0.55 + 0.45 * f)),
                     );
                     let hint = if d.tools { "" } else { convert::hint_for(item) };
-                    let at = polar(c, (rin + rout) / 2.0 + 2.0 * f, mid);
-                    let main_col = if on { pal.on_accent } else { pal.text };
+                    let at = polar(c, (r0 + r1) / 2.0 + 1.0, mid);
+                    let main_col = super::theme::mix(pal.text, Color32::WHITE, f);
                     let lift = if hint.is_empty() { 0.0 } else { 6.0 };
                     p.text(
                         at - vec2(0.0, lift),
                         egui::Align2::CENTER_CENTER,
                         convert::label_for(item),
-                        super::theme::semibold(if on { 14.0 } else { 13.0 }),
-                        shade(main_col),
+                        super::theme::semibold(13.0 + 1.5 * f),
+                        a(main_col),
                     );
                     if !hint.is_empty() {
                         p.text(
@@ -402,18 +449,55 @@ impl App {
                             egui::Align2::CENTER_CENTER,
                             hint,
                             egui::FontId::proportional(10.0),
-                            shade(if on {
-                                pal.on_accent.gamma_multiply(0.8)
-                            } else {
-                                pal.text3
-                            }),
+                            a(super::theme::mix(
+                                pal.text3,
+                                Color32::from_white_alpha(220),
+                                f,
+                            )),
                         );
                     }
                 }
-                // Hub: what's dragged, or what letting go will do.
-                p.circle_filled(c, rin, shade(pal.chrome));
-                p.circle_stroke(c, rin, Stroke::new(1.0, shade(pal.card_stroke)));
+                // Hub: the dragged file's icon, and what letting go will do.
+                p.circle_filled(
+                    c,
+                    rin,
+                    shade(super::theme::mix(pal.chrome, pal.content, 0.5)),
+                );
+                p.circle_filled(c, rin - 5.0, shade(pal.chrome));
+                p.circle_stroke(
+                    c,
+                    rin,
+                    Stroke::new(
+                        if hover_col.is_some() { 2.0 } else { 1.0 },
+                        shade(hover_col.unwrap_or(pal.card_stroke)),
+                    ),
+                );
                 let kind = convert::kind_of_all(&d.paths);
+                let ext = d
+                    .paths
+                    .first()
+                    .and_then(|p| p.extension())
+                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                    .unwrap_or_default();
+                let ir = egui::Rect::from_center_size(c - vec2(0.0, 15.0), vec2(22.0, 22.0));
+                let icon_kind = if d.paths.first().is_some_and(|p| p.is_dir()) {
+                    crate::model::Kind::Folder
+                } else {
+                    crate::model::kind_of_ext(&ext)
+                };
+                super::icons::entry(&p, ir, icon_kind, &ext);
+                if d.paths.len() > 1 {
+                    // A count badge on the icon.
+                    let b = ir.right_top() + vec2(2.0, 2.0);
+                    p.circle_filled(b, 7.5, shade(pal.accent));
+                    p.text(
+                        b,
+                        egui::Align2::CENTER_CENTER,
+                        d.paths.len().min(99).to_string(),
+                        super::theme::semibold(9.5),
+                        shade(pal.on_accent),
+                    );
+                }
                 let (top, main) = match hover {
                     Some(i) if d.tools => ("Run".to_string(), convert::label_for(d.items[i])),
                     Some(i) => ("Convert to".to_string(), convert::label_for(d.items[i])),
@@ -427,10 +511,10 @@ impl App {
                     ),
                 };
                 p.text(
-                    c - vec2(0.0, 8.0),
+                    c + vec2(0.0, 6.0),
                     egui::Align2::CENTER_CENTER,
                     top,
-                    egui::FontId::proportional(10.5),
+                    egui::FontId::proportional(10.0),
                     shade(if hover.is_some() {
                         pal.text3
                     } else {
@@ -447,16 +531,19 @@ impl App {
                     .size()
                     .x;
                 p.text(
-                    c + vec2(0.0, 8.0),
+                    c + vec2(0.0, 20.0),
                     egui::Align2::CENTER_CENTER,
-                    if main_w > rin * 1.8 {
-                        main.chars().take(12).collect::<String>() + "…"
+                    if main_w > rin * 1.7 {
+                        main.chars().take(11).collect::<String>() + "…"
                     } else {
                         main
                     },
                     main_font,
-                    shade(if hover.is_some() { pal.text } else { pal.text3 }),
+                    shade(hover_col.unwrap_or(pal.text3)),
                 );
+                if anim && age < 0.6 {
+                    ctx.request_repaint();
+                }
                 // How to use it, under the ring.
                 let help = match (d.picking, d.tools) {
                     (true, _) => "Click a wedge  ·  Esc to cancel",
@@ -682,6 +769,50 @@ fn clamp_center(ctx: &egui::Context, c: Pos2, r: f32) -> Pos2 {
 }
 
 /// A ring segment from `a0` to `a1` degrees (clockwise from the top).
+/// Ring segment shaded from `inner` (at `r0`) to `outer` (at `r1`).
+#[allow(clippy::too_many_arguments)]
+fn annulus2(
+    p: &egui::Painter,
+    c: Pos2,
+    r0: f32,
+    r1: f32,
+    a0: f32,
+    a1: f32,
+    inner: Color32,
+    outer: Color32,
+) {
+    let steps = (((a1 - a0).abs() / 4.0).ceil() as usize).max(2);
+    let mut mesh = egui::Mesh::default();
+    for k in 0..=steps {
+        let a = a0 + (a1 - a0) * k as f32 / steps as f32;
+        mesh.colored_vertex(polar(c, r0, a), inner);
+        mesh.colored_vertex(polar(c, r1, a), outer);
+        if k > 0 {
+            let i = (2 * k) as u32;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i + 1, i);
+        }
+    }
+    p.add(mesh);
+}
+
+/// Colour of a dial item by what it makes: images green, video red, audio
+/// violet, documents blue, archives amber, everything else teal.
+fn family_color(item: &str) -> Color32 {
+    let rgb = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+    let fam = item.split(':').next().unwrap_or(item);
+    match fam {
+        "image" | "jpg" | "jpeg" | "png" | "webp" | "avif" | "gif" | "bmp" | "tiff" | "ico"
+        | "heic" | "svg" => rgb(0x22C55E),
+        "video" | "mp4" | "webm" | "mkv" | "mov" | "avi" => rgb(0xEF4444),
+        "audio" | "mp3" | "m4a" | "aac" | "flac" | "wav" | "ogg" | "opus" => rgb(0xA855F7),
+        "pdf" | "docx" | "txt" | "md" | "html" | "csv" | "json" | "xlsx" | "pptx" | "odt"
+        | "rtf" | "epub" => rgb(0x3B82F6),
+        "archive" | "zip" | "7z" | "tar.gz" | "tar" | "rar" => rgb(0xF59E0B),
+        _ => rgb(0x14B8A6),
+    }
+}
+
 fn annulus(p: &egui::Painter, c: Pos2, r0: f32, r1: f32, a0: f32, a1: f32, col: Color32) {
     let steps = (((a1 - a0).abs() / 4.0).ceil() as usize).max(2);
     let mut mesh = egui::Mesh::default();
