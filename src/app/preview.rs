@@ -259,8 +259,15 @@ impl App {
                 let _ = std::thread::Builder::new()
                     .name("preview".into())
                     .spawn(move || {
-                        let data = crate::jobs::guard(|| load_preview(&path, kind, dir, &cancel))
-                            .unwrap_or(PreviewData::Nothing);
+                        let (o2, c2) = (out.clone(), cancel.clone());
+                        let failed = move || {
+                            if !c2.is_cancelled() {
+                                let data = PreviewData::Nothing;
+                                o2.send(Msg::Preview { generation, data });
+                            }
+                        };
+                        let data =
+                            crate::jobs::guard(|| load_preview(&path, kind, dir, &cancel), failed);
                         if !cancel.is_cancelled() {
                             out.send(Msg::Preview { generation, data });
                         }

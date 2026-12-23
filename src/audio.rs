@@ -114,7 +114,7 @@ fn run(rx: Receiver<Cmd>, status: Arc<Mutex<Status>>) {
                 let opened = std::fs::File::open(crate::fs::paths::long_path(&path))
                     .map_err(|e| e.to_string())
                     .and_then(|f| {
-                        crate::jobs::guard(|| rodio::Decoder::new(std::io::BufReader::new(f)))
+                        crate::jobs::isolated(|| rodio::Decoder::new(std::io::BufReader::new(f)))
                             .ok_or("the file is damaged")?
                             .map_err(|e| e.to_string())
                     });

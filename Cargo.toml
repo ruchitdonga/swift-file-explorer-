@@ -81,8 +81,9 @@ windows = { version = "0.101", features = [
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-# Unwinding, not "abort": a broken file that trips up a decoder then costs
-# one preview or job, not the whole window (see `jobs::guard`).
+# Unwinding would add 6 MB on Windows. A broken file that trips up a decoder
+# still costs one preview or job, not the whole window: see `jobs::guard`.
+panic = "abort"
 strip = true
 
 # Size over speed for libraries off the hot path (audio, 7z/RAR, file watching).

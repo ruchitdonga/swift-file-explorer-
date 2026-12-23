@@ -8,10 +8,69 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// Run `f`, turning a panic into `None`. Decoders for images, PDFs, audio
-/// and archives can hit a bug on a damaged file; the worker must go on.
-pub fn guard<T>(f: impl FnOnce() -> T) -> Option<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+type Rescue = Box<dyn FnOnce()>;
+
+thread_local! {
+    static RESCUE: std::cell::RefCell<Option<Rescue>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` on this worker. Decoders for images, PDFs, audio and archives can
+/// hit a bug on a damaged file; that must not close Swift.
+///
+/// Release builds abort on a panic (unwinding makes the program 30% bigger),
+/// but the panic hook runs first: it calls `rescue`, which reports the
+/// failure (and starts a new worker where one is needed), and then never
+/// returns. So one stopped thread is left behind instead of a dead program.
+pub fn guard<T>(f: impl FnOnce() -> T, rescue: impl FnOnce() + 'static) -> T {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            before(info);
+            let rescue = RESCUE.try_with(|r| r.try_borrow_mut().ok().and_then(|mut r| r.take()));
+            if let Ok(Some(rescue)) = rescue {
+                rescue();
+                // Tests unwind, and their harness changes the hook when it
+                // ends, which would wait for this thread for ever.
+                while cfg!(not(test)) {
+                    std::thread::park();
+                }
+            }
+        }));
+    });
+    let outer = RESCUE.replace(Some(Box::new(rescue)));
+    let r = f();
+    RESCUE.replace(outer);
+    r
+}
+
+/// Run `f` on a thread of its own and wait: `None` when it panicked.
+pub fn isolated<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let failed = tx.clone();
+    std::thread::Builder::new()
+        .name("isolated".into())
+        .spawn(move || {
+            let r = guard(f, move || {
+                let _ = failed.send(None);
+            });
+            let _ = tx.send(Some(r));
+        })
+        .ok()?;
+    rx.recv().ok().flatten()
+}
+
+#[test]
+fn panics_stay_in_their_job() {
+    assert_eq!(isolated(|| 7), Some(7));
+    let v: Vec<u8> = Vec::new();
+    assert_eq!(isolated(move || v[3]), None);
+    // A guard inside a guard: the outer one still works afterwards.
+    let r = isolated(|| {
+        guard(|| 1, || ());
+        panic!("outer");
+    });
+    assert_eq!(r, None::<()>);
 }
 
 static NEXT_GEN: AtomicU64 = AtomicU64::new(1);

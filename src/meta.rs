@@ -116,39 +116,51 @@ impl Drop for MetaCache {
     }
 }
 
+fn worker(q: Arc<Queue>, tx: Sender<(Key, Meta)>, ctx: egui::Context) {
+    let _ = std::thread::Builder::new()
+        .name("meta".into())
+        .spawn(move || {
+            crate::platform::com_init();
+            loop {
+                let key = {
+                    let Ok(mut g) = q.items.lock() else { return };
+                    loop {
+                        if g.1 {
+                            return;
+                        }
+                        if let Some(k) = g.0.pop_front() {
+                            break k;
+                        }
+                        g = match q.cv.wait(g) {
+                            Ok(g) => g,
+                            Err(_) => return,
+                        };
+                    }
+                };
+                // Tripped up by a damaged file: no details for it, and a new
+                // worker takes over from this one.
+                let (q2, tx2, ctx2, k2) = (q.clone(), tx.clone(), ctx.clone(), key.clone());
+                let failed = move || {
+                    let _ = tx2.send((k2, Meta::default()));
+                    ctx2.request_repaint();
+                    worker(q2, tx2, ctx2);
+                };
+                let m = crate::jobs::guard(|| read(&key.0), failed);
+                if tx.send((key, m)).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        });
+}
+
 impl MetaCache {
     fn start(&mut self, ctx: &egui::Context) {
         self.started = true;
         let q = self.queue.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        let _ = std::thread::Builder::new()
-            .name("meta".into())
-            .spawn(move || {
-                crate::platform::com_init();
-                loop {
-                    let key = {
-                        let Ok(mut g) = q.items.lock() else { return };
-                        loop {
-                            if g.1 {
-                                return;
-                            }
-                            if let Some(k) = g.0.pop_front() {
-                                break k;
-                            }
-                            g = match q.cv.wait(g) {
-                                Ok(g) => g,
-                                Err(_) => return,
-                            };
-                        }
-                    };
-                    let m = crate::jobs::guard(|| read(&key.0)).unwrap_or_default();
-                    if tx.send((key, m)).is_err() {
-                        return;
-                    }
-                    ctx.request_repaint();
-                }
-            });
+        worker(q, tx, ctx);
     }
 
     /// Store finished reads. Call once per frame.

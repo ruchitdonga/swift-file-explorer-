@@ -280,16 +280,25 @@ impl App {
                     q.op = id;
                     o2.send(Msg::Op(OpMsg::Conflict(q)))
                 };
-                let res = crate::jobs::guard(|| f(&progress, &cancel, &ask)).unwrap_or_else(|| {
-                    OpResult {
-                        errors: vec![
-                            "Something went wrong inside Swift, so this stopped early. \
-                             Check the result before going on."
-                                .into(),
-                        ],
-                        ..Default::default()
-                    }
-                });
+                let o3 = out.clone();
+                let failed = move || {
+                    // It may have been holding the transfer queue.
+                    ops::QUEUE_LOST.store(true, Ordering::Relaxed);
+                    o3.send(Msg::Op(OpMsg::Done {
+                        op: id,
+                        res: OpResult {
+                            errors: vec![
+                                "Something went wrong inside Swift, so this stopped early. \
+                                 Check the result before going on."
+                                    .into(),
+                            ],
+                            ..Default::default()
+                        },
+                        mode,
+                        after,
+                    }));
+                };
+                let res = crate::jobs::guard(|| f(&progress, &cancel, &ask), failed);
                 out.send(Msg::Op(OpMsg::Done {
                     op: id,
                     res,

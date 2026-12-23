@@ -617,9 +617,24 @@ impl Pane {
                 .name("archive-list".into())
                 .spawn(move || {
                     let t0 = Instant::now();
-                    let ev = match crate::jobs::guard(|| crate::fs::archive_view::read_items(&file))
-                        .unwrap_or_else(|| Err("the file is damaged".into()))
-                    {
+                    let (o2, c2) = (out.clone(), cancel.clone());
+                    let failed = move || {
+                        if !c2.is_cancelled() {
+                            o2.send(Msg::List {
+                                pane,
+                                generation,
+                                ev: ListEvent::Done {
+                                    error: Some(
+                                        "Could not open the archive: the file is damaged".into(),
+                                    ),
+                                    ms: 0,
+                                },
+                            });
+                        }
+                    };
+                    let items =
+                        crate::jobs::guard(|| crate::fs::archive_view::read_items(&file), failed);
+                    let ev = match items {
                         Ok(items) => {
                             let kids = crate::fs::archive_view::children(&items, &inner);
                             if !cancel.is_cancelled() {

@@ -422,6 +422,8 @@ pub static VERIFY: AtomicBool = AtomicBool::new(false);
 /// Settings › Queue transfers: copies and moves run one at a time.
 pub static QUEUE_ON: AtomicBool = AtomicBool::new(true);
 static QUEUE: Mutex<()> = Mutex::new(());
+/// A transfer died holding the queue: later ones no longer wait for it.
+pub static QUEUE_LOST: AtomicBool = AtomicBool::new(false);
 
 /// Wait for our turn in the transfer queue (cancellable).
 fn queue_turn(p: &Progress, cancel: &Cancel) -> Option<std::sync::MutexGuard<'static, ()>> {
@@ -430,7 +432,7 @@ fn queue_turn(p: &Progress, cancel: &Cancel) -> Option<std::sync::MutexGuard<'st
     }
     p.queued.store(true, Ordering::Relaxed);
     let g = loop {
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || QUEUE_LOST.load(Ordering::Relaxed) {
             break None;
         }
         match QUEUE.try_lock() {

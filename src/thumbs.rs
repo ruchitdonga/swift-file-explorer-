@@ -180,6 +180,51 @@ impl Drop for Thumbs {
     }
 }
 
+fn worker(q: Arc<Queue>, tx: Sender<Decoded>, ctx: egui::Context, n: usize) {
+    let _ = std::thread::Builder::new()
+        .name(format!("thumbs{n}"))
+        .spawn(move || {
+            crate::platform::com_init();
+            loop {
+                let key = {
+                    let Ok(mut g) = q.items.lock() else { return };
+                    loop {
+                        if g.1 {
+                            return;
+                        }
+                        if let Some(k) = g.0.pop_front() {
+                            break k;
+                        }
+                        g = match q.cv.wait(g) {
+                            Ok(g) => g,
+                            Err(_) => return,
+                        };
+                    }
+                };
+                // A file that trips up a decoder gets no thumbnail, and a
+                // new worker takes over from this one.
+                let (q2, tx2, ctx2, k2) = (q.clone(), tx.clone(), ctx.clone(), key.clone());
+                let failed = move || {
+                    let _ = tx2.send(Decoded {
+                        key: k2,
+                        size: [0, 0],
+                        rgba: None,
+                    });
+                    ctx2.request_repaint();
+                    worker(q2, tx2, ctx2, n);
+                };
+                let (rgba, size) = match crate::jobs::guard(|| thumbnail(&key.0, key.2), failed) {
+                    Some((r, s)) => (Some(r), s),
+                    None => (None, [0, 0]),
+                };
+                if tx.send(Decoded { key, size, rgba }).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        });
+}
+
 impl Thumbs {
     fn start(&mut self, ctx: &egui::Context) {
         self.started = true;
@@ -187,37 +232,7 @@ impl Thumbs {
             let q = self.queue.clone();
             let tx = self.tx.clone();
             let ctx = ctx.clone();
-            let _ = std::thread::Builder::new()
-                .name(format!("thumbs{n}"))
-                .spawn(move || {
-                    crate::platform::com_init();
-                    loop {
-                        let key = {
-                            let Ok(mut g) = q.items.lock() else { return };
-                            loop {
-                                if g.1 {
-                                    return;
-                                }
-                                if let Some(k) = g.0.pop_front() {
-                                    break k;
-                                }
-                                g = match q.cv.wait(g) {
-                                    Ok(g) => g,
-                                    Err(_) => return,
-                                };
-                            }
-                        };
-                        let (rgba, size) =
-                            match crate::jobs::guard(|| thumbnail(&key.0, key.2)).flatten() {
-                                Some((r, s)) => (Some(r), s),
-                                None => (None, [0, 0]),
-                            };
-                        if tx.send(Decoded { key, size, rgba }).is_err() {
-                            return;
-                        }
-                        ctx.request_repaint();
-                    }
-                });
+            worker(q, tx, ctx, n);
         }
     }
 

@@ -320,7 +320,14 @@ impl App {
                     .name("quicklook".into())
                     .spawn(move || {
                         crate::platform::com_init();
-                        let data = crate::jobs::guard(|| load(&p2, dir)).unwrap_or(QlData::Info);
+                        let (o2, c2) = (out.clone(), cancel.clone());
+                        let failed = move || {
+                            if !c2.is_cancelled() {
+                                let data = QlData::Info;
+                                o2.send(Msg::QuickLook { generation, data });
+                            }
+                        };
+                        let data = crate::jobs::guard(|| load(&p2, dir), failed);
                         if !cancel.is_cancelled() {
                             out.send(Msg::QuickLook { generation, data });
                         }

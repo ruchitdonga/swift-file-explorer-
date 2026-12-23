@@ -605,22 +605,31 @@ impl Job {
                     }
                     *n += 1;
                 }
+                let finish = Arc::new(move |r: Result<Vec<PathBuf>>| {
+                    {
+                        let mut n = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+                        *n = n.saturating_sub(1);
+                        FREED.notify_all();
+                    }
+                    if let Ok(mut slot) = result.lock() {
+                        *slot = Some(r);
+                    }
+                    wake();
+                });
                 let r = if ctx.cancel.load(Relaxed) {
                     Err(Error::Cancelled)
                 } else {
-                    crate::jobs::guard(|| run(&paths, &item, &params, &ctx)).unwrap_or_else(|| {
-                        Err("This file is damaged or unusual; Swift can't convert it".into())
-                    })
+                    let failed = finish.clone();
+                    crate::jobs::guard(
+                        || run(&paths, &item, &params, &ctx),
+                        move || {
+                            failed(Err(
+                                "This file is damaged or unusual; Swift can't convert it".into(),
+                            ))
+                        },
+                    )
                 };
-                {
-                    let mut n = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-                    *n = n.saturating_sub(1);
-                    FREED.notify_all();
-                }
-                if let Ok(mut slot) = result.lock() {
-                    *slot = Some(r);
-                }
-                wake();
+                finish(r);
             });
         job
     }
@@ -1008,19 +1017,20 @@ mod tests {
                 let f = d.join(format!("x{round}.{ext}"));
                 std::fs::write(&f, b).unwrap();
                 let t = std::time::Instant::now();
-                let r = crate::jobs::guard(|| {
-                    let _ = crate::thumbs::decode(&f, 256);
-                    let _ = crate::fs::archive_view::read_items(&f);
-                    let _ = crate::meta::read(&f);
-                    if ext == "pdf" {
+                let (f2, e2) = (f.clone(), ext.clone());
+                let r = crate::jobs::isolated(move || {
+                    let _ = crate::thumbs::decode(&f2, 256);
+                    let _ = crate::fs::archive_view::read_items(&f2);
+                    let _ = crate::meta::read(&f2);
+                    if e2 == "pdf" {
                         let _ = run(
-                            std::slice::from_ref(&f),
+                            std::slice::from_ref(&f2),
                             "png",
                             &Params::new(),
                             &Ctx::default(),
                         );
                         let _ = run(
-                            std::slice::from_ref(&f),
+                            std::slice::from_ref(&f2),
                             "txt",
                             &Params::new(),
                             &Ctx::default(),
