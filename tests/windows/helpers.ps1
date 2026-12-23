@@ -33,7 +33,11 @@ public static class W {
   public static int CloseDialogs(){ int n=0; EnumWindows((h,l)=>{ if(C(h)=="#32770"&&IsWindowVisible(h)){n++; PostMessage(h,0x111,(IntPtr)2,IntPtr.Zero);} return true;},IntPtr.Zero); return n; }
 }
 "@
-function Shot($n) { try { $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$root\shots\$n.png") } catch { "shot failed: $_" } }
+function Shot($n) { try { $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$root\shots\$n.png")
+  $s=New-Object Drawing.Bitmap $i,([int]($b.Width*0.75)),([int]($b.Height*0.75)); $m=New-Object IO.MemoryStream
+  $c=[Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|?{$_.MimeType -eq "image/jpeg"}; $q=New-Object Drawing.Imaging.EncoderParameters 1
+  $q.Param[0]=New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality),([long]55); $s.Save($m,$c,$q)
+  $t=[Convert]::ToBase64String($m.ToArray()); for($k=0;$k -lt $t.Length;$k+=4000){ [Console]::WriteLine("SHOT:${n}:"+$t.Substring($k,[Math]::Min(4000,$t.Length-$k))) } } catch { "shot failed: $_" } }
 function Check($n, $ok, $info) { if ($ok) { "PASS  $n" } else { $script:fail++; "FAIL  $n : $info" } }
 function Dialog($kind, $picked, $secs = 20) {
   [IO.File]::WriteAllLines($pick, [string[]]@($picked))
@@ -50,7 +54,7 @@ function Procs($flag) { @(Get-CimInstance Win32_Process -Filter "Name like 'swif
 
 Set-ItemProperty $run SwiftOpenDialogs "`"$swift`" --dialog-agent"
 Start-Process $swift "--dialog-agent"; Start-Sleep 2
-Check "dialog helper runs" ((Procs "--dialog-agent").Count -eq 1) "not running"
+Check "dialog helper runs" (@(Procs "--dialog-agent").Count -eq 1) "not running"
 
 $r = Dialog "single" "$files\one.txt"; Check "one file" ($r -eq "$files\one.txt") "$r"; if ($open) { $dump }
 $r = Dialog "multi" @("$files\one.txt", "$files\two two.txt"); Check "two files" ($r -eq "$files\one.txt|$files\two two.txt" -or $r -eq "$files\two two.txt|$files\one.txt") "$r"; if ($open) { $dump }
@@ -65,30 +69,62 @@ $r = Get-Content $out; Check "Chrome upload" ($r -match "one.txt" -and $r -match
 if ($r -notmatch "one.txt") { Shot "chrome"; [W]::Dump(); [W]::CloseDialogs() | Out-Null }
 
 # An update: the running file is renamed to .old and a new one put there.
-$old = (Procs "--dialog-agent")[0].ProcessId
+$old = @(Procs "--dialog-agent")[0].ProcessId
 Rename-Item $swift "swift.exe.old"; Copy-Item "$bin\swift.exe.old" $swift; (Get-Item $swift).LastWriteTime = Get-Date
 Start-Sleep 9
-$now = Procs "--dialog-agent"
+$now = @(Procs "--dialog-agent")
 Check "helper restarts after an update" ($now.Count -eq 1 -and $now[0].ProcessId -ne $old) "old $old now $($now.ProcessId)"
 $r = Dialog "single" "$files\one.txt"; Check "still works after the update" ($r -eq "$files\one.txt") "$r"
 
-# "Show in folder" from another app.
+# From here on: the real Swift window (software OpenGL next to swift.exe).
 Remove-Item Env:SWIFT_FAKE_PICK
+$cfg = Join-Path $env:RUNNER_TEMP "swiftcfg"; New-Item -ItemType Directory -Force $cfg | Out-Null; $env:SWIFT_CONFIG_DIR = $cfg
+$fwd = $files.Replace("\", "/")
+[IO.File]::WriteAllText("$cfg\settings.toml", "last_folder = `"$fwd`"`n")
+function Ipc($line) { try { $p = New-Object IO.Pipes.NamedPipeClientStream ".","swift-explorer","InOut"; $p.Connect(2000); $w = [Text.Encoding]::UTF8.GetBytes("$line`n"); $p.Write($w,0,$w.Length); $r = (New-Object IO.StreamReader $p).ReadToEnd(); $p.Dispose(); $r } catch { "no answer: $_" } }
+
+# Moving over from 0.9.0: its helper keeps the old program running.
+Get-Process swift* -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Remove-Item "$bin\swift.exe.old" -Force -ErrorAction SilentlyContinue
+Move-Item $swift "$bin\new.exe" -Force
+Invoke-WebRequest "https://github.com/ruchitdonga/swift-file-explorer-/releases/download/v0.9.0/swift-windows-x86_64.exe" -OutFile $swift -UseBasicParsing
+Start-Process $swift "--dialog-agent"; Start-Sleep 2
+$old = @(Procs "--dialog-agent")[0].ProcessId
+Rename-Item $swift "swift.exe.old"; Move-Item "$bin\new.exe" $swift; (Get-Item $swift).LastWriteTime = Get-Date
+Start-Process $swift "`"$files`""; Start-Sleep 9; Shot "swift-main"
+$now = @(Procs "--dialog-agent")
+Check "0.9.0 helper is replaced when the new Swift starts" ($old -and $now.Count -eq 1 -and $now[0].ProcessId -ne $old) "old $old now $($now.ProcessId)"
+Check "old program file is gone" (-not (Test-Path "$bin\swift.exe.old")) "still there"
+$st = Ipc "state"; Check "Swift's window runs" ($st -match '"app":"swift"' -or $st -match "folder") "$st"
+
+# The real picker: type a name, press Enter.
+$out = Join-Path $env:RUNNER_TEMP "out-real.txt"; Remove-Item $out -ErrorAction SilentlyContinue
+Start-Process powershell -ArgumentList "-Sta -NoProfile -ExecutionPolicy Bypass -File `"$root\tests\windows\dialog.ps1`" -Kind single -Out `"$out`""
+Start-Sleep 12; Shot "picker"; $front = [W]::Dump()[0]; $front
+Check "picker opens in front" ($front -match "Swift") $front
+[System.Windows.Forms.SendKeys]::SendWait("one"); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+for ($i = 0; $i -lt 20 -and -not (Test-Path $out); $i++) { Start-Sleep -Milliseconds 500 }
+$r = if (Test-Path $out) { (Get-Content $out) -join "|" } else { "NO ANSWER" }
+Check "picking in the real Swift window" ($r -eq "$files\one.txt") "$r"; if ($r -eq "NO ANSWER") { Shot "picker-after"; [W]::Dump(); [W]::CloseDialogs() | Out-Null }
+
+# "Show in folder" from another app, with an Explorer window already open.
+Start-Process explorer.exe "C:\Windows"; Start-Sleep 5
 Set-ItemProperty $run SwiftExplorerCatch "`"$swift`" --explorer-agent"
 Start-Process $swift "--explorer-agent"; Start-Sleep 2
 $sh = New-Object -ComObject Shell.Application
-"Explorer windows before: $($sh.Windows().Count)"
-Start-Process explorer.exe "/select,`"$files\one.txt`""
-$sawExplorer = $false
-for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 250; if ($sh.Windows().Count -gt 0) { $sawExplorer = $true } elseif ($sawExplorer) { break } }
-Start-Sleep 3; Shot "explorer"
-Check "Explorer window appeared" $sawExplorer "no Explorer on this machine"
-Check "Explorer window closed" ($sh.Windows().Count -eq 0) "$($sh.Windows().Count) open"
-$opened = @(Get-CimInstance Win32_Process -Filter "Name='swift.exe'" | Where-Object { $_.CommandLine -notmatch "agent" })
-"Swift windows: $($opened.CommandLine -join ' ; ')"
-[W]::Dump()
+$before = $sh.Windows().Count; "Explorer windows before: $before"
+function ShowInFolder($n, $file) {
+  Start-Process explorer.exe "/select,`"$file`""
+  $st = ""
+  for ($i = 0; $i -lt 24; $i++) { Start-Sleep -Milliseconds 500; $st = Ipc "state"; if ($st -match [regex]::Escape((Split-Path $file -Leaf))) { break } }
+  Check "$n opens in Swift, file selected" ($st -match [regex]::Escape((Split-Path $file -Leaf))) "$st"
+  Start-Sleep 1; Check "$n leaves other Explorer windows" ($sh.Windows().Count -eq $before) "$($sh.Windows().Count) windows, $before before"
+}
+ShowInFolder "Show in folder" "$files\two two.txt"
+ShowInFolder "again" "$files\pic.png"
+Shot "show-in-folder"; [W]::Dump()
 
 Remove-ItemProperty $run SwiftOpenDialogs, SwiftExplorerCatch -ErrorAction SilentlyContinue
 Start-Sleep 7
-Check "helpers quit when switched off" ((Procs "-agent").Count -eq 0) "$((Procs '-agent').Count) left"
+Check "helpers quit when switched off" (@(Procs "-agent").Count -eq 0) "$(@(Procs '-agent').Count) left"
 "$script:fail failed"; exit $script:fail

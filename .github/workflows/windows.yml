@@ -21,6 +21,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --locked
+      - name: Software OpenGL (the test machine has no graphics driver)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa
+          7z x mesa/*.7z -omesa/x x64/opengl32.dll x64/libgallium_wgl.dll >/dev/null
+          mkdir -p "$RUNNER_TEMP/swiftbin" && cp mesa/x/x64/*.dll "$RUNNER_TEMP/swiftbin/" && ls "$RUNNER_TEMP/swiftbin"
       - name: Helpers
         shell: powershell
         run: powershell -Sta -NoProfile -ExecutionPolicy Bypass -File tests/windows/helpers.ps1
