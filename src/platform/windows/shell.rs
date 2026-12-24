@@ -84,6 +84,17 @@ pub fn main_window() -> isize {
     best.0
 }
 
+/// Take Swift's window off the screen at once.
+pub fn hide(h: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+    if let Some(h) = hwnd(h) {
+        // SAFETY: our own window, on its thread.
+        unsafe {
+            let _ = ShowWindow(h, SW_HIDE);
+        }
+    }
+}
+
 fn hwnd(h: isize) -> Option<HWND> {
     (h != 0).then_some(HWND(h as *mut c_void))
 }

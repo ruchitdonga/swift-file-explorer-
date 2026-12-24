@@ -57,6 +57,7 @@
 - [x] 0.9.1, second pass: tags follow renamed, moved, deleted and restored files; search results, the Gallery and tag views update at once after a rename, move or delete; saved searches keep their filters, and a filter alone starts a search; workspaces reopen on the right tab; files dropped from other apps are copied (Shift moves) into the folder under the pointer; plain Recycle Bin errors that wrap; visible check boxes and text fields in menus; right icons for archives, the Recycle Bin and other places; icon names wrap between words. New real-Windows script `tests/windows/everyday.ps1` (files, clipboard, Recycle Bin, Windows' own menu, dragging both ways, network drive, Win+E)
 - [x] 0.9.2: a tab's × closes it on a quick click, a click that moves a little and a long press (it used to start dragging the tab or only switch to it), and shows on the active tab when tabs are narrow; the orange outline around an unselected item shows only while moving with the keyboard, then fades
 - [x] 0.10.0: Memory page: RAM use, biggest apps, Clean now (8 areas, administrator prompt only for system areas), automatic cleaning of apps, apps to skip
+- [x] 0.10.1: closing with a cloud drive connected no longer freezes the window (4.6 s before, 0.1 s now): the window goes first, rclone is stopped after; a Swift opened meanwhile waits before mounting, and Win+E then opens a new window
 - [x] Releases: GitHub Actions builds swift-windows-x86_64.exe on version tags; the Update button installs them
 
 ## Numbers (M9, Linux container, software GL; details in bench/README.md)

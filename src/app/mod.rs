@@ -2116,15 +2116,15 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Nothing below may be seen as a frozen window.
+        #[cfg(windows)]
+        platform::windows::shell::hide(self.hwnd);
+        crate::ipc::set_closing();
         if !self.opts.bench_startup {
             self.save_settings(true);
         }
-        // Unmount Google Drive and other remotes (waits until rclone stops).
-        // Tell all of them first, so they stop at the same time.
-        if let Some(h) = &self.gdrive.handle {
-            h.send(crate::gdrive::Cmd::Quit);
-        }
-        self.remotes.quit_all();
+        // Unmount Google Drive and other remotes. `run_ui` waits for it
+        // after the window has closed.
         self.gdrive.handle = None;
         self.remotes = remotes_ui::Remotes::default();
     }

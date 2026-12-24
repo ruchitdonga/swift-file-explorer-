@@ -1270,11 +1270,29 @@ impl Handle {
 }
 
 impl Drop for Handle {
-    /// Closing Swift unmounts: wait (bounded) until rclone has been stopped,
-    /// so the process doesn't exit and leave the mount running.
+    /// Closing Swift unmounts, which can take seconds. Never wait here (the
+    /// window would freeze): `finish_unmounts` does once the window is gone.
     fn drop(&mut self) {
         let _ = self.tx.send(Cmd::Quit);
-        let _ = self.done.recv_timeout(Duration::from_secs(6));
+        if let Ok(mut l) = LEAVING.lock() {
+            l.push(self.done.clone());
+        }
+    }
+}
+
+/// Mounts told to stop that may still be busy with it.
+static LEAVING: std::sync::Mutex<Vec<Receiver<()>>> = std::sync::Mutex::new(Vec::new());
+
+/// Wait (bounded) until every rclone has been stopped, so the process
+/// doesn't exit and leave a mount running. Call without a window.
+pub fn finish_unmounts() {
+    let end = Instant::now() + Duration::from_secs(8);
+    let left = LEAVING
+        .lock()
+        .map(|mut l| std::mem::take(&mut *l))
+        .unwrap_or_default();
+    for done in left {
+        let _ = done.recv_deadline(end);
     }
 }
 
@@ -1290,6 +1308,9 @@ pub fn spawn_manager(
         .spawn(move || {
             // Dropped when this thread ends, which wakes Handle::drop.
             let _done = done_tx;
+            if cfg!(not(test)) {
+                crate::ipc::wait_for_closing();
+            }
             let mut m = Manager::default();
             let mut last_about: Option<Instant> = None;
             loop {

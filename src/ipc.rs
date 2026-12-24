@@ -96,19 +96,42 @@ fn error(msg: &str) -> String {
     format!("{{\"ok\":false,\"error\":{}}}", esc(msg))
 }
 
+/// The window is gone, but the process still disconnects cloud drives.
+static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const CLOSING_TEXT: &str = "Swift is closing";
+
+pub fn set_closing() {
+    CLOSING.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Just started: is the Swift that was open before still disconnecting its
+/// drives? Then wait for it (10 s at most), or their letters are taken.
+pub fn wait_for_closing() {
+    let t = std::time::Instant::now();
+    while t.elapsed() < Duration::from_secs(10)
+        && request("ping").is_ok_and(|r| r.contains("\"closing\":true"))
+    {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// Answer one request line. `send` forwards to the UI thread.
 pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
     let line = line.trim_end_matches(['\r', '\n']);
     let (cmd, arg) = line.split_once(' ').unwrap_or((line, ""));
+    let closing = CLOSING.load(std::sync::atomic::Ordering::Relaxed);
+    if closing && !matches!(cmd, "ping" | "quit") {
+        return error(CLOSING_TEXT);
+    }
     match cmd {
         "ping" => format!(
-            "{{\"app\":\"swift\",\"protocol\":{PROTOCOL},\"pid\":{}}}",
+            "{{\"app\":\"swift\",\"protocol\":{PROTOCOL},\"pid\":{},\"closing\":{closing}}}",
             std::process::id()
         ),
         "state" => {
             let (tx, rx) = crossbeam_channel::bounded(1);
             if !send(Request::State(tx)) {
-                return error("Swift is closing");
+                return error(CLOSING_TEXT);
             }
             rx.recv_timeout(Duration::from_secs(3))
                 .unwrap_or_else(|_| error("Swift did not answer in time"))
@@ -119,7 +142,7 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
                 return if send(Request::Home) {
                     "{\"ok\":true}".into()
                 } else {
-                    error("Swift is closing")
+                    error(CLOSING_TEXT)
                 };
             }
             if arg.is_empty() {
@@ -133,7 +156,7 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
                 path,
                 new_tab: cmd == "newtab",
             }) {
-                return error("Swift is closing");
+                return error(CLOSING_TEXT);
             }
             "{\"ok\":true}".into()
         }
@@ -173,7 +196,7 @@ pub fn serve<M: Send + 'static>(out: Outbox<M>, wrap: fn(Request) -> M) {
 }
 
 /// Send one request line to the running Swift and return its answer.
-/// `NotFound` means no Swift is running.
+/// `NotFound` means no Swift is running (or it is just closing).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn request(line: &str) -> std::io::Result<String> {
     use std::io::{Read, Write};
@@ -196,7 +219,11 @@ pub fn request(line: &str) -> std::io::Result<String> {
             Err(e) => return Err(e),
         }
     }
-    Ok(String::from_utf8_lossy(&buf).trim_end().to_string())
+    let answer = String::from_utf8_lossy(&buf).trim_end().to_string();
+    if answer == error(CLOSING_TEXT) {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    Ok(answer)
 }
 
 #[cfg(unix)]

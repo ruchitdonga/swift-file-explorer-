@@ -25,6 +25,7 @@ public static class M {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L,T,Rt,B; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   public static int[] Rect(long h){ R r; GetWindowRect((IntPtr)h, out r); return new int[]{r.L,r.T,r.Rt,r.B}; }
+  public static bool Visible(long h){ return IsWindowVisible((IntPtr)h); }
   public static bool MenuOpen(){ IntPtr h=IntPtr.Zero; while((h=FindWindowEx(IntPtr.Zero,h,"#32768",null))!=IntPtr.Zero) if(IsWindowVisible(h)) return true; return false; }
 }
 "@
@@ -139,4 +140,24 @@ Start-Process $swift "`"$d`""; for ($i = 0; $i -lt 45; $i++) { Start-Sleep 1; $h
 Start-Sleep 2; Shot "day-memory-auto"
 Check "automatic cleaning" ($full -gt 300MB -and $hog.WorkingSet64 -lt 100MB) "$full -> $($hog.WorkingSet64) after $i s; $(Select-String memory_auto "$cfg\settings.toml")"
 Stop-Process $hog -Force -ErrorAction SilentlyContinue; $null = Ipc "quit"
+# Closing with a cloud drive connected: a stand-in rclone that is slow to stop.
+Start-Sleep 3; $fake = Join-Path $env:RUNNER_TEMP "fakerclone"; New-Item -ItemType Directory -Force $fake | Out-Null
+'using System; using System.Threading; class P { static void Main(string[] a) { string c = a.Length > 0 ? a[0] : "";
+  if (c == "version") Console.WriteLine("rclone v1.68.2"); else if (c == "listremotes") Console.WriteLine("gdrive:");
+  else if (c == "about") Console.WriteLine("{\"total\":100000000000,\"used\":1000,\"free\":90000000000}");
+  else if (c == "mount") Thread.Sleep(120000); else if (c == "rc") Thread.Sleep(2500); } }' | Set-Content "$fake\p.cs"
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$fake\rclone.exe" "$fake\p.cs"
+$env:PATH = "$fake;$env:PATH"
+[IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`nwindow_size = [760.0, 700.0]`n[gdrive]`nconfigured = true`nmount_at_startup = true`nletter = `"Q`"`n")
+$sw = Start-Process $swift "`"$d`"" -PassThru
+for ($i = 0; $i -lt 20; $i++) { Start-Sleep 1; if (@(Get-Process rclone -ErrorAction SilentlyContinue).Count -ge 1 -and $i -ge 8) { break } }
+$n = @(Get-Process rclone -ErrorAction SilentlyContinue).Count
+$h = [int64]([regex]::Match((Ipc "state"), '"hwnd":(\d+)').Groups[1].Value); $wr = [M]::Rect($h)
+$t = [Diagnostics.Stopwatch]::StartNew(); [M]::Click(($wr[2] - 23), ($wr[1] + 21))
+while ([M]::Visible($h) -and $t.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 10 }
+$gone = $t.ElapsedMilliseconds; $left = -not $sw.HasExited; $null = $sw.WaitForExit(15000); $all = $t.ElapsedMilliseconds; Start-Sleep 1
+"close: window gone after $gone ms (the click itself takes about 600), Swift ended after $all ms"
+Check "closes at once with a cloud drive connected" ($n -ge 1 -and $gone -lt 1200) "$n rclone, $gone ms"
+Check "and still disconnects it" ($left -and $all -gt 2000 -and $sw.HasExited -and @(Get-Process rclone -ErrorAction SilentlyContinue).Count -eq 0) "still running then: $left, ended $all ms, left: $(@(Get-Process rclone -ErrorAction SilentlyContinue).Count)"
+
 "$script:fail failed"; exit $script:fail

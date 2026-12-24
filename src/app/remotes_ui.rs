@@ -24,15 +24,6 @@ fn norm(p: &std::path::Path) -> PathBuf {
     PathBuf::from(p.to_string_lossy().to_uppercase())
 }
 
-impl Remotes {
-    /// Ask every mount to stop (doesn't wait).
-    pub fn quit_all(&self) {
-        for h in self.handles.values() {
-            h.send(gdrive::Cmd::Quit);
-        }
-    }
-}
-
 impl UploadRoute {
     /// After uploading: the mounted drive still shows its old listing of
     /// the folder until told to look again. Waits (a few seconds at most).

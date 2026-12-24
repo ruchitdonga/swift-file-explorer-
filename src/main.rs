@@ -272,6 +272,8 @@ fn run_ui(
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, settings, opts)))),
     );
+    // The window is gone; disconnecting cloud drives can take a few seconds.
+    gdrive::finish_unmounts();
     if let Err(e) = r {
         eprintln!("swift: {e}");
         #[cfg(windows)]
