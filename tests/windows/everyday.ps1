@@ -148,6 +148,8 @@ Start-Sleep 3; $fake = Join-Path $env:RUNNER_TEMP "fakerclone"; New-Item -ItemTy
   else if (c == "mount") Thread.Sleep(120000); else if (c == "rc") Thread.Sleep(2500); } }' | Set-Content "$fake\p.cs"
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$fake\rclone.exe" "$fake\p.cs"
 $env:PATH = "$fake;$env:PATH"
+# Swift looks for WinFsp before it mounts; an empty file is enough here.
+New-Item -ItemType Directory -Force "$fake\WinFsp\bin" | Out-Null; "" | Set-Content "$fake\WinFsp\bin\winfsp-x64.dll"; ${env:ProgramFiles(x86)} = $fake
 [IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`nwindow_size = [760.0, 700.0]`n[gdrive]`nconfigured = true`nmount_at_startup = true`nletter = `"Q`"`n")
 $sw = Start-Process $swift "`"$d`"" -PassThru
 for ($i = 0; $i -lt 20; $i++) { Start-Sleep 1; if (@(Get-Process rclone -ErrorAction SilentlyContinue).Count -ge 1 -and $i -ge 8) { break } }
