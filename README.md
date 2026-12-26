@@ -739,22 +739,32 @@ page; several links at once work too.
   link's right-click menu also gets "Download with Swift".
 - **Not included:** saving videos from streaming sites.
 
-**Torrents:** paste a magnet link or a link to a `.torrent` file, open a
-`.torrent` file in Swift, or right-click a magnet link in the browser and
-choose "Download with Swift" (needs the extension).
+**Torrents:** press "Torrent file…" and choose a `.torrent` file, drop one on
+the page, or open one in Swift. Or paste a magnet link or a link to a
+`.torrent` file, or right-click a magnet link in the browser and choose
+"Download with Swift" (needs the extension).
 
-- "Files" on a torrent chooses which of its files to get.
+- Before it starts, Swift shows what's in it: choose the files and the
+  folder (can be switched off). "Files" changes the choice later.
+- "More" has its details (people, sent, trackers…), "Copy magnet link",
+  "Save .torrent file" and "Check files again", which gets missing or
+  damaged parts again, also of a finished torrent. If you changed a finished
+  file yourself, that puts the original back.
 - While it downloads, a torrent also uploads parts to others, at most
   512 KB/s (Settings › Downloads). Uploading stops when the download is
-  done, unless you switch on "Keep sharing when finished".
+  done, unless you switch on "Keep sharing when finished", if you like only
+  until 1, 2 or 5 times its size was sent.
+- Settings › Downloads also has a download limit for torrents, the number of
+  connections, and extra trackers (never used for private torrents).
 - Removing an unfinished torrent puts what's there in the Recycle Bin.
 - Others in a torrent can see your internet address, as with every torrent
   program. Only download what you're allowed to.
 - Torrents run in a second small Swift process, only while there is
   something to do. If it ever crashes, Swift stays open.
 - Swift only makes outgoing connections, so Windows doesn't ask about the
-  firewall. A torrent with very few people may be slower than in a program
-  that also accepts incoming ones. Torrents need IPv6 switched on in the
+  firewall. "Let others connect to you" (off) also accepts incoming ones,
+  which can be faster when few people have a torrent: Windows then asks about
+  the firewall, and Swift asks your router to open a port. Torrents need IPv6 switched on in the
   system (it is by default); your internet connection doesn't need it.
 - Only version 1 torrents (nearly all of them, including hybrid ones).
 - A torrent with file names Windows can't use is refused.

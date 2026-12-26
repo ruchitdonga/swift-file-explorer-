@@ -87,16 +87,55 @@ pub struct Torrent {
     pub only: Option<Vec<usize>>,
     /// Finished, but still uploading to others.
     pub sharing: bool,
+    /// The user chooses its files (and folder) before it starts.
+    pub ask: bool,
+    pub trackers: Vec<String>,
     got: u64,
-    #[serde(skip)]
+    /// Uploaded so far, over all sessions.
     pub sent: u64,
+    /// What the engine counted last.
+    #[serde(skip)]
+    counted: u64,
     #[serde(skip)]
     pub peers: usize,
+    #[serde(skip)]
+    pub found: usize,
+    /// Who had it, while it waits for the choice.
+    #[serde(skip)]
+    known: Vec<std::net::SocketAddr>,
+    /// Look at the files on the disk again at the next start.
+    #[serde(skip)]
+    check: bool,
     #[serde(skip)]
     pub checking: bool,
 }
 
+impl Torrent {
+    pub fn hash(&self) -> Option<&str> {
+        self.hash.as_deref()
+    }
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+}
+
 impl Item {
+    /// Its details are here, and the user has to choose.
+    pub fn asks(&self) -> bool {
+        self.state == State::Paused
+            && self
+                .torrent
+                .as_ref()
+                .is_some_and(|t| t.ask && !t.files.is_empty())
+    }
+    /// A link to this torrent, also when it came as a file.
+    pub fn magnet(&self) -> Option<String> {
+        if torrents::magnet_hash(&self.url).is_some() {
+            return Some(self.url.clone());
+        }
+        let t = self.torrent.as_ref()?;
+        Some(torrents::magnet(t.hash()?, &self.name, &t.trackers))
+    }
     pub fn got(&self) -> u64 {
         if self.state == State::Done {
             return self.total.unwrap_or(0);
@@ -287,15 +326,72 @@ impl Manager {
         lock(&self.shared.jobs).iter().map(|j| j.get()).collect()
     }
 
-    /// Torrents: upload limit, and whether finished ones go on uploading.
-    pub fn configure_torrents(&self, down_kb: u64, up_kb: u64, share: bool) {
-        let bytes = |kb: u64| u32::try_from(kb * 1024).unwrap_or(u32::MAX);
-        let c = (bytes(down_kb), bytes(up_kb), share);
-        let mut e = lock(&self.shared.engine);
-        if e.config != c {
+    pub fn configure_torrents(&self, c: torrents::Config) {
+        {
+            let mut e = lock(&self.shared.engine);
+            if e.config == c {
+                return;
+            }
+            let again = e.config.fixed != c.fixed && e.input.is_some();
+            e.send(&Cmd::Config(c.clone()));
             e.config = c;
-            e.send(&config_cmd(c));
+            if !again {
+                return;
+            }
+            e.stop();
         }
+        // They go on with a new engine at the next tick.
+        for j in lock(&self.shared.jobs).iter() {
+            let mut i = lock(&j.item);
+            if i.torrent.is_some() && i.state == State::Active {
+                i.state = State::Waiting;
+            }
+        }
+    }
+
+    /// The choice for a torrent that asked: which files, and where to.
+    pub fn begin(&self, id: u64, only: &[usize], dir: &Path) {
+        let Some(j) = self.job(id) else { return };
+        {
+            let mut guard = lock(&j.item);
+            let i = &mut *guard;
+            let Some(t) = i.torrent.as_mut().filter(|t| t.ask) else {
+                return;
+            };
+            if only.is_empty() || i.state != State::Paused {
+                return;
+            }
+            t.ask = false;
+            t.only = (only.len() < t.files.len()).then(|| only.to_vec());
+            i.total = Some(
+                only.iter()
+                    .filter_map(|&n| t.files.get(n))
+                    .map(|f| f.1)
+                    .sum(),
+            );
+            i.dir = dir.to_path_buf();
+            i.state = State::Waiting;
+        }
+        self.shared.save();
+    }
+
+    /// Look at a torrent's files again, and get what's missing or broken.
+    pub fn check_again(&self, id: u64) {
+        let Some(j) = self.job(id) else { return };
+        {
+            let mut i = lock(&j.item);
+            let Some(t) = i.torrent.as_mut().filter(|t| t.folder.is_some()) else {
+                return;
+            };
+            (t.check, t.sharing) = (true, false);
+            i.state = State::Waiting;
+        }
+        self.shared.save();
+    }
+
+    /// A torrent's .torrent file, as long as it's in the list.
+    pub fn details_file(&self, hash: &str) -> PathBuf {
+        torrents::details_file(&self.shared.store.with_file_name("torrents"), hash)
     }
 
     /// Choose what to get of a torrent (at least one file).
@@ -323,7 +419,13 @@ impl Manager {
 
     /// Queue a link: a web link, a magnet link, or the path of a .torrent
     /// file.
+    #[cfg(test)]
     pub fn add(&self, url: &str, dir: &Path) -> Result<u64, String> {
+        self.queue(url, dir, false)
+    }
+
+    /// The same; `ask`: a torrent waits for the user's choice (`begin`).
+    pub fn queue(&self, url: &str, dir: &Path, ask: bool) -> Result<u64, String> {
         let url = url.trim();
         let (url, torrent) = if let Some(hash) = torrents::magnet_hash(url) {
             let again = self.items().iter().any(|i| {
@@ -359,7 +461,10 @@ impl Manager {
             jobs.push(Arc::new(Job::new(Item {
                 id,
                 name: name.unwrap_or_else(|| if torrent { "Torrent" } else { "download" }.into()),
-                torrent: torrent.then(Torrent::default),
+                torrent: torrent.then(|| Torrent {
+                    ask,
+                    ..Default::default()
+                }),
                 url,
                 dir: dir.to_path_buf(),
                 ..Default::default()
@@ -398,7 +503,7 @@ impl Manager {
         let Some(j) = self.job(id) else { return };
         {
             let mut i = lock(&j.item);
-            if matches!(i.state, State::Paused | State::Failed(_)) {
+            if !i.asks() && matches!(i.state, State::Paused | State::Failed(_)) {
                 i.state = State::Waiting;
             }
         }
@@ -414,9 +519,15 @@ impl Manager {
         self.shared.save();
         let item = j.get();
         if let Some(t) = item.torrent {
+            let same = |i: &Item| i.torrent.as_ref().is_some_and(|o| o.hash == t.hash);
+            if let Some(h) = t.hash.as_ref().filter(|_| !self.items().iter().any(same)) {
+                let _ = std::fs::remove_file(self.details_file(h));
+            }
             // Unfinished: to the Recycle Bin, once the engine has let go. A
-            // torrent can have whole files in it already.
-            let junk = t.path.filter(|_| item.state != State::Done);
+            // torrent can have whole files in it already. One that was
+            // finished before belongs to the user.
+            let unfinished = item.state != State::Done && item.file.is_none();
+            let junk = t.path.filter(|_| unfinished);
             let mut e = lock(&self.shared.engine);
             if e.send(&Cmd::Remove(id)) {
                 e.leaving.insert(id, junk);
@@ -495,8 +606,7 @@ struct EngineSlot {
     input: Option<Box<dyn Write + Send>>,
     /// Counts engines, so the reader of an old one can tell.
     number: u64,
-    /// Down and up in bytes per second, share.
-    config: (u32, u32, bool),
+    config: torrents::Config,
     /// Removed torrents: what to put in the Recycle Bin when it's let go.
     leaving: HashMap<u64, Option<PathBuf>>,
 }
@@ -514,10 +624,6 @@ pub fn finish() {
         let _ = c.kill();
         let _ = c.wait();
     }
-}
-
-fn config_cmd((down, up, share): (u32, u32, bool)) -> Cmd {
-    Cmd::Config { down, up, share }
 }
 
 impl EngineSlot {
@@ -566,8 +672,9 @@ impl EngineSlot {
             dir,
             keep,
             dht: !cfg!(test),
+            fixed: self.config.fixed.clone(),
         });
-        self.send(&config_cmd(self.config));
+        self.send(&Cmd::Config(self.config.clone()));
         Ok(())
     }
 }
@@ -605,10 +712,11 @@ fn launch() -> std::io::Result<Pipes> {
 }
 
 fn find(sh: &Shared, id: u64) -> Option<Arc<Job>> {
-    lock(&sh.jobs)
-        .iter()
-        .find(|j| lock(&j.item).id == id)
-        .cloned()
+    find_in(&lock(&sh.jobs), id)
+}
+
+fn find_in(jobs: &[Arc<Job>], id: u64) -> Option<Arc<Job>> {
+    jobs.iter().find(|j| lock(&j.item).id == id).cloned()
 }
 
 fn on_event(sh: &Arc<Shared>, number: u64, e: Event) {
@@ -629,29 +737,67 @@ fn on_event(sh: &Arc<Shared>, number: u64, e: Event) {
         return;
     }
     let Some(j) = find(sh, id) else { return };
+    // The same torrent twice, one of them from a file.
+    let twice = match &e {
+        Event::Meta(m) if m.held => lock(&sh.jobs).iter().any(|o| {
+            let o = lock(&o.item);
+            o.id != id
+                && o.state != State::Done
+                && o.torrent.as_ref().and_then(Torrent::hash) == Some(m.hash.as_str())
+        }),
+        _ => false,
+    };
+    let ratio = lock(&sh.engine).config.ratio;
     let mut told = None;
     {
         let mut guard = lock(&j.item);
         let i = &mut *guard;
         let Some(t) = &mut i.torrent else { return };
         match e {
+            Event::Meta(m) if twice => {
+                i.name = m.name;
+                if i.state == State::Active {
+                    i.state = State::Failed("That torrent is already in the list".into());
+                }
+            }
             Event::Meta(m) => {
+                t.trackers = m.trackers;
                 i.name = m.name;
                 i.total = Some(m.files.iter().map(|f| f.1).sum());
                 t.hash = Some(m.hash);
-                t.folder = Some(m.folder);
-                t.path = Some(m.path);
                 t.files = m.files;
+                if m.held {
+                    t.known = m.peers;
+                    if matches!(i.state, State::Active | State::Waiting) {
+                        i.state = State::Paused;
+                    }
+                } else {
+                    t.folder = Some(m.folder);
+                    t.path = Some(m.path);
+                }
             }
             Event::Stat(s) => {
                 t.checking = s.checking;
                 t.peers = s.peers;
-                t.sent = s.sent;
+                t.found = s.found;
+                // The engine counts from zero again after a pause.
+                t.sent += if s.sent < t.counted {
+                    s.sent
+                } else {
+                    s.sent - t.counted
+                };
+                t.counted = s.sent;
                 if !s.checking {
                     t.got = s.got;
                     i.total = Some(s.total);
                 }
-                return;
+                // Shared enough.
+                let enough = s.total.saturating_mul(u64::from(ratio)) / 100;
+                if !(t.sharing && ratio > 0 && t.sent >= enough) {
+                    return;
+                }
+                t.sharing = false;
+                lock(&sh.engine).send(&Cmd::Remove(id));
             }
             Event::Done { sharing, .. } => {
                 let first = i.state != State::Done;
@@ -716,10 +862,20 @@ fn on_engine_gone(sh: &Arc<Shared>, number: u64) {
 }
 
 /// Start a waiting torrent, or go on sharing a finished one.
-fn start_torrent(sh: &Arc<Shared>, item: &Item, keep: &[String]) -> Result<(), String> {
+fn start_torrent(
+    sh: &Arc<Shared>,
+    jobs: &[Arc<Job>],
+    item: &Item,
+    keep: &[String],
+) -> Result<(), String> {
     let Some(t) = &item.torrent else {
         return Ok(());
     };
+    if let Some(j) = find_in(jobs, item.id)
+        && let Some(t) = &mut lock(&j.item).torrent
+    {
+        (t.counted, t.check) = (0, false);
+    }
     let mut e = lock(&sh.engine);
     if e.input.is_none() {
         e.start(sh, keep.to_vec())?;
@@ -731,6 +887,9 @@ fn start_torrent(sh: &Arc<Shared>, item: &Item, keep: &[String]) -> Result<(), S
         folder: t.folder.clone(),
         hash: t.hash.clone(),
         only: t.only.clone(),
+        hold: t.ask && t.files.is_empty(),
+        check: t.check,
+        peers: t.known.clone(),
     }));
     Ok(())
 }
@@ -764,7 +923,7 @@ fn start_waiting(sh: &Arc<Shared>) {
         for j in jobs.iter().filter(|_| idle) {
             let i = j.get();
             if i.torrent.as_ref().is_some_and(|t| t.sharing)
-                && (!i.complete() || start_torrent(sh, &i, &keep).is_err())
+                && (!i.complete() || start_torrent(sh, &jobs, &i, &keep).is_err())
                 && let Some(t) = &mut lock(&j.item).torrent
             {
                 t.sharing = false;
@@ -781,7 +940,7 @@ fn start_waiting(sh: &Arc<Shared>) {
         }
         let item = j.get();
         if item.torrent.is_some() {
-            let r = start_torrent(sh, &item, &keep);
+            let r = start_torrent(sh, &jobs, &item, &keep);
             lock(&j.item).state = match r {
                 Ok(()) => State::Active,
                 Err(e) => State::Failed(e),
@@ -1923,7 +2082,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         // Again, sharing afterwards until told to stop.
-        m.configure_torrents(0, 512, true);
+        m.configure_torrents(torrents::Config {
+            up: 512 << 10,
+            share: true,
+            ..Default::default()
+        });
         let id = m.add(&magnet, &out).unwrap();
         let i = until(&m, id, |i| i.torrent.as_ref().unwrap().sharing);
         assert_eq!(i.state, State::Done);
@@ -1947,6 +2110,121 @@ mod tests {
         let i = until(&m, id, |i| i.name == "one.bin");
         assert_eq!(i.total, Some(12_000_000));
         m.close();
+    }
+
+    #[test]
+    fn torrent_asks_first_and_repairs() {
+        if no_ipv6() {
+            return;
+        }
+        let d = crate::fs::paths::test_dir("dl-torrent-ask");
+        let src = d.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let (a, b) = (noise(3_000_000, 1), noise(400_000, 2));
+        std::fs::write(src.join("a.bin"), &a).unwrap();
+        std::fs::write(src.join("b.bin"), &b).unwrap();
+        let (magnet, bytes) = seeder(&src, "Pack", 0);
+        let port = magnet.split_once("&x.pe=127.0.0.1:").unwrap().1;
+        let file = d.join("pack.torrent");
+        std::fs::write(&file, bytes).unwrap();
+        let (out, other) = (d.join("out"), d.join("other"));
+        let m = open(&d.join("cfg"));
+        // Nobody is named in the file: only our own tracker knows them.
+        let t = format!(
+            "http://127.0.0.1:{}/announce",
+            tracker(port.parse().unwrap())
+        );
+        m.configure_torrents(torrents::Config {
+            fixed: torrents::Fixed {
+                peers: 32,
+                incoming: false,
+                trackers: vec![t],
+            },
+            ..Default::default()
+        });
+        let id = m.queue(&file.to_string_lossy(), &out, true).unwrap();
+        let i = until(&m, id, Item::asks);
+        assert_eq!((i.name.as_str(), i.total), ("Pack", Some(3_400_000)));
+        assert!(!out.exists(), "nothing made before the choice");
+        m.resume(id);
+        assert!(m.items()[0].asks(), "resuming doesn't answer for the user");
+        let again = m.queue(&file.to_string_lossy(), &out, true).unwrap();
+        let i = until(&m, again, ended);
+        assert!(matches!(&i.state, State::Failed(e) if e.contains("already")));
+        m.remove(again);
+        // The answer can come after a restart, without the file.
+        m.close();
+        let config = lock(&m.shared.engine).config.clone();
+        drop(m);
+        std::fs::remove_file(&file).unwrap();
+        let m = open(&d.join("cfg"));
+        m.configure_torrents(config);
+        let files = m.items()[0].torrent.clone().unwrap().files;
+        let n = files.iter().position(|f| f.0 == "a.bin").unwrap();
+        m.begin(id, &[n], &other);
+        let i = until(&m, id, ended);
+        assert_eq!(i.state, State::Done, "{i:?}");
+        let f = other.join("Pack");
+        assert!(std::fs::read(f.join("a.bin")).unwrap() == a);
+        assert!(!f.join("b.bin").exists());
+        assert!(torrents::magnet_hash(&i.magnet().unwrap()).is_some());
+        // Damaged: found and repaired. The user's own b.bin is left alone.
+        let mut bad = a.clone();
+        bad[1_000_000..1_200_000].fill(7);
+        std::fs::write(f.join("a.bin"), &bad).unwrap();
+        std::fs::write(f.join("b.bin"), "mine").unwrap();
+        m.check_again(id);
+        let i = until(&m, id, |i| i.state != State::Waiting && ended(i));
+        assert_eq!(i.state, State::Done, "{i:?}");
+        assert!(std::fs::read(f.join("a.bin")).unwrap() == a, "repaired");
+        assert!(f.join("b.bin").exists(), "not Swift's to delete");
+        // Finished once: removing it keeps the files, also while it's checked.
+        m.check_again(id);
+        m.tick();
+        m.remove(id);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(f.join("a.bin").exists(), "stays");
+        let kept = d.join("cfg/torrents/details");
+        assert_eq!(std::fs::read_dir(kept).unwrap().count(), 0);
+        m.close();
+    }
+
+    #[test]
+    fn sharing_ends_at_the_limit() {
+        let d = crate::fs::paths::test_dir("dl-torrent-ratio");
+        let m = open(&d);
+        m.configure_torrents(torrents::Config {
+            share: true,
+            ratio: 200,
+            ..Default::default()
+        });
+        let id = m.add(
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            &d,
+        );
+        let id = id.unwrap();
+        let j = m.job(id).unwrap();
+        {
+            let mut i = lock(&j.item);
+            i.state = State::Done;
+            i.torrent.as_mut().unwrap().sharing = true;
+        }
+        let stat = |sent| {
+            let s = torrents::Stat {
+                id,
+                got: 1000,
+                total: 1000,
+                sent,
+                ..Default::default()
+            };
+            on_event(&m.shared, 0, Event::Stat(s));
+            let t = m.items()[0].torrent.clone().unwrap();
+            (t.sent, t.sharing)
+        };
+        assert_eq!(stat(900), (900, true));
+        assert_eq!(stat(1000), (1000, true));
+        assert_eq!(stat(400), (1400, true), "the engine started over");
+        assert_eq!(stat(1000), (2000, false), "twice its size");
     }
 
     #[test]

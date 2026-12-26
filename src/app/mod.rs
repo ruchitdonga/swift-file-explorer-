@@ -55,6 +55,8 @@ pub enum Msg {
     MemoryCleaned(Result<crate::memory::Cleaned, String>),
     /// A download ended (the item, unless it was only paused).
     Download(Option<Box<crate::downloads::Item>>),
+    /// Chosen in the window for .torrent files (empty: cancelled).
+    TorrentFiles(Vec<PathBuf>),
     List {
         pane: u64,
         generation: u64,
@@ -613,6 +615,7 @@ impl App {
                 Msg::MemoryInfo(u, a) => self.on_memory_info(u, a),
                 Msg::MemoryCleaned(r) => self.on_memory_cleaned(r),
                 Msg::Download(i) => self.on_download_ended(i),
+                Msg::TorrentFiles(l) => self.add_torrent_files(&l),
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
                 Msg::DefaultFm(now) => self.on_default_fm(now),

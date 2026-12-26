@@ -336,6 +336,18 @@ pub struct Settings {
     /// Torrents: upload limit (0 = none), and go on uploading when finished.
     pub torrents_upload_kb: u64,
     pub torrents_share: bool,
+    /// Stop sharing after this percentage of its size was sent (0 = never).
+    pub torrents_ratio: u32,
+    /// Choose files and folder before a torrent starts.
+    pub torrents_ask: bool,
+    /// Torrents' own download limit (0 = none).
+    pub torrents_limit_kb: u64,
+    /// Connections per torrent.
+    pub torrents_peers: usize,
+    /// Let others connect to us (the firewall asks).
+    pub torrents_incoming: bool,
+    /// Extra trackers, as typed.
+    pub torrents_trackers: String,
 }
 
 /// How tightly rows are packed.
@@ -425,6 +437,12 @@ impl Default for Settings {
             downloads_from_browser: false,
             torrents_upload_kb: 512,
             torrents_share: false,
+            torrents_ratio: 0,
+            torrents_ask: true,
+            torrents_limit_kb: 0,
+            torrents_peers: 128,
+            torrents_incoming: false,
+            torrents_trackers: String::new(),
         }
     }
 }

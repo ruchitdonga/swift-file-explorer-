@@ -145,7 +145,7 @@ $web = Join-Path $env:RUNNER_TEMP "web"; $got = Join-Path $env:RUNNER_TEMP "got"
 $bytes = New-Object byte[] 30000000; (New-Object Random 7).NextBytes($bytes); [IO.File]::WriteAllBytes("$web\big file.bin", $bytes)
 $py = Start-Process python "-m http.server 8791 --bind 127.0.0.1 --directory `"$web`"" -PassThru -WindowStyle Hidden
 Get-Process swift -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
-[IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`ndownloads = true`ndownloads_dir = '$got'`n")
+[IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`ndownloads = true`ntorrents_ask = false`ndownloads_dir = '$got'`n")
 $sw = Start-Process $swift "`"$d`"" -PassThru; Start-Sleep 5
 $r = Ipc "download http://127.0.0.1:8791/big%20file.bin"; Check "Swift takes a link" ($r -match '"ok":true') $r
 $f = "$got\big file.bin"; for ($i = 0; $i -lt 20 -and -not (Test-Path $f); $i++) { Start-Sleep -Milliseconds 500 }

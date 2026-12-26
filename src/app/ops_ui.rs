@@ -1561,7 +1561,9 @@ impl App {
                     .collect::<Vec<_>>(),
             )
         });
-        if !dropped.is_empty() {
+        if !dropped.is_empty() && self.pane().loc == Location::Downloads {
+            self.add_torrent_files(&dropped);
+        } else if !dropped.is_empty() {
             // The last position egui saw is from before the drag came in, so
             // ask Windows. Elsewhere the open folder takes the files.
             #[cfg(windows)]

@@ -6,8 +6,9 @@
 //! Swift's window with it. The two talk in JSON lines over stdin and stdout;
 //! the engine quits when its stdin closes.
 //!
-//! It only makes outgoing connections: listening for others would make
-//! Windows ask about the firewall, and it isn't needed to download.
+//! It only makes outgoing connections unless the user lets others connect:
+//! listening makes Windows ask about the firewall, and it isn't needed to
+//! download.
 
 use librqbit::api::TorrentIdOrHash;
 use librqbit::limits::LimitsConfig;
@@ -40,6 +41,35 @@ pub struct Add {
     pub hash: Option<String>,
     /// Files to get (`None` = all).
     pub only: Option<Vec<usize>>,
+    /// Only find out what's in it; the user chooses first.
+    pub hold: bool,
+    /// Look at the files on the disk again.
+    pub check: bool,
+    /// Who had it, from when it was held.
+    pub peers: Vec<SocketAddr>,
+}
+
+/// Limits in bytes per second (0 = none).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    pub down: u32,
+    pub up: u32,
+    /// Go on uploading finished torrents, until this many percent of their
+    /// size was sent (0 = no end; Swift looks after that).
+    pub share: bool,
+    pub ratio: u32,
+    pub fixed: Fixed,
+}
+
+/// What an engine can't change while it runs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fixed {
+    /// Connections per torrent (0 = the usual number).
+    pub peers: usize,
+    /// Let others connect to us.
+    pub incoming: bool,
+    /// Extra trackers for every torrent that isn't private.
+    pub trackers: Vec<String>,
 }
 
 /// Swift → engine.
@@ -50,14 +80,9 @@ pub enum Cmd {
         dir: PathBuf,
         keep: Vec<String>,
         dht: bool,
+        fixed: Fixed,
     },
-    /// Bytes per second (0 = no limit), and whether to go on sharing
-    /// finished torrents.
-    Config {
-        down: u32,
-        up: u32,
-        share: bool,
-    },
+    Config(Config),
     Add(Add),
     Pause(u64),
     Files(u64, Vec<usize>),
@@ -74,6 +99,10 @@ pub struct Meta {
     /// The file, or the torrent's own folder.
     pub path: PathBuf,
     pub files: Vec<(String, u64)>,
+    pub trackers: Vec<String>,
+    /// Waiting for the user's choice: nothing was made on the disk.
+    pub held: bool,
+    pub peers: Vec<SocketAddr>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -86,6 +115,8 @@ pub struct Stat {
     /// Bytes uploaded since the engine started.
     pub sent: u64,
     pub peers: usize,
+    /// Everyone it heard of.
+    pub found: usize,
 }
 
 /// Engine → Swift.
@@ -148,6 +179,41 @@ fn magnet_peers(s: &str) -> Vec<SocketAddr> {
         .collect()
 }
 
+/// A link to a torrent that came as a file.
+pub fn magnet(hash: &str, name: &str, trackers: &[String]) -> String {
+    let enc = |s: &str| {
+        s.bytes().fold(String::new(), |mut o, b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                o.push(b as char);
+            } else {
+                o += &format!("%{b:02X}");
+            }
+            o
+        })
+    };
+    let mut m = format!("magnet:?xt=urn:btih:{hash}&dn={}", enc(name));
+    for t in trackers {
+        m += &format!("&tr={}", enc(t));
+    }
+    m
+}
+
+/// Tracker addresses in what the user typed.
+pub fn tracker_list(text: &str) -> Vec<String> {
+    let ok = |w: &&str| {
+        ["http://", "https://", "udp://"].iter().any(|p| {
+            w.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)) && w.len() > p.len()
+        })
+    };
+    let list = text.split([' ', '\n', '\r', '\t', ',']).filter(ok);
+    list.take(100).map(str::to_string).collect()
+}
+
+/// Where a torrent's .torrent file is kept while it's in the list.
+pub fn details_file(dir: &Path, hash: &str) -> PathBuf {
+    dir.join("details").join(format!("{hash}.torrent"))
+}
+
 /// Can this name be a file or folder here? librqbit already refuses "..",
 /// slashes and backslashes.
 fn name_ok(part: &str, windows: bool) -> bool {
@@ -174,6 +240,8 @@ struct Torrent {
     single: bool,
     /// Wanted, not paused.
     run: bool,
+    /// Its files were there before: never tidy up between them.
+    checked: bool,
     /// Files to get, until the engine has it that way.
     only: Option<HashSet<usize>>,
 }
@@ -247,16 +315,24 @@ macro_rules! say {
 }
 
 struct Engine<W> {
+    dir: PathBuf,
     session: Arc<Session>,
     list: HashMap<u64, Torrent>,
     out: Out<W>,
     share: bool,
 }
 
-type Added = (u64, Result<(Handle, bool), String>);
+/// `None`: it's held.
+type Added = (u64, Result<Option<(Handle, bool)>, String>);
 
 async fn engine<W: Write + Send + 'static>(mut rx: mpsc::UnboundedReceiver<Cmd>, out: Out<W>) {
-    let Some(Cmd::Start { dir, keep, dht }) = rx.recv().await else {
+    let Some(Cmd::Start {
+        dir,
+        keep,
+        dht,
+        fixed,
+    }) = rx.recv().await
+    else {
         return;
     };
     let _ = std::fs::create_dir_all(&dir);
@@ -267,13 +343,21 @@ async fn engine<W: Write + Send + 'static>(mut rx: mpsc::UnboundedReceiver<Cmd>,
         f.lock().map(|()| f)
     })
     .await;
-    let mut session = start(&dir, dht).await;
+    let mut session = start(&dir, dht, &fixed).await;
     if session.is_err() {
         // What it remembers may be broken: without it, it looks at the files.
         for f in ["session.json", "dht.json"] {
             let _ = std::fs::remove_file(dir.join(f));
         }
-        session = start(&dir, dht).await;
+        session = start(&dir, dht, &fixed).await;
+    }
+    if session.is_err() && fixed.incoming {
+        // Something is in the way of listening: go without.
+        let fixed = Fixed {
+            incoming: false,
+            ..fixed
+        };
+        session = start(&dir, dht, &fixed).await;
     }
     let session = match session {
         Ok(s) => s,
@@ -297,6 +381,7 @@ async fn engine<W: Write + Send + 'static>(mut rx: mpsc::UnboundedReceiver<Cmd>,
         }
     }
     let mut e = Engine {
+        dir: dir.clone(),
         session,
         list: HashMap::new(),
         out,
@@ -335,7 +420,7 @@ fn hash_of(h: &Handle) -> String {
     format!("{:?}", h.info_hash()).to_ascii_lowercase()
 }
 
-async fn start(dir: &Path, dht: bool) -> Result<Arc<Session>, String> {
+async fn start(dir: &Path, dht: bool, fixed: &Fixed) -> Result<Arc<Session>, String> {
     let opts = SessionOptions {
         dht: dht.then(|| librqbit::DhtSessionConfig {
             bootstrap_addrs: None,
@@ -349,7 +434,16 @@ async fn start(dir: &Path, dht: bool) -> Result<Arc<Session>, String> {
         persistence: Some(SessionPersistenceConfig::Json {
             folder: Some(dir.to_path_buf()),
         }),
-        listen: None,
+        listen: fixed.incoming.then(|| librqbit::ListenerOptions {
+            enable_upnp_port_forwarding: true,
+            ..Default::default()
+        }),
+        peer_limit: (fixed.peers > 0).then_some(fixed.peers),
+        trackers: fixed
+            .trackers
+            .iter()
+            .filter_map(|t| t.parse().ok())
+            .collect(),
         disable_local_service_discovery: true,
         ratelimits: LimitsConfig::default(),
         client_name_and_version: Some(concat!("Swift ", env!("CARGO_PKG_VERSION")).into()),
@@ -362,7 +456,9 @@ impl<W: Write + Send + 'static> Engine<W> {
     async fn command(&mut self, c: Cmd, atx: &mpsc::UnboundedSender<Added>) {
         match c {
             Cmd::Start { .. } => {}
-            Cmd::Config { down, up, share } => {
+            Cmd::Config(Config {
+                down, up, share, ..
+            }) => {
                 self.session
                     .ratelimits
                     .set_download_bps(NonZeroU32::new(down));
@@ -370,8 +466,15 @@ impl<W: Write + Send + 'static> Engine<W> {
                 self.share = share;
             }
             Cmd::Add(a) => {
+                if a.check
+                    && let Some(t) = self.list.remove(&a.id)
+                    && let Some(t) = t.task
+                {
+                    t.abort();
+                }
                 let t = self.list.entry(a.id).or_default();
                 t.run = true;
+                t.checked |= a.check;
                 if let Some(h) = &t.handle {
                     if h.is_paused() {
                         let _ = self.session.unpause(h).await;
@@ -382,9 +485,9 @@ impl<W: Write + Send + 'static> Engine<W> {
                     return;
                 }
                 let (session, out, atx) = (self.session.clone(), self.out.clone(), atx.clone());
-                let id = a.id;
+                let (id, dir) = (a.id, self.dir.clone());
                 let task = tokio::spawn(async move {
-                    let r = add(&session, a, &out).await;
+                    let r = add(&session, a, &dir, &out).await;
                     let _ = atx.send((id, r));
                 });
                 t.task = Some(task.abort_handle());
@@ -418,7 +521,10 @@ impl<W: Write + Send + 'static> Engine<W> {
 
     async fn added(&mut self, (id, r): Added) {
         match r {
-            Ok((h, single)) => {
+            Ok(None) => {
+                self.list.remove(&id);
+            }
+            Ok(Some((h, single))) => {
                 let Some(t) = self.list.get_mut(&id) else {
                     let _ = self
                         .session
@@ -471,16 +577,20 @@ impl<W: Write + Send + 'static> Engine<W> {
                 let _ = self.session.pause(h).await;
             }
             if t.run {
+                let peers = s.live.map(|l| l.snapshot.peer_stats);
+                #[allow(clippy::useless_conversion)]
                 self.out.send(&Event::Stat(Stat {
                     id,
                     checking,
                     got: s.progress_bytes,
                     total: s.total_bytes,
                     sent: s.uploaded_bytes,
-                    peers: s.live.map_or(0, |l| {
-                        #[allow(clippy::useless_conversion)]
-                        usize::try_from(l.snapshot.peer_stats.live).unwrap_or(0)
-                    }),
+                    peers: peers
+                        .as_ref()
+                        .map_or(0, |p| usize::try_from(p.live).unwrap_or(0)),
+                    found: peers
+                        .as_ref()
+                        .map_or(0, |p| usize::try_from(p.seen).unwrap_or(0)),
                 }));
             }
             if t.run && !checking && s.finished {
@@ -531,7 +641,7 @@ impl<W: Write + Send + 'static> Engine<W> {
             .delete(TorrentIdOrHash::Id(h.id()), false)
             .await;
         drop(h);
-        let Some(only) = only.filter(|_| t.done && !t.single) else {
+        let Some(only) = only.filter(|_| t.done && !t.single && !t.checked) else {
             return;
         };
         for (n, (name, len)) in files.iter().enumerate() {
@@ -546,8 +656,9 @@ impl<W: Write + Send + 'static> Engine<W> {
 async fn add<W: Write + Send + 'static>(
     session: &Arc<Session>,
     a: Add,
+    dir: &Path,
     out: &Out<W>,
-) -> Result<(Handle, bool), String> {
+) -> Result<Option<(Handle, bool)>, String> {
     // The last session had it already.
     if let Some(hash) = &a.hash {
         let old =
@@ -557,13 +668,13 @@ async fn add<W: Write + Send + 'static>(
                 .with_metadata(|m| m.file_infos.len() == 1)
                 .unwrap_or_default();
             let peers = magnet_peers(&a.src);
-            if peers.is_empty() {
+            if peers.is_empty() && !a.check {
                 if let Some(only) = &a.only {
                     let only = only.iter().copied().collect();
                     let _ = session.update_only_files(&h, &only).await;
                 }
                 // `look` starts it, unless it runs already.
-                return Ok((h, single));
+                return Ok(Some((h, single)));
             }
             // The session doesn't remember who the link named: add it anew,
             // which looks at what's on the disk.
@@ -575,11 +686,15 @@ async fn add<W: Write + Send + 'static>(
             let add = AddTorrent::from_bytes(bytes);
             return begin(session, add, &a, &folder, peers)
                 .await
-                .map(|h| (h, single));
+                .map(|h| Some((h, single)));
         }
     }
     let magnet = magnet_hash(&a.src).is_some();
+    let kept = a.hash.as_ref().map(|h| details_file(dir, h));
     let src = || -> Result<AddTorrent<'static>, String> {
+        if let Some(b) = kept.and_then(|f| std::fs::read(f).ok()) {
+            return Ok(AddTorrent::from_bytes(b));
+        }
         if magnet || crate::downloads::web_link(&a.src).is_some() {
             return Ok(AddTorrent::from_url(a.src.clone()));
         }
@@ -590,9 +705,11 @@ async fn add<W: Write + Send + 'static>(
             .map_err(|e| format!("The torrent file: {e}"))?;
         Ok(AddTorrent::from_bytes(b))
     };
+    let mut peers = magnet_peers(&a.src);
+    peers.extend(&a.peers);
     let list = AddTorrentOptions {
         list_only: true,
-        initial_peers: Some(magnet_peers(&a.src)),
+        initial_peers: Some(peers.clone()),
         ..Default::default()
     };
     let AddTorrentResponse::ListOnly(l) = say!(session.add_torrent(src()?, Some(list)).await)?
@@ -616,8 +733,24 @@ async fn add<W: Write + Send + 'static>(
         .and_then(|n| crate::downloads::safe_name(&n))
         .or_else(|| crate::downloads::safe_name(&files.first()?.0.concat()))
         .unwrap_or_else(|| "Torrent".into());
+    let hash = format!("{:?}", l.info_hash).to_ascii_lowercase();
+    let trackers = librqbit::torrent_from_bytes(&l.torrent_bytes)
+        .map(|t| {
+            t.iter_announce()
+                .map(|a| String::from_utf8_lossy(a.as_ref()).into_owned())
+                .filter(|a| !a.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let kept = details_file(dir, &hash);
+    if !kept.exists() {
+        let _ = std::fs::create_dir_all(dir.join("details"));
+        let _ = std::fs::write(kept, &l.torrent_bytes);
+    }
+    peers.extend(l.seen_peers);
     let folder = match a.folder.clone() {
         Some(f) => f,
+        None if a.hold => PathBuf::new(),
         None => {
             let f = if !single {
                 crate::fs::paths::unique_path(&a.dir, &title)
@@ -636,7 +769,14 @@ async fn add<W: Write + Send + 'static>(
     let name = if single { files[0].0[0].clone() } else { title };
     out.send(&Event::Meta(Meta {
         id: a.id,
-        hash: format!("{:?}", l.info_hash).to_ascii_lowercase(),
+        hash,
+        trackers,
+        held: a.hold,
+        peers: if a.hold {
+            peers.iter().take(200).copied().collect()
+        } else {
+            Vec::new()
+        },
         path: if single {
             folder.join(&name)
         } else {
@@ -649,12 +789,13 @@ async fn add<W: Write + Send + 'static>(
             .map(|(p, len)| (p.join(std::path::MAIN_SEPARATOR_STR), *len))
             .collect(),
     }));
-    let mut peers = magnet_peers(&a.src);
-    peers.extend(l.seen_peers);
+    if a.hold {
+        return Ok(None);
+    }
     let add = AddTorrent::from_bytes(l.torrent_bytes);
     begin(session, add, &a, &folder, peers)
         .await
-        .map(|h| (h, single))
+        .map(|h| Some((h, single)))
 }
 
 async fn begin(
@@ -704,6 +845,15 @@ mod tests {
             assert_eq!(magnet_hash(bad), None, "{bad}");
         }
         assert_eq!(magnet_hash(&format!("{m}\nx")), None);
+        let m = magnet(&h.to_ascii_lowercase(), "é b&c", &["udp://x:1/a?b".into()]);
+        assert_eq!(magnet_hash(&m), Some(h.to_ascii_lowercase()));
+        let get = |k| params(&m[8..], k).next();
+        assert_eq!(get("dn").as_deref(), Some("é b&c"));
+        assert_eq!(get("tr").as_deref(), Some("udp://x:1/a?b"));
+        assert_eq!(
+            tracker_list("udp://a:1/x\n\nfile:///x, https://b/an udp:// é"),
+            ["udp://a:1/x", "https://b/an"]
+        );
     }
 
     #[test]
