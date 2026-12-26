@@ -59,7 +59,8 @@ Check "delete goes to the Recycle Bin" (-not (Test-Path "$d\beta.txt") -and @($r
 Keys "^z" 2500; Check "undo brings it back" ((Test-Path "$d\beta.txt") -and (Get-Content "$d\beta.txt") -eq "b") "$((Get-ChildItem $d).Name)"
 
 Sel "$d\beta.txt"; Keys "+{F10}" 4000; Check "Windows' own menu opens" ([M]::MenuOpen()) "no menu"; Shot "day-menu"
-Keys "{ESC}" 800; Keys "{ESC}" 500; Check "and closes" (-not [M]::MenuOpen()) "still open"
+# A second Esc only while the menu is open: Swift itself would unselect.
+Keys "{ESC}" 800; if ([M]::MenuOpen()) { Keys "{ESC}" 500 }; Check "and closes" (-not [M]::MenuOpen()) "still open"
 $st = Ipc "state"; Check "Swift answers after the menu" ($st -match "beta") "$st"
 Sel "$d\beta.txt"; Keys "%{ENTER}" 3000; Shot "day-properties"; [W]::Dump() | ? { $_ -match "ropert|front" }; Keys "{ESC}"
 
