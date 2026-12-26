@@ -27,7 +27,11 @@ function Go($who, $exe, $mode) {
   $env:UP_DATA = Join-Path $env:RUNNER_TEMP "electrondata-$label"; $env:UP_MODE = $mode; $env:UP_OUT = Join-Path $env:RUNNER_TEMP "up-$label.txt"
   Start-Process $electron "`"$app`""; Start-Sleep 11
   $open = [W]::Tops(); Write-Host "INFO $label open:  $open"; Shot "el-$label-open"
-  if ($mode -match "folder") { Keys "$files\sub"; Keys "{ENTER}"; if (-not (Test-Path $env:UP_OUT)) { Keys "{ENTER}" } }
+  if ($mode -match "folder") {
+    # A folder of its own: Windows remembers the last one, and Enter on the
+    # folder it already shows does nothing.
+    $sub = "$files\sub $label"; New-Item -ItemType Directory -Force $sub | Out-Null; "two" | Set-Content "$sub\two.txt"
+    Keys $sub; Keys "{ENTER}"; if (-not (Test-Path $env:UP_OUT)) { Keys "{ENTER}" } }
   elseif ($mode -ne "restart") { if ($open -match "^FRONT=[^>]*Swift") { Keys "one" } else { Keys "$files\one.txt" }; Keys "{ENTER}" }
   Start-Sleep 3; $script:tops = [W]::Tops()
   $script:got = if (Test-Path $env:UP_OUT) { Get-Content $env:UP_OUT } else { "NO ANSWER" }
@@ -35,11 +39,12 @@ function Go($who, $exe, $mode) {
   Write-Host "INFO $label after: $tops | got $got | events $ev"; Shot "el-$label"
 }
 foreach ($mode in "input", "parent", "loose", "inputfolder", "loosefolder", "restart") {
-  if ($mode -in "loose", "inputfolder", "restart") { Go "none" $null $mode }
   Go "old" "$o\swift.exe" $mode
   Go "new" $swift $mode
   Check "$mode`: the app gets its answer" ($got -match "one.txt|two.txt|sub|restarted") $got
   Check "$mode`: the app is in front, not minimized" ($tops -match "^FRONT=ElectronApp" -and $tops -notmatch "\[min\]") $tops
+  # Without Swift, to compare.
+  if ($mode -in "loose", "inputfolder", "restart") { Go "none" $null $mode }
 }
 Get-Process swift, electron, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 "$script:fail failed"; exit $script:fail
