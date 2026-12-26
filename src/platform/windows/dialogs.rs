@@ -23,9 +23,9 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARA
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BM_CLICK, GW_OWNER, GetDlgItem, GetForegroundWindow, GetWindow, IsWindow, IsWindowVisible,
-    PostMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SendMessageTimeoutW, SetForegroundWindow,
-    ShowWindow, WM_COMMAND, WM_GETTEXT,
+    BM_CLICK, GA_ROOTOWNER, GW_OWNER, GetAncestor, GetDlgItem, GetForegroundWindow, GetWindow,
+    IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
+    SendMessageTimeoutW, SetForegroundWindow, ShowWindow, WM_COMMAND, WM_GETTEXT,
 };
 use windows::core::PCWSTR;
 use winreg::RegKey;
@@ -274,8 +274,9 @@ fn answer(dlg: HWND, files: &[PathBuf]) {
     }
 }
 
-/// Handle one Open dialog: hide it, run Swift's picker, answer.
-fn take_over(dlg: HWND, exe: &Path) {
+/// Handle one Open dialog: hide it, run Swift's picker, answer. `before` was
+/// in front before the dialog.
+fn take_over(dlg: HWND, exe: &Path, before: HWND) {
     // SAFETY: plain window query.
     let owner = unsafe { GetWindow(dlg, GW_OWNER) }.unwrap_or_default();
     let mut title = if owner.is_invalid() {
@@ -294,10 +295,18 @@ fn take_over(dlg: HWND, exe: &Path) {
     } else {
         accept_from_filter(&text_of(types))
     };
+    // Some programs open the dialog without saying which window it belongs
+    // to, or name a hidden one: go back to the one that was in front.
+    // SAFETY: plain window query.
+    let back = if !owner.is_invalid() && unsafe { IsWindowVisible(owner) }.as_bool() {
+        owner
+    } else {
+        before
+    };
     hide(dlg, true);
     let out = std::process::Command::new(exe)
         .args(["--pick-dialog", "--title", &title, "--accept", &accept])
-        .args(["--owner", &(owner.0 as isize).to_string()])
+        .args(["--owner", &(back.0 as isize).to_string()])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output();
@@ -325,7 +334,7 @@ fn take_over(dlg: HWND, exe: &Path) {
     // The program was locked by its dialog until now, so Windows may have
     // put another window in front.
     if !alive(dlg) {
-        super::helpers::to_front(owner.0 as isize);
+        super::helpers::to_front(back.0 as isize);
     }
 }
 
@@ -346,6 +355,7 @@ pub fn run_agent() {
     let watch = super::helpers::Watch::new("--dialog-agent", one);
     let mut seen: HashSet<isize> = HashSet::new();
     let mut last_check = Instant::now();
+    let mut before = HWND::default();
     loop {
         std::thread::sleep(Duration::from_millis(150));
         if last_check.elapsed() > Duration::from_secs(3) {
@@ -357,7 +367,13 @@ pub fn run_agent() {
         }
         // SAFETY: plain window query.
         let fg = unsafe { GetForegroundWindow() };
-        if fg.is_invalid() || seen.contains(&(fg.0 as isize)) || !open_dialog(fg) {
+        if fg.is_invalid() || seen.contains(&(fg.0 as isize)) {
+            continue;
+        }
+        if !open_dialog(fg) {
+            // The program's own window, also when a menu of it is in front.
+            // SAFETY: plain window query.
+            before = unsafe { GetAncestor(fg, GA_ROOTOWNER) };
             continue;
         }
         seen.insert(fg.0 as isize);
@@ -366,7 +382,7 @@ pub fn run_agent() {
         if unsafe { GetAsyncKeyState(VK_SHIFT) } as u16 & 0x8000 != 0 {
             continue;
         }
-        take_over(fg, &current_program(&me));
+        take_over(fg, &current_program(&me), before);
     }
 }
 
