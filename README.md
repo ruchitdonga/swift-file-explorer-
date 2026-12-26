@@ -841,7 +841,7 @@ llvmpipe under Xvfb). How to reproduce them is in [bench/README.md](bench/README
 | Idle RAM, core features (private) | < 40 MB | **37.6 MB** |
 | Idle RAM, everything on (thumbnails, preview, dual pane, 2 tabs, search) | < 60 MB | **43.6 MB** |
 | RAM with the 100k-file folder open | — | 61 MB (includes ~16 MB for the CJK font its names need) |
-| Release binary (Linux x86-64) | < 21 MB (was 15 MB before the Shiftdial merge) | 20.90 MB on Linux at 0.7.0 (with the convert dial: PDF renderer and editor, image codecs, audio, 7z and RAR; cold-path libraries are size-optimised). Windows at 0.11.0, with torrents: 22,098,944 bytes (21.07 MiB) |
+| Release binary (Linux x86-64) | < 21 MB (was 15 MB before the Shiftdial merge) | 20.90 MB on Linux at 0.7.0 (with the convert dial: PDF renderer and editor, image codecs, audio, 7z and RAR; cold-path libraries are size-optimised). Windows at 0.11.1, with torrents: 22,098,944 bytes (21.07 MiB) |
 | List + sort a 100,000-file folder, warm cache | < 300 ms | 187–213 ms (list ~150 ms, sort ~45 ms) |
 | Same, cold cache | — | 626 ms; rows stream in while it reads, so the first screen shows much sooner |
 | First filename search result, 300k-file tree | < 200 ms | 1–1.5 ms (full scan 95–150 ms) |
