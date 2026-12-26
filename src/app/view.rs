@@ -291,7 +291,7 @@ fn header(
                 // A small chevron right beside the column's name.
                 let tw = p
                     .layout_no_wrap(
-                        col_title(col, cx.recycle).to_string(),
+                        col_title(col, cx.recycle).to_uppercase(),
                         font.clone(),
                         text_col,
                     )

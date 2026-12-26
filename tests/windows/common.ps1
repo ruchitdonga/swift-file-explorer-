@@ -24,6 +24,8 @@ public static class W {
   static string T(IntPtr h){var s=new StringBuilder(256);GetWindowText(h,s,256);return s.ToString();}
   public static List<string> Dump(){ var o=new List<string>(); o.Add("front: "+C(GetForegroundWindow())+" '"+T(GetForegroundWindow())+"'");
     EnumWindows((h,l)=>{ if(IsWindowVisible(h)&&T(h)!="") o.Add("  top "+h+" "+C(h)+" '"+T(h)+"'"); if(C(h)=="#32770"){ o.Add("dialog visible="+IsWindowVisible(h)+" '"+T(h)+"'"); EnumChildWindows(h,(c,m)=>{var k=C(c); if(k=="Edit"||k=="Button"||k.StartsWith("ComboBox")) o.Add("    "+k+" id=0x"+GetDlgCtrlID(c).ToString("X")+" '"+T(c)+"'"); return true;},IntPtr.Zero);} return true;},IntPtr.Zero); return o; }
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  public static string Tops(){ var o=new List<string>(); o.Add("FRONT="+T(GetForegroundWindow())); EnumWindows((h,l)=>{ if(IsWindowVisible(h)&&T(h)!=""&&T(h)!="Program Manager"&&T(h)!="Windows Input Experience") o.Add((IsIconic(h)?"[min] ":"")+T(h)); return true;},IntPtr.Zero); return String.Join(" > ",o); }
   public static int CloseDialogs(){ int n=0; EnumWindows((h,l)=>{ if(C(h)=="#32770"&&IsWindowVisible(h)){n++; PostMessage(h,0x111,(IntPtr)2,IntPtr.Zero);} return true;},IntPtr.Zero); return n; }
 }
 "@

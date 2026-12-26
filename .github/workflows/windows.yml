@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [helpers, everyday]
+        script: [helpers, everyday, front]
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

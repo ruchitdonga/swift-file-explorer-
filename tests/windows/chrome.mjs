@@ -3,10 +3,12 @@ import { spawn } from "node:child_process";
 import { writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const out = process.argv[2];
+// Usage: chrome.mjs <out> [hold] [folder]; hold: stay open 8 s afterwards.
+const out = process.argv[2], hold = process.argv.includes("hold");
+const folder = process.argv.includes("folder") ? "webkitdirectory" : "";
 const dir = mkdtempSync(join(tmpdir(), "chr"));
 const page = join(dir, "up.html");
-writeFileSync(page, `<title>Upload</title><input id=f type=file multiple style="position:fixed;left:20px;top:20px;width:300px;height:60px">`);
+writeFileSync(page, `<title>Upload</title><input id=f type=file multiple ${folder} style="position:fixed;left:20px;top:20px;width:300px;height:60px">`);
 const chrome = spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",
   [`--user-data-dir=${dir}`, "--remote-debugging-port=9333", "--no-first-run", "--no-default-browser-check", "file:///" + page.replaceAll("\\", "/")]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,10 +27,11 @@ await call("Page.bringToFront");
 for (const type of ["mousePressed", "mouseReleased"])
   await call("Input.dispatchMouseEvent", { type, x: 60, y: 45, button: "left", clickCount: 1 });
 let names = "";
-for (let i = 0; i < 40 && !names; i++) {
+for (let i = 0; i < (hold ? 80 : 40) && !names; i++) {
   await sleep(500);
   const r = await call("Runtime.evaluate", { expression: "[...document.getElementById('f').files].map(f=>f.name+':'+f.size).join('|')" });
   names = r?.result?.value ?? "";
 }
 writeFileSync(out, names || "NOTHING");
+if (hold) await sleep(8000);
 chrome.kill(); process.exit(0);
