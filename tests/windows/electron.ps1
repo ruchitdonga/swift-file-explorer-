@@ -13,7 +13,6 @@ $cfg = Join-Path $env:RUNNER_TEMP "swiftcfg"; New-Item -ItemType Directory -Forc
 [IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`nlast_folder = '$files'`n")
 $o = "$bin\old"; New-Item -ItemType Directory -Force $o | Out-Null; Copy-Item "$bin\*.dll" $o
 Invoke-WebRequest "https://github.com/ruchitdonga/swift-file-explorer-/releases/download/v0.10.1/swift-windows-x86_64.exe" -OutFile "$o\swift.exe" -UseBasicParsing
-$env:UP_DATA = Join-Path $env:RUNNER_TEMP "electrondata"
 function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep 1 }
 function Go($who, $exe, $mode) {
   Get-Process swift, electron, notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
@@ -24,7 +23,8 @@ function Go($who, $exe, $mode) {
     Start-Process $exe "`"$files`""; Start-Sleep 4
   }
   Start-Process notepad; Start-Sleep 2
-  $env:UP_MODE = $mode; $env:UP_OUT = Join-Path $env:RUNNER_TEMP "up-$label.txt"
+  # A new profile each time: the app remembers the last folder.
+  $env:UP_DATA = Join-Path $env:RUNNER_TEMP "electrondata-$label"; $env:UP_MODE = $mode; $env:UP_OUT = Join-Path $env:RUNNER_TEMP "up-$label.txt"
   Start-Process $electron "`"$app`""; Start-Sleep 11
   $open = [W]::Tops(); Write-Host "INFO $label open:  $open"; Shot "el-$label-open"
   if ($mode -match "folder") { Keys "$files\sub"; Keys "{ENTER}"; if (-not (Test-Path $env:UP_OUT)) { Keys "{ENTER}" } }
@@ -35,7 +35,7 @@ function Go($who, $exe, $mode) {
   Write-Host "INFO $label after: $tops | got $got | events $ev"; Shot "el-$label"
 }
 foreach ($mode in "input", "parent", "loose", "inputfolder", "loosefolder", "restart") {
-  if ($mode -in "loose", "restart") { Go "none" $null $mode }
+  if ($mode -in "loose", "inputfolder", "restart") { Go "none" $null $mode }
   Go "old" "$o\swift.exe" $mode
   Go "new" $swift $mode
   Check "$mode`: the app gets its answer" ($got -match "one.txt|two.txt|sub|restarted") $got
