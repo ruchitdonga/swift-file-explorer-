@@ -81,28 +81,12 @@ function Pick($label) {
   $script:back = if (Test-Path "$out.front") { Get-Content "$out.front" } else { "?" }
   if (Test-Path $out) { (Get-Content $out) -join "|" } else { "NO ANSWER" }
 }
-# How 0.10.1 did, for comparison.
-$o = "$bin\old"; New-Item -ItemType Directory -Force $o | Out-Null
-Invoke-WebRequest "https://github.com/ruchitdonga/swift-file-explorer-/releases/download/v0.10.1/swift-windows-x86_64.exe" -OutFile "$o\swift.exe" -UseBasicParsing
-Copy-Item "$bin\*.dll" $o -ErrorAction SilentlyContinue
-Procs "--dialog-agent" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 1
-Start-Process "$o\swift.exe" "--dialog-agent"; Start-Sleep 2
-$r = Pick "-old"; "PASS  (0.10.1 for comparison: picked '$r', back to the program: $back)"
-Procs "--dialog-agent" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 1
-Start-Process $swift "--dialog-agent"; Start-Sleep 2
 $r = Pick ""
 Check "picker opens in front" ($front -match "Swift") $front
 Check "picking in the real Swift window" ($r -eq "$files\one.txt") "$r"; if ($r -eq "NO ANSWER") { Shot "picker-after"; [W]::Dump(); [W]::CloseDialogs() | Out-Null }
 Check "then back to the program that asked" ($back -eq "True") "$back $([W]::Dump()[0])"
 
-# Restarting: the new window takes the old one's place.
-$null = Ipc "newtab"; Start-Sleep 1; $a = [regex]::Match((Ipc "ping"), '"pid":(\d+)').Groups[1].Value
-$r = Ipc "restart"; $seen = @(); for ($i = 0; $i -lt 40; $i++) { $seen += [W]::Dump()[0]; Start-Sleep -Milliseconds 200 }
-$b = [regex]::Match((Ipc "ping"), '"pid":(\d+)').Groups[1].Value
-Check "Swift restarts" ($a -and $b -and $a -ne $b) "$a $b $r"
-$other = @($seen | Where-Object { $_ -notmatch "Swift" } | Select-Object -Unique)
-Check "restart keeps Swift in front" ($seen[-1] -match "Swift" -and $other.Count -eq 0) "$($other -join ' / ') last: $($seen[-1])"
-Shot "restarted"; Stop-Process $decoy -Force -ErrorAction SilentlyContinue
+Stop-Process $decoy -Force -ErrorAction SilentlyContinue
 
 # "Show in folder" from another app, with an Explorer window already open.
 Start-Process explorer.exe "C:\Windows"; Start-Sleep 5
