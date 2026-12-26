@@ -7,7 +7,7 @@ $files = Join-Path $env:RUNNER_TEMP "pick files"; New-Item -ItemType Directory -
 $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 if (-not (Test-Path $run)) { New-Item -Force $run | Out-Null }
 $cfg = Join-Path $env:RUNNER_TEMP "swiftcfg"; New-Item -ItemType Directory -Force $cfg | Out-Null; $env:SWIFT_CONFIG_DIR = $cfg
-[IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`nlast_folder = `"$($files.Replace('\', '/'))`"`n")
+[IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`nlast_folder = '$files'`n")
 $o = "$bin\old"; New-Item -ItemType Directory -Force $o | Out-Null; Copy-Item "$bin\*.dll" $o
 Invoke-WebRequest "https://github.com/ruchitdonga/swift-file-explorer-/releases/download/v0.10.1/swift-windows-x86_64.exe" -OutFile "$o\swift.exe" -UseBasicParsing
 function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep 1 }
@@ -40,7 +40,8 @@ foreach ($exe in @($swift)) {
   Get-Process swift, chrome, node -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
   Start-Process $exe "`"$files`""; Start-Sleep 6; $null = Ipc "newtab"; Start-Sleep 1
   Write-Host "INFO before restart: $([W]::Tops())"; $null = Ipc "restart"; $bad = ""; $last = ""
-  foreach ($i in 1..60) { Start-Sleep -Milliseconds 100; $t = [W]::Tops(); if ($t -ne $last) { Write-Host "INFO restart $($i * 100) ms: $t"; $last = $t }; if ($t -notmatch "^FRONT=[^>]*Swift") { $bad = $t } }
+  # Nothing at all is in front for a moment while Windows hands over.
+  foreach ($i in 1..60) { Start-Sleep -Milliseconds 100; $t = [W]::Tops(); if ($t -ne $last) { Write-Host "INFO restart $($i * 100) ms: $t"; $last = $t }; if ($t -notmatch "^FRONT=( >|[^>]*Swift)") { $bad = $t } }
   Write-Host "INFO after restart: $t"; Check "Swift stays in front while it restarts" (-not $bad) $bad
 }
 Get-Process swift, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
