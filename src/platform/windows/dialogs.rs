@@ -297,6 +297,7 @@ fn take_over(dlg: HWND, exe: &Path) {
     hide(dlg, true);
     let out = std::process::Command::new(exe)
         .args(["--pick-dialog", "--title", &title, "--accept", &accept])
+        .args(["--owner", &(owner.0 as isize).to_string()])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output();
@@ -319,6 +320,11 @@ fn take_over(dlg: HWND, exe: &Path) {
         }
     } else {
         answer(dlg, &files);
+    }
+    // The program was locked by its dialog until now, so Windows may have
+    // put another window in front.
+    if !alive(dlg) {
+        super::helpers::to_front(owner.0 as isize);
     }
 }
 

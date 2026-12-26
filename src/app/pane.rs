@@ -383,19 +383,8 @@ impl Pane {
             return;
         }
         if let Some(p) = self.loc.path() {
-            match settings.folder_view(p).filter(|_| settings.per_folder_view) {
-                Some(v) => {
-                    self.view = v.view;
-                    self.sort = v.sort;
-                    self.group = v.group;
-                }
-                None => {
-                    // Shared view: the same layout everywhere.
-                    self.view = settings.default_view;
-                    self.sort = settings.default_sort;
-                    self.group = settings.default_group;
-                }
-            }
+            (self.view, self.sort, self.group) =
+                settings.view_of(p, crate::platform::downloads_folder());
         } else {
             // Recycle Bin, tags, duplicates…: don't inherit the last
             // place's view (e.g. Gallery's grid grouped by month).

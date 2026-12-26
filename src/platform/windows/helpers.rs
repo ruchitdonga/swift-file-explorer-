@@ -18,7 +18,8 @@ use windows::Win32::System::Threading::{
     OpenMutexW, OpenProcess, PROCESS_TERMINATE, SYNCHRONIZATION_SYNCHRONIZE, TerminateProcess,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
 };
 use windows::core::{BOOL, PCWSTR};
 use winreg::RegKey;
@@ -90,11 +91,66 @@ pub fn start_missing() {
     }
 }
 
+/// The window in front now.
+pub fn front_window() -> isize {
+    // SAFETY: plain window query.
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// Put another program's window in front. Windows allows it when we are in
+/// front ourselves, or the one that was gave it away (`give_back`).
+pub fn to_front(h: isize) {
+    let h = HWND(h as *mut _);
+    // SAFETY: plain window calls, harmless on a window that is gone.
+    unsafe {
+        if h.is_invalid() || !IsWindowVisible(h).as_bool() || GetForegroundWindow() == h {
+            return;
+        }
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
+    }
+}
+
+/// Swift's picker closes: go back to the program that asked. A program with
+/// an open dialog is locked, and Windows skips it when it looks for the next
+/// window, so both would seem to have been minimized.
+pub fn give_back(owner: isize) {
+    to_front(owner);
+    // The dialog helper does it once more when the dialog is closed.
+    // SAFETY: no pointers involved.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+/// Wait (a few seconds at most) for a new process's window, and put it in
+/// front.
+pub fn front_when_open(pid: u32) {
+    // SAFETY: no pointers involved.
+    unsafe {
+        let _ = AllowSetForegroundWindow(pid);
+    }
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_secs(8) {
+        if let Some(h) = window_of(pid) {
+            to_front(h);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+}
+
 /// Does the process show any window? (Swift itself does, a helper doesn't.)
 fn has_window(pid: u32) -> bool {
+    window_of(pid).is_some()
+}
+
+fn window_of(pid: u32) -> Option<isize> {
     struct Find {
         pid: u32,
-        found: bool,
+        found: Option<isize>,
     }
     unsafe extern "system" fn visit(h: HWND, lp: LPARAM) -> BOOL {
         // SAFETY: lp points to the Find below, alive for the enumeration.
@@ -104,13 +160,13 @@ fn has_window(pid: u32) -> bool {
         unsafe {
             GetWindowThreadProcessId(h, Some(&mut pid));
             if pid == f.pid && IsWindowVisible(h).as_bool() {
-                f.found = true;
+                f.found = Some(h.0 as isize);
                 return BOOL(0);
             }
         }
         BOOL(1)
     }
-    let mut f = Find { pid, found: false };
+    let mut f = Find { pid, found: None };
     // SAFETY: the callback only touches `f`, which outlives the call.
     unsafe {
         let _ = EnumWindows(Some(visit), LPARAM(&mut f as *mut Find as isize));

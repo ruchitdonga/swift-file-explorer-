@@ -814,7 +814,6 @@ impl App {
         self.ops_overlays(ctx);
     }
 
-    /// Remember the focused pane's view settings for its folder.
     /// A view, sort or grouping changed in the focused pane. Shared views
     /// (default): make it the view of every folder, open panes included.
     /// Per-folder views: remember it for this folder only.
@@ -825,7 +824,8 @@ impl App {
             (path.to_path_buf(), p.view, p.sort, p.group)
         };
         self.settings_dirty = true;
-        if self.settings.per_folder_view {
+        let downloads = platform::downloads_folder();
+        if self.settings.has_own_view(&path, downloads) {
             self.settings.remember_folder_view(&path, view, sort, group);
             return;
         }
@@ -835,7 +835,10 @@ impl App {
         let out = self.out.clone();
         for t in &mut self.tabs {
             for p in &mut t.panes {
-                if p.path().is_none() || p.search.is_some() {
+                let shared = p
+                    .path()
+                    .is_some_and(|f| !self.settings.has_own_view(f, downloads));
+                if !shared || p.search.is_some() {
                     continue;
                 }
                 let resort = p.sort != sort;
@@ -1049,6 +1052,20 @@ impl App {
     fn restart_into(&mut self, exe: &Path) {
         self.save_settings(true);
         match std::process::Command::new(exe).spawn() {
+            // Stay until the new window is there and in front. Otherwise
+            // Windows puts some other window there in the meantime.
+            #[cfg(windows)]
+            Ok(c) => {
+                let ctx = self.ctx.clone();
+                let _ = std::thread::Builder::new()
+                    .name("restart".into())
+                    .spawn(move || {
+                        platform::windows::helpers::front_when_open(c.id());
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ctx.request_repaint();
+                    });
+            }
+            #[cfg(not(windows))]
             Ok(_) => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Err(e) => self.toast(
                 ToastKind::Error,
@@ -1134,6 +1151,13 @@ impl App {
                     self.toast(ToastKind::Info, "Downloading with Swift");
                 }
                 let _ = tx.send(r);
+            }
+            Request::Restart(tx) => {
+                let busy = !self.ops.running.is_empty() || self.converting();
+                if !busy && let Ok(exe) = std::env::current_exe() {
+                    self.restart_into(&exe);
+                }
+                let _ = tx.send(!busy);
             }
             Request::Quit(tx) => {
                 // Never cut a copy or conversion short.
@@ -2146,7 +2170,12 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Nothing below may be seen as a frozen window.
         #[cfg(windows)]
-        platform::windows::shell::hide(self.hwnd);
+        {
+            if let Some(p) = &self.opts.pick {
+                platform::windows::helpers::give_back(p.owner);
+            }
+            platform::windows::shell::hide(self.hwnd);
+        }
         crate::ipc::set_closing();
         if !self.opts.bench_startup {
             self.save_settings(true);

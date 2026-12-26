@@ -40,6 +40,9 @@ pub struct PickRequest {
     /// For another app's Open dialog (`site` is then the app's name):
     /// "Open" wording, no size limit, files from one folder.
     pub for_app: bool,
+    /// Windows: the asking program's window, to go back to.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub owner: isize,
 }
 
 impl PickRequest {
@@ -59,6 +62,7 @@ impl PickRequest {
             site: val("--title"),
             result: Arc::new(Mutex::new(None)),
             for_app: true,
+            owner: val("--owner").parse().unwrap_or(0),
         }
     }
 
@@ -381,6 +385,10 @@ pub fn parse_request(msg: &str) -> Option<PickRequest> {
         site: json_str(msg, "site").unwrap_or_default(),
         result: Arc::new(Mutex::new(None)),
         for_app: false,
+        #[cfg(windows)]
+        owner: crate::platform::windows::helpers::front_window(),
+        #[cfg(not(windows))]
+        owner: 0,
     })
 }
 

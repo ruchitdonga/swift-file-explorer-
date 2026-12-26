@@ -2,7 +2,7 @@
 //! Loaded once at startup; saved from a worker thread.
 
 use crate::fs::search::{DateFilter, KindFilter};
-use crate::model::{GroupBy, SortSpec};
+use crate::model::{GroupBy, SortKey, SortSpec};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -490,6 +490,32 @@ impl Settings {
         toml::to_string(self).unwrap_or_default()
     }
 
+    /// The view of a folder. One view for all, unless each keeps its own;
+    /// the Downloads folder always does, and starts with the newest first.
+    pub fn view_of(&self, path: &Path, downloads: Option<&Path>) -> (ViewMode, SortSpec, GroupBy) {
+        let is_downloads = downloads.is_some_and(|d| folder_key(d) == folder_key(path));
+        let own = self
+            .folder_view(path)
+            .filter(|_| is_downloads || self.per_folder_view);
+        match own {
+            Some(v) => (v.view, v.sort, v.group),
+            None if is_downloads => (
+                ViewMode::Details,
+                SortSpec {
+                    key: SortKey::Modified,
+                    ascending: false,
+                },
+                GroupBy::Modified,
+            ),
+            None => (self.default_view, self.default_sort, self.default_group),
+        }
+    }
+
+    /// Does this folder keep its own view?
+    pub fn has_own_view(&self, path: &Path, downloads: Option<&Path>) -> bool {
+        self.per_folder_view || downloads.is_some_and(|d| folder_key(d) == folder_key(path))
+    }
+
     /// Remembered view for a folder, if any.
     pub fn folder_view(&self, path: &Path) -> Option<&FolderView> {
         let key = folder_key(path);
@@ -569,6 +595,27 @@ mod tests {
         let partial: Settings = toml::from_str("show_hidden = true").unwrap();
         assert!(partial.show_hidden);
         assert_eq!(partial.columns, default_columns());
+    }
+
+    #[test]
+    fn downloads_keeps_its_own_view() {
+        let mut s = Settings::default();
+        let (d, other) = (Path::new("/home/x/Downloads"), Path::new("/home/x/Music"));
+        let (_, sort, group) = s.view_of(d, Some(d));
+        assert_eq!(
+            (sort.key, sort.ascending, group),
+            (SortKey::Modified, false, GroupBy::Modified)
+        );
+        // Another view everywhere else doesn't touch it…
+        s.default_view = ViewMode::Grid;
+        assert_eq!(s.view_of(other, Some(d)).0, ViewMode::Grid);
+        assert_eq!(s.view_of(d, Some(d)).0, ViewMode::Details);
+        assert!(s.has_own_view(d, Some(d)) && !s.has_own_view(other, Some(d)));
+        // …and its own change is remembered.
+        s.remember_folder_view(d, ViewMode::List, SortSpec::default(), GroupBy::None);
+        let own = s.view_of(d, Some(d));
+        assert_eq!(own, (ViewMode::List, SortSpec::default(), GroupBy::None));
+        assert_eq!(s.view_of(other, Some(d)).0, ViewMode::Grid);
     }
 
     #[test]

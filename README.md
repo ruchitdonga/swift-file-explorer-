@@ -108,8 +108,8 @@ cargo test
 - Details, List and Grid views. Columns can be resized and chosen: Name, Date
   modified, Type, Size, Date created, Dimensions, Length, Authors, Tags, Date
   taken. Sort by any column with a natural order (file2 before file10),
-  folders first. Group by type, date or size. Every folder remembers its own
-  view.
+  folders first. Group by type, date or size. Folders share one
+  view or each remember their own.
 - Virtualized lists: a 100,000-file folder scrolls as smoothly as a small one.
 - Sidebar with Home, Gallery, Quick access (pin any folder), user folders,
   drives with capacity bars, network and cloud drives, and the Recycle Bin.
@@ -351,7 +351,8 @@ cargo test
   turn this on, even when Hidden items is on.
 - **One view everywhere**: changing the layout, sort or grouping applies
   to every folder (turn on View › Remember view per folder for Explorer's
-  per-folder behaviour).
+  per-folder behaviour). Only the Downloads folder always keeps its own view,
+  and starts with the newest files first, grouped by date.
 - **Drag and drop, like File Explorer**: the icon or name drags a file, a
   selected item drags from anywhere, and blank space (also on a row, next
   to the name or in the other columns) draws a selection box. Ctrl flips

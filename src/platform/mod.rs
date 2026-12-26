@@ -176,6 +176,12 @@ pub fn user_folders() -> UserFolders {
     }
 }
 
+/// The user's Downloads folder (looked up once).
+pub fn downloads_folder() -> Option<&'static Path> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| user_folders().downloads).as_deref()
+}
+
 /// Find an executable on PATH (plus extra well-known directories).
 pub fn which(name: &str, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) {

@@ -45,6 +45,8 @@ pub enum Request {
     Download(String, crossbeam_channel::Sender<Result<(), String>>),
     /// Close if idle; answers whether Swift is closing.
     Quit(crossbeam_channel::Sender<bool>),
+    /// The same, and start again (as after an update).
+    Restart(crossbeam_channel::Sender<bool>),
 }
 
 /// Snapshot of the active pane for `state`.
@@ -173,9 +175,14 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
                 Err(_) => error("Swift did not answer in time"),
             }
         }
-        "quit" => {
+        "quit" | "restart" => {
             let (tx, rx) = crossbeam_channel::bounded(1);
-            if !send(Request::Quit(tx)) {
+            let r = if cmd == "quit" {
+                Request::Quit(tx)
+            } else {
+                Request::Restart(tx)
+            };
+            if !send(r) {
                 return "{\"ok\":true}".into(); // already closing
             }
             match rx.recv_timeout(Duration::from_secs(3)) {
@@ -185,7 +192,7 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
             }
         }
         _ => error(
-            "unknown command (try ping, state, open <path>, newtab <path>, download <link>, quit)",
+            "unknown command (try ping, state, open <path>, newtab <path>, download <link>, restart, quit)",
         ),
     }
 }
@@ -440,7 +447,7 @@ mod tests {
                 Request::Download(url, tx) => {
                     let _ = tx.send(url.contains("ok").then_some(()).ok_or("no".into()));
                 }
-                Request::Quit(tx) => {
+                Request::Quit(tx) | Request::Restart(tx) => {
                     let _ = tx.send(true);
                 }
             }

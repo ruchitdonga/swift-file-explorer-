@@ -132,7 +132,7 @@ impl App {
         ui.separator();
         if ui
             .checkbox(&mut self.settings.per_folder_view, "Remember view per folder")
-            .on_hover_text("Off: one layout, sort and grouping for every folder (change it once, it applies everywhere).\nOn: each folder keeps its own, like Explorer.")
+            .on_hover_text("Off: one layout, sort and grouping for every folder (change it once, it applies everywhere). Only Downloads always keeps its own.\nOn: each folder keeps its own, like Explorer.")
             .changed()
         {
             self.settings_dirty = true;
