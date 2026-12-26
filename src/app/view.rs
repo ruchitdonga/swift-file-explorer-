@@ -157,9 +157,17 @@ fn effective_columns(cx: &ViewCtx) -> Vec<ColumnSpec> {
     cols
 }
 
-/// Column x-ranges: Name stretches to fill the remaining width. In a
-/// narrow pane the columns shrink instead of running off the edge.
+/// Empty space kept to the right of the rows, as in File Explorer: a click
+/// there clears the selection and a drag starts a selection box.
+fn blank_strip(width: f32) -> f32 {
+    (width * 0.05).clamp(24.0, 48.0)
+}
+
+/// Column x-ranges. The columns keep their own width and leave the rest of
+/// the pane empty; Name, until it is resized, takes up to 560. In a narrow
+/// pane the columns shrink instead of running off the edge.
 fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f32, f32)> {
+    let width = width - blank_strip(width);
     let least = |c: Column| match c {
         Column::Size => 80.0,
         Column::Name => 110.0,
@@ -190,8 +198,10 @@ fn layout_columns(cols: &[ColumnSpec], left: f32, width: f32) -> Vec<(Column, f3
     let name = cols.iter().position(|c| c.col == Column::Name);
     let total: f32 = ws.iter().sum();
     if total <= room {
-        if let Some(n) = name {
-            ws[n] += room - total;
+        if let Some(n) = name
+            && cols[n].width == Column::Name.default_width()
+        {
+            ws[n] = (ws[n] + room - total).min(560.0_f32.max(ws[n]));
         }
     } else {
         // Take the missing width from Name and Folder first, then from
@@ -333,7 +343,8 @@ fn header(
             if hresp.dragged()
                 && let Some(spec) = cx.columns.iter_mut().find(|c| c.col == col)
             {
-                spec.width = (spec.width + hresp.drag_delta().x).clamp(40.0, 1200.0);
+                // From the width on screen, which can differ from the saved one.
+                spec.width = (x1 - x0 + hresp.drag_delta().x).clamp(40.0, 1200.0);
             }
         }
         cresp.context_menu(|ui| column_menu(ui, cx));
@@ -668,7 +679,8 @@ fn details(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Act
 
 fn list(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
     let full = ui.available_rect_before_wrap();
-    let cols = vec![(Column::Name, full.left(), full.right())];
+    let w = (full.width() - blank_strip(full.width())).min(720.0);
+    let cols = vec![(Column::Name, full.left(), full.left() + w)];
     row_body(
         ui,
         pane,
@@ -685,7 +697,8 @@ fn list(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
 /// "type · size", and the date on the right.
 fn content(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action>) {
     let full = ui.available_rect_before_wrap();
-    let cols = vec![(Column::Name, full.left(), full.right())];
+    let w = full.width() - blank_strip(full.width());
+    let cols = vec![(Column::Name, full.left(), full.left() + w)];
     row_body(ui, pane, cx, actions, &cols, 54.0, true, true);
 }
 
@@ -753,6 +766,8 @@ fn row_body(
     // Extra empty rows at the end so there is always room to start an
     // area select below the last item.
     let n_rows = pane.rows.len();
+    // Rows end where their columns end; group headings go all the way.
+    let rows_right = cols.last().map_or(body.right(), |c| c.2 + 4.0);
     let out = sa.show_rows(ui, row_h, n_rows + 3, |ui, range| {
         let range = range.start.min(n_rows)..range.end.min(n_rows);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -761,8 +776,11 @@ fn row_body(
         let first_row = range.start;
         let since = pane.shown_at.elapsed().as_secs_f32();
         for row in range {
-            let (rect, resp) =
-                ui.allocate_exact_size(vec2(body.width(), row_h), Sense::click_and_drag());
+            let w = match pane.rows[row] {
+                Row::Header(_) => body.width(),
+                Row::Item(_) => (rows_right - body.left()).min(body.width()),
+            };
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click_and_drag());
             let mut p = ui.painter_at(rect.intersect(body));
             // Entrance after opening a folder: fade + small rise, staggered.
             let (op, dy) = super::fx::row_entrance(ui.ctx(), since, row - first_row);
@@ -998,6 +1016,9 @@ fn row_body(
     pane.vs.view_h = out.inner_rect.height();
     let n = pane.rows.len();
     if let Some(r) = update_band(ui, pane, &|cr: Rect| {
+        if cr.left() > rows_right {
+            return Vec::new(); // only the empty space beside the rows
+        }
         let a = (cr.top() / row_h).floor().max(0.0) as usize;
         let b = (cr.bottom() / row_h).floor().max(0.0) as usize;
         (a..=b).filter(|&r| r < n).collect()
@@ -1588,5 +1609,22 @@ mod tests {
         );
         assert!(!drags_item(false, false, false), "blank space draws a box");
         assert!(drags_item(true, false, false), "whole-row setting");
+    }
+
+    #[test]
+    fn details_leave_empty_space_beside_the_rows() {
+        let cols = crate::settings::default_columns();
+        for w in [200.0, 420.0, 800.0, 1800.0] {
+            let end = layout_columns(&cols, 0.0, w).last().unwrap().2;
+            assert!(end <= w - 24.0, "{w}: rows end at {end}");
+        }
+        let name = |c: &[ColumnSpec], w| {
+            let l = layout_columns(c, 0.0, w);
+            l.iter().find(|c| c.0 == Column::Name).map(|c| c.2 - c.1)
+        };
+        assert_eq!(name(&cols, 1800.0), Some(560.0), "wide, but not all of it");
+        let mut mine = cols.clone();
+        mine[0].width = 380.0;
+        assert_eq!(name(&mine, 1800.0), Some(380.0), "a chosen width stays");
     }
 }
