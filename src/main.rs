@@ -7,6 +7,7 @@ mod audio;
 mod convert;
 mod diff;
 mod dirsize;
+mod downloads;
 mod fs;
 mod gdrive;
 mod hash;
@@ -134,7 +135,10 @@ fn main() {
     }
     // Started by the browser as the "Swift file picker" host.
     if picker::is_host_launch(&args) {
-        if let Some(req) = picker::read_request() {
+        let msg = picker::read_host_message().unwrap_or_default();
+        if let Some(f) = picker::parse_fetch(&msg) {
+            picker::answer_fetch(&f, &settings::Settings::load());
+        } else if let Some(req) = picker::parse_request(&msg) {
             picker::exit_when_browser_leaves();
             let settings = settings::Settings::load();
             let start = settings.last_folder.clone().filter(|p| p.is_dir());

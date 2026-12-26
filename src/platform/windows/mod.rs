@@ -200,6 +200,37 @@ pub fn end_with_us(child: &std::process::Child) {
     }
 }
 
+/// Holes in the file take no time to write (best effort): a download fills
+/// it from several places at once.
+pub fn make_sparse(f: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+    let mut n = 0u32;
+    // SAFETY: our open file; this control code takes no buffers.
+    unsafe {
+        let _ = DeviceIoControl(
+            HANDLE(f.as_raw_handle()),
+            FSCTL_SET_SPARSE,
+            None,
+            0,
+            None,
+            0,
+            Some(&mut n),
+            None,
+        );
+    }
+}
+
+/// Mark a finished download as coming from the internet, as browsers do, so
+/// Windows warns before running it.
+pub fn mark_from_internet(file: &Path) {
+    let mut s = file.as_os_str().to_owned();
+    s.push(":Zone.Identifier");
+    let _ = std::fs::write(s, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
 /// Drive types without a Recycle Bin: removable, network, CD.
 pub fn no_recycle_bin(root: &Path) -> bool {
     let w = wide(root);

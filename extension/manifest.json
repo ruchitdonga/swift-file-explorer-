@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Swift file picker",
-  "version": "1.0.0",
-  "description": "Upload buttons open Swift instead of the system file dialog. Shift+click an upload button for the usual dialog.",
+  "version": "1.1.0",
+  "description": "Upload buttons open Swift instead of the system file dialog. Shift+click an upload button for the usual dialog. Can also pass downloads to Swift.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqwHkBEWErbs0sYIPhbOodhxcWzaMKodES0unUxZY0gcUeQNX95x3fcYzgdQOwjqC74crtXXBv1Ka24JSyhVqoCX2qqfa9jxRL6B2haki2Bkv8uwswtki9vzeN8PxU29/yskL/3qbqDQ4JrZeyKV1IFSD3/y+5yRi6bsfprSTCNjMjg4Q6GUXA/aFgYbbcB49ewbNTsHMoJ1ZlvzPmxJJCqBT2kNgPgT/dIPVOHc08S8aCLBPLNUD8vwXJ7xU2SIEFxw8ZtXxf2Wu9kTwIAK7Z/UxFPMEvMobZAs3gUSIk4/A3Igi0tUSknEH/jtbfcOKcrEmQWl6JIH8tJ/C/SEp6QIDAQAB",
-  "permissions": ["nativeMessaging"],
+  "permissions": ["nativeMessaging", "downloads", "contextMenus"],
   "background": {
     "service_worker": "background.js",
     "scripts": ["background.js"]

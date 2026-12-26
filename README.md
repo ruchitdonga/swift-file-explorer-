@@ -409,7 +409,8 @@ cargo test
   do ("Convert to JPG"), and a hint under the ring lists the keys. The
   format the files already have isn't offered.
 - **Settings** (gear button): pages on the left (General, Appearance, Files &
-  folders, Dual pane, Keyboard, Integration, Browser uploads, Cloud drives),
+  folders, Dual pane, Keyboard, Integration, Browser uploads, Downloads,
+  Cloud drives),
   each setting on one row with a short explanation and a switch or choice.
 - **Address bar**: click it to type a path, web address or command; right-click
   it for Copy address and Edit address (right-click one folder in the path to
@@ -422,6 +423,10 @@ cargo test
   open Swift instead of the system file dialog. Pick files, click Upload,
   and the page gets them as if chosen in the dialog. Shift+click an upload
   button for the usual dialog. See [Browser uploads](#browser-uploads).
+- **Download manager** (Settings › Downloads, off by default): paste links and
+  Swift gets each file over several connections, with pause, resume (also
+  after a restart) and a speed limit. It can take over big downloads from
+  the browser. See [Download manager](#download-manager).
 - **Swift for Open dialogs in other apps** (Windows, Settings ›
   Integration, off by default): when any app shows Windows' Open dialog to
   attach or upload a file (Claude, Chrome, WhatsApp, Discord, Office…), Swift's
@@ -682,7 +687,7 @@ so no hooks and nothing is injected into the browser.
   - The browser starts `swift` for each pick, and Swift quits when you're
     done or the tab closes. Swift sends the files to the browser in pieces
     of 512 KB. They go only to that tab: the extension stores nothing and
-    makes no network requests.
+    sends nothing to the internet.
 - **Speed:** Swift itself encodes 100 MB in about 0.1 s. The handoff is
   limited by the browser's message channel: 100 MB took about 2 s in a
   test (a slow 4-core cloud machine; a desktop PC is likely faster). Photos
@@ -707,6 +712,35 @@ so no hooks and nothing is injected into the browser.
 | Windows: `HKCU\Software\Mozilla\NativeMessagingHosts\com.swift.picker` | same, Firefox's file |
 | Linux: `~/.config/<browser>/NativeMessagingHosts/com.swift.picker.json` | for each installed Chrome, Chromium, Edge, Brave, Vivaldi |
 | Linux: `~/.mozilla/native-messaging-hosts/com.swift.picker.json` | Firefox |
+
+### Download manager
+
+Off until you switch it on (Settings › Downloads, or … › Download manager).
+Then it's in the sidebar. Paste links into its box, or press Ctrl+V on the
+page; several links at once work too.
+
+- **Several connections:** 8 per file (1 to 16). When one part is done, its
+  connection takes over half of the biggest part that's left. Sites that
+  allow fewer connections get fewer.
+- **Pause and resume** work when the site can send parts of a file (most
+  can), also after closing Swift. If the file changed on the site meanwhile,
+  Swift says so and starts over instead of mixing two versions.
+- An unfinished file is called `name.swiftpart`. Removing an unfinished
+  download deletes that file; finished files are never touched.
+- On Windows a finished file is marked as coming from the internet, as
+  browsers do, so Windows still warns about unknown programs.
+- **From the browser:** switch on "Take over downloads from the browser" and
+  load the extension from [Browser uploads](#browser-uploads) (if you had it
+  before version 0.11: "Set up again", then its reload button). Swift takes
+  files over 1 MB, but only if it can get the same file itself. Downloads
+  that need you to be signed in, small files and private windows stay in the
+  browser. The extension passes on the link and the size, never cookies. A
+  link's right-click menu also gets "Download with Swift".
+- **Not included:** torrents, and saving videos from streaming sites.
+
+The transfers are done by `curl`, which comes with Windows 10 and 11. The
+list, with its links, is kept in `downloads.json` in Swift's settings folder.
+No registry keys.
 
 ### File dialogs
 

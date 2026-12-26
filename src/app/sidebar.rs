@@ -353,6 +353,17 @@ impl App {
                 {
                     nav = Some(Location::Network);
                 }
+                if self.settings.downloads
+                    && item(
+                        ui,
+                        SideIcon::Line(icons::line::DOWNLOAD, hue(0xF07A0C)),
+                        "Download manager",
+                        cur == Location::Downloads,
+                    )
+                    .clicked()
+                {
+                    nav = Some(Location::Downloads);
+                }
 
                 ui.add_space(6.0);
                 if item(

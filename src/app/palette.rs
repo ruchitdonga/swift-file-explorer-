@@ -252,6 +252,12 @@ impl App {
             e("Go to This PC", "", Glyph::Up, Do::Go(Location::ThisPc)),
             e("Go to Network", "", Glyph::Up, Do::Go(Location::Network)),
             e("Go to Memory", "", Glyph::Up, Do::Go(Location::Memory)),
+            e(
+                "Download manager",
+                "links files",
+                Glyph::Up,
+                Do::Go(Location::Downloads),
+            ),
             e("Clean memory now", "RAM", Glyph::Refresh, Do::CleanMemory),
             e("Go to Gallery", "", Glyph::Grid, Do::Go(Location::Gallery)),
             e(

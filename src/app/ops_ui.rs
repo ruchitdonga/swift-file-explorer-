@@ -591,6 +591,7 @@ impl App {
                 self.clip().set_files(sel, cut);
             }
             Cmd::Copy | Cmd::Cut => {}
+            Cmd::Paste if self.pane().loc == Location::Downloads => self.paste_links(),
             Cmd::Paste | Cmd::PasteInto => {
                 let dest = if cmd == Cmd::PasteInto {
                     sel.first().cloned()

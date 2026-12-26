@@ -34,6 +34,7 @@ fn place_icon(p: &egui::Painter, r: Rect, loc: &Location, accent: egui::Color32)
         Location::ThisPc | Location::DiskUsage(_) => line::PC,
         Location::Network => line::NETWORK,
         Location::Memory => line::MEMORY,
+        Location::Downloads => line::DOWNLOAD,
         Location::Gallery => line::IMAGE,
         Location::RecycleBin => line::TRASH,
         Location::Duplicates(..) => line::SEARCH,
@@ -634,6 +635,9 @@ impl App {
                 ui.separator();
                 if menu_row(ui, None, "Memory (RAM)", "", true) {
                     self.actions.push(Action::Navigate(Location::Memory));
+                }
+                if menu_row(ui, None, "Download manager", "", true) {
+                    self.actions.push(Action::Navigate(Location::Downloads));
                 }
                 ui.separator();
                 if menu_row(ui, Some(Glyph::Settings), "Properties", "Alt+Enter", true) {

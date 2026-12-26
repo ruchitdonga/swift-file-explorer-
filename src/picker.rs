@@ -290,16 +290,90 @@ fn read_full(f: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-/// Host side: read the request; `None` if it isn't a pick request.
-pub fn read_request() -> Option<PickRequest> {
-    let msg = read_msg(&mut std::io::stdin().lock())?;
-    if json_str(&msg, "type").as_deref() != Some("pick") {
+/// The browser asks Swift to download something. `size` is what the browser
+/// was told; `None` when the user chose "Download with Swift" themselves.
+pub struct Fetch {
+    pub url: String,
+    pub size: Option<u64>,
+}
+
+pub fn parse_fetch(msg: &str) -> Option<Fetch> {
+    let v: serde_json::Value = serde_json::from_str(msg).ok()?;
+    (v["type"].as_str() == Some("download")).then_some(())?;
+    Some(Fetch {
+        url: crate::downloads::web_link(v["url"].as_str()?)?,
+        size: v["size"].as_u64(),
+    })
+}
+
+/// Hand a browser download to Swift and tell the browser whether Swift took
+/// it. If not, the browser goes on with it.
+pub fn answer_fetch(f: &Fetch, s: &crate::settings::Settings) {
+    let wanted = match f.size {
+        _ if !s.downloads => false,
+        // Only when Swift gets the very same file without being signed in.
+        Some(n) => s.downloads_from_browser && crate::downloads::size_of(&f.url) == Some(n),
+        None => crate::downloads::size_of(&f.url).is_some(),
+    };
+    let kind = if wanted && hand_over(&f.url) {
+        "taken"
+    } else {
+        "keep"
+    };
+    let _ = write_msg(
+        &mut std::io::stdout().lock(),
+        &format!("{{\"type\":\"{kind}\"}}"),
+    );
+}
+
+/// Give the link to the open Swift, or start one.
+fn hand_over(url: &str) -> bool {
+    let ask = || crate::ipc::request(&format!("download {url}"));
+    match ask() {
+        Ok(r) => return r.contains("\"ok\":true"),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return false,
+        Err(_) => {}
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let start = |_flags: u32| {
+        let mut c = std::process::Command::new(&exe);
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut c, _flags);
+        c.spawn().is_ok()
+    };
+    // Firefox ends its helper's children with it, unless they break away
+    // (CREATE_BREAKAWAY_FROM_JOB), which isn't always allowed.
+    if !start(0x0100_0000) && !start(0) {
+        return false;
+    }
+    for _ in 0..75 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        if let Ok(r) = ask() {
+            return r.contains("\"ok\":true");
+        }
+    }
+    false
+}
+
+/// Host side: the browser's one request.
+pub fn read_host_message() -> Option<String> {
+    read_msg(&mut std::io::stdin().lock())
+}
+
+/// `None` if it isn't a pick request.
+pub fn parse_request(msg: &str) -> Option<PickRequest> {
+    if json_str(msg, "type").as_deref() != Some("pick") {
         return None;
     }
     Some(PickRequest {
-        multiple: json_bool(&msg, "multiple"),
-        accept: json_str(&msg, "accept").unwrap_or_default(),
-        site: json_str(&msg, "site").unwrap_or_default(),
+        multiple: json_bool(msg, "multiple"),
+        accept: json_str(msg, "accept").unwrap_or_default(),
+        site: json_str(msg, "site").unwrap_or_default(),
         result: Arc::new(Mutex::new(None)),
         for_app: false,
     })
@@ -493,6 +567,19 @@ mod tests {
         ] {
             assert_eq!(base64(i.as_bytes()), o);
         }
+    }
+
+    #[test]
+    fn parses_downloads() {
+        assert!(parse_fetch("{").is_none());
+        let f = parse_fetch(r#"{"type":"download","url":"https://a.b/x?a=1&b=%20","size":12}"#);
+        let f = f.unwrap();
+        assert_eq!(
+            (f.url.as_str(), f.size),
+            ("https://a.b/x?a=1&b=%20", Some(12))
+        );
+        assert!(parse_fetch(r#"{"type":"download","url":"file:///etc/passwd"}"#).is_none());
+        assert!(parse_fetch(r#"{"type":"pick","url":"https://a.b/"}"#).is_none());
     }
 
     #[test]

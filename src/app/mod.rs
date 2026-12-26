@@ -4,6 +4,7 @@
 mod commander;
 mod compare;
 mod dial_ui;
+mod downloads_ui;
 mod dual;
 mod dupes_ui;
 mod fonts;
@@ -52,6 +53,8 @@ use std::time::{Duration, Instant};
 pub enum Msg {
     MemoryInfo(Option<crate::memory::Usage>, Vec<crate::memory::AppUse>),
     MemoryCleaned(Result<crate::memory::Cleaned, String>),
+    /// A download ended (the item, unless it was only paused).
+    Download(Option<crate::downloads::Item>),
     List {
         pane: u64,
         generation: u64,
@@ -271,6 +274,7 @@ pub struct App {
     device_icons: sidetree::DeviceIcons,
     net: places::NetState,
     mem: memory_ui::MemState,
+    dl: downloads_ui::DlState,
     remotes: remotes_ui::Remotes,
     update_manual: bool,
     /// Native main window handle (Windows; 0 until found).
@@ -347,6 +351,7 @@ impl App {
             device_icons: sidetree::DeviceIcons::default(),
             net: places::NetState::default(),
             mem: memory_ui::MemState::default(),
+            dl: downloads_ui::DlState::default(),
             remotes: remotes_ui::Remotes::default(),
             update_manual: false,
             hwnd: 0,
@@ -607,6 +612,7 @@ impl App {
                 }
                 Msg::MemoryInfo(u, a) => self.on_memory_info(u, a),
                 Msg::MemoryCleaned(r) => self.on_memory_cleaned(r),
+                Msg::Download(i) => self.on_download_ended(i),
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
                 Msg::DefaultFm(now) => self.on_default_fm(now),
@@ -1051,7 +1057,10 @@ impl App {
             total += p.total_bytes.load(Relaxed);
             paused |= p.paused.load(Relaxed);
         }
-        let state = (!self.ops.running.is_empty() && total > 0).then_some((done, total));
+        if self.ops.running.is_empty() {
+            (done, total) = self.dl.progress();
+        }
+        let state = (total > 0).then_some((done, total));
         // Only call into the shell when it changes by a visible step.
         let key = state.map(|(d, t)| (d * 200 / t.max(1), paused));
         if key == self.taskbar_last {
@@ -1108,6 +1117,13 @@ impl App {
             Request::Paths(tx) => {
                 let p = self.pane();
                 let _ = tx.send((p.path().map(Path::to_path_buf), p.selected_paths()));
+            }
+            Request::Download(url, tx) => {
+                let r = self.add_download(&url);
+                if r.is_ok() {
+                    self.toast(ToastKind::Info, "Downloading with Swift");
+                }
+                let _ = tx.send(r);
             }
             Request::Quit(tx) => {
                 // Never cut a copy or conversion short.
@@ -1400,6 +1416,7 @@ impl App {
             Location::ThisPc => self.this_pc_ui(ui),
             Location::Network => self.network_ui(ui),
             Location::Memory => self.memory_ui(ui),
+            Location::Downloads => self.downloads_ui(ui),
             Location::Duplicates(..) => {
                 let pane = &mut self.tabs[tab].panes[idx];
                 if let Some(paths) = dupes_ui::show(ui, pane, &mut self.actions) {
@@ -2038,6 +2055,7 @@ impl eframe::App for App {
             window_edges(&ctx);
         }
         self.tool_windows(&ctx);
+        self.downloads_tick(&ctx);
         self.taskbar_tick();
         self.dial_ui(&ctx);
         self.toasts_ui(&ctx);
@@ -2127,6 +2145,7 @@ impl eframe::App for App {
         // after the window has closed.
         self.gdrive.handle = None;
         self.remotes = remotes_ui::Remotes::default();
+        self.dl.close();
     }
 }
 

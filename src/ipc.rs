@@ -41,6 +41,8 @@ pub enum Request {
     /// The active folder and selected paths (file-dialog jump).
     #[allow(dead_code)]
     Paths(crossbeam_channel::Sender<(Option<PathBuf>, Vec<PathBuf>)>),
+    /// Queue a link in the download manager.
+    Download(String, crossbeam_channel::Sender<Result<(), String>>),
     /// Close if idle; answers whether Swift is closing.
     Quit(crossbeam_channel::Sender<bool>),
 }
@@ -160,6 +162,17 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
             }
             "{\"ok\":true}".into()
         }
+        "download" => {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            if !send(Request::Download(arg.trim().to_string(), tx)) {
+                return error(CLOSING_TEXT);
+            }
+            match rx.recv_timeout(Duration::from_secs(3)) {
+                Ok(Ok(())) => "{\"ok\":true}".into(),
+                Ok(Err(e)) => error(&e),
+                Err(_) => error("Swift did not answer in time"),
+            }
+        }
         "quit" => {
             let (tx, rx) = crossbeam_channel::bounded(1);
             if !send(Request::Quit(tx)) {
@@ -171,7 +184,9 @@ pub fn handle(line: &str, send: &dyn Fn(Request) -> bool) -> String {
                 Err(_) => error("Swift did not answer in time"),
             }
         }
-        _ => error("unknown command (try ping, state, open <path>, newtab <path>, quit)"),
+        _ => error(
+            "unknown command (try ping, state, open <path>, newtab <path>, download <link>, quit)",
+        ),
     }
 }
 
@@ -422,6 +437,9 @@ mod tests {
                 }
                 Request::Home => got.lock().unwrap().push("home".into()),
                 Request::Paths(_) => {}
+                Request::Download(url, tx) => {
+                    let _ = tx.send(url.contains("ok").then_some(()).ok_or("no".into()));
+                }
                 Request::Quit(tx) => {
                     let _ = tx.send(true);
                 }
@@ -430,6 +448,8 @@ mod tests {
         };
         assert!(handle("ping\n", &send).contains("\"protocol\":1"));
         assert_eq!(handle("state", &send), "{\"state\":1}");
+        assert_eq!(handle("download https://ok/", &send), "{\"ok\":true}");
+        assert_eq!(handle("download x", &send), error("no"));
         let abs = if cfg!(windows) { r"C:\Users" } else { "/tmp" };
         assert_eq!(handle(&format!("open {abs}"), &send), "{\"ok\":true}");
         assert_eq!(

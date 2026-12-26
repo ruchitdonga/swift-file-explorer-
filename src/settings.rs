@@ -324,6 +324,15 @@ pub struct Settings {
     pub memory_keep: Vec<String>,
     pub memory_auto_below: u32,
     pub memory_auto_hours: u32,
+    /// The download manager (off by default); an empty folder means the
+    /// user's Downloads folder, a limit of 0 means none.
+    pub downloads: bool,
+    pub downloads_dir: Option<PathBuf>,
+    pub downloads_connections: usize,
+    pub downloads_at_once: usize,
+    pub downloads_limit_kb: u64,
+    /// Take over big downloads from the browser (needs the extension).
+    pub downloads_from_browser: bool,
 }
 
 /// How tightly rows are packed.
@@ -405,6 +414,12 @@ impl Default for Settings {
             memory_keep: Vec::new(),
             memory_auto_below: 0,
             memory_auto_hours: 0,
+            downloads: false,
+            downloads_dir: None,
+            downloads_connections: 8,
+            downloads_at_once: 3,
+            downloads_limit_kb: 0,
+            downloads_from_browser: false,
         }
     }
 }

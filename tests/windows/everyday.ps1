@@ -140,6 +140,20 @@ Start-Process $swift "`"$d`""; for ($i = 0; $i -lt 45; $i++) { Start-Sleep 1; $h
 Start-Sleep 2; Shot "day-memory-auto"
 Check "automatic cleaning" ($full -gt 300MB -and $hog.WorkingSet64 -lt 100MB) "$full -> $($hog.WorkingSet64) after $i s; $(Select-String memory_auto "$cfg\settings.toml")"
 Stop-Process $hog -Force -ErrorAction SilentlyContinue; $null = Ipc "quit"
+# The download manager, with a link given to the open Swift as the browser helper does.
+$web = Join-Path $env:RUNNER_TEMP "web"; $got = Join-Path $env:RUNNER_TEMP "got"; New-Item -ItemType Directory -Force $web,$got | Out-Null
+$bytes = New-Object byte[] 30000000; (New-Object Random 7).NextBytes($bytes); [IO.File]::WriteAllBytes("$web\big file.bin", $bytes)
+$py = Start-Process python "-m http.server 8791 --bind 127.0.0.1 --directory `"$web`"" -PassThru -WindowStyle Hidden
+Get-Process swift -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+[IO.File]::WriteAllText("$cfg\settings.toml", "check_updates = false`ndownloads = true`ndownloads_dir = '$got'`n")
+$sw = Start-Process $swift "`"$d`"" -PassThru; Start-Sleep 5
+$r = Ipc "download http://127.0.0.1:8791/big%20file.bin"; Check "Swift takes a link" ($r -match '"ok":true') $r
+$f = "$got\big file.bin"; for ($i = 0; $i -lt 20 -and -not (Test-Path $f); $i++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep 1; $same = (Test-Path $f) -and (Get-FileHash $f).Hash -eq (Get-FileHash "$web\big file.bin").Hash
+Check "the whole file arrives" $same "$(Get-ChildItem $got | Out-String) $(Get-Content "$cfg\downloads.json" -Raw)"
+$z = "$(Get-Content -LiteralPath $f -Stream Zone.Identifier -ErrorAction SilentlyContinue)"; Check "marked as from the internet" ($z -match "ZoneId=3") $z
+Shot "downloads"; $null = Ipc "quit"; $null = $sw.WaitForExit(8000); Stop-Process $py.Id
+
 # Closing with a cloud drive connected: a stand-in rclone that is slow to stop.
 Start-Sleep 3; $fake = Join-Path $env:RUNNER_TEMP "fakerclone"; New-Item -ItemType Directory -Force $fake | Out-Null
 'using System; using System.Threading; class P { static void Main(string[] a) { string c = a.Length > 0 ? a[0] : "";

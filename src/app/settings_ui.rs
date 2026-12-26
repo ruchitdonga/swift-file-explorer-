@@ -315,6 +315,7 @@ impl App {
             }
             Page::Integration => self.integration_page(ui),
             Page::Uploads => card(ui, None, |ui| self.browser_uploads_ui(ui)),
+            Page::Downloads => self.downloads_page(ui),
             Page::Cloud => {
                 card(ui, Some("Google Drive"), |ui| self.gdrive_settings(ui));
                 if self
@@ -1306,11 +1307,12 @@ pub enum Page {
     Keyboard,
     Integration,
     Uploads,
+    Downloads,
     Cloud,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::General,
         Page::Appearance,
         Page::Files,
@@ -1318,6 +1320,7 @@ impl Page {
         Page::Keyboard,
         Page::Integration,
         Page::Uploads,
+        Page::Downloads,
         Page::Cloud,
     ];
 
@@ -1330,6 +1333,7 @@ impl Page {
             Page::Keyboard => "Keyboard",
             Page::Integration => "Integration",
             Page::Uploads => "Browser uploads",
+            Page::Downloads => "Downloads",
             Page::Cloud => "Cloud drives",
         }
     }
@@ -1348,6 +1352,7 @@ impl Page {
                     "Open folders in Swift from other apps."
                 }
             }
+            Page::Downloads => "Swift's own download manager, for big files and slow sites.",
             Page::Uploads => "Upload buttons on web pages open Swift.",
             Page::Cloud => "Google Drive and other cloud storage through rclone.",
         }

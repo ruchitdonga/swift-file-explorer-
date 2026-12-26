@@ -25,6 +25,8 @@ pub enum Location {
     Network,
     /// RAM use and cleaning.
     Memory,
+    /// The download manager.
+    Downloads,
     Gallery,
     RecycleBin,
     /// Disk usage map of a folder.
@@ -53,6 +55,7 @@ impl Location {
             Location::ThisPc => "This PC".into(),
             Location::Network => "Network".into(),
             Location::Memory => "Memory".into(),
+            Location::Downloads => "Download manager".into(),
             Location::Gallery => "Gallery".into(),
             Location::RecycleBin => "Recycle Bin".into(),
             Location::Tagged(t) => format!("{} tag", crate::tags::name(*t)),
