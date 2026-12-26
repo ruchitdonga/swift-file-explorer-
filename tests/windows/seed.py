@@ -82,7 +82,7 @@ def serve(c):
             i, at, size = struct.unpack(">III", m[1:13])
             if rate:
                 time.sleep(size / rate)
-            send(7, struct.pack(">II", i, at) + data[i * PIECE + at :][:size])
+            send(7, struct.pack(">II", i, at) + data[i * PIECE + at : i * PIECE + at + size])
         elif m[0] == 20 and m[1] == 0:
             k = m.find(b"11:ut_metadatai")
             theirs = int(m[k + 15 : m.index(b"e", k + 15)]) if k > 0 else 1
