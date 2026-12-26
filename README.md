@@ -426,7 +426,7 @@ cargo test
 - **Download manager** (Settings › Downloads, off by default): paste links and
   Swift gets each file over several connections, with pause, resume (also
   after a restart) and a speed limit. It can take over big downloads from
-  the browser. See [Download manager](#download-manager).
+  the browser, and get torrents. See [Download manager](#download-manager).
 - **Swift for Open dialogs in other apps** (Windows, Settings ›
   Integration, off by default): when any app shows Windows' Open dialog to
   attach or upload a file (Claude, Chrome, WhatsApp, Discord, Office…), Swift's
@@ -736,10 +736,32 @@ page; several links at once work too.
   that need you to be signed in, small files and private windows stay in the
   browser. The extension passes on the link and the size, never cookies. A
   link's right-click menu also gets "Download with Swift".
-- **Not included:** torrents, and saving videos from streaming sites.
+- **Not included:** saving videos from streaming sites.
 
-The transfers are done by `curl`, which comes with Windows 10 and 11. The
-list, with its links, is kept in `downloads.json` in Swift's settings folder.
+**Torrents:** paste a magnet link or a link to a `.torrent` file, open a
+`.torrent` file in Swift, or right-click a magnet link in the browser and
+choose "Download with Swift" (needs the extension).
+
+- "Files" on a torrent chooses which of its files to get.
+- While it downloads, a torrent also uploads parts to others, at most
+  512 KB/s (Settings › Downloads). Uploading stops when the download is
+  done, unless you switch on "Keep sharing when finished".
+- Removing an unfinished torrent puts what's there in the Recycle Bin.
+- Others in a torrent can see your internet address, as with every torrent
+  program. Only download what you're allowed to.
+- Torrents run in a second small Swift process, only while there is
+  something to do. If it ever crashes, Swift stays open.
+- Swift only makes outgoing connections, so Windows doesn't ask about the
+  firewall. A torrent with very few people may be slower than in a program
+  that also accepts incoming ones. Torrents need IPv6 switched on in the
+  system (it is by default); your internet connection doesn't need it.
+- Only version 1 torrents (nearly all of them, including hybrid ones).
+- A torrent with file names Windows can't use is refused.
+
+The transfers are done by `curl`, which comes with Windows 10 and 11, and
+torrents by [librqbit](https://github.com/ikatson/rqbit) (Apache-2.0). The
+list, with its links, is kept in `downloads.json` in Swift's settings folder,
+and what torrents need to go on in the folder `torrents` next to it.
 No registry keys.
 
 ### File dialogs

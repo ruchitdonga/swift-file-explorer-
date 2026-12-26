@@ -19,6 +19,8 @@ pub struct DlState {
     link: String,
     items: Vec<Item>,
     speeds: HashMap<u64, Speed>,
+    /// Choosing files of a torrent: which one, and what's ticked.
+    files: Option<(u64, Vec<bool>)>,
 }
 
 struct Speed {
@@ -82,6 +84,8 @@ enum Do {
     Remove(u64),
     Open(PathBuf),
     Show(PathBuf),
+    Files(u64),
+    StopSharing(u64),
 }
 
 impl App {
@@ -108,7 +112,8 @@ impl App {
         self.dl.read();
         if let Some(m) = &self.dl.mgr {
             m.tick();
-            if m.active() > 0 {
+            let sharing = |i: &Item| i.torrent.as_ref().is_some_and(|t| t.sharing);
+            if m.active() > 0 || self.dl.items.iter().any(sharing) {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
@@ -151,11 +156,12 @@ impl App {
                 s.downloads_at_once,
                 s.downloads_limit_kb,
             );
+            m.configure_torrents(s.downloads_limit_kb, s.torrents_upload_kb, s.torrents_share);
         }
     }
 
-    pub(super) fn on_download_ended(&mut self, i: Option<Item>) {
-        match i {
+    pub(super) fn on_download_ended(&mut self, i: Option<Box<Item>>) {
+        match i.map(|i| *i) {
             Some(i) if i.state == State::Done => {
                 self.toast(ToastKind::Info, format!("Downloaded {}", i.name));
             }
@@ -204,6 +210,7 @@ impl App {
     }
 
     pub(super) fn downloads_ui(&mut self, ui: &mut Ui) {
+        self.torrent_files_ui(&ui.ctx().clone());
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -264,7 +271,7 @@ impl App {
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.dl.link)
                             .id(egui::Id::unique("download-link"))
-                            .hint_text("Paste a link")
+                            .hint_text("Paste a link or a magnet link")
                             .margin(egui::Margin::symmetric(10, 8))
                             .desired_width(f32::INFINITY),
                     );
@@ -332,6 +339,15 @@ impl App {
             Some(Do::Pause(id)) => m.pause(id),
             Some(Do::Resume(id)) => m.resume(id),
             Some(Do::Remove(id)) => m.remove(id),
+            Some(Do::StopSharing(id)) => m.stop_sharing(id),
+            Some(Do::Files(id)) => {
+                let t = self.dl.items.iter().find(|i| i.id == id);
+                if let Some(t) = t.and_then(|i| i.torrent.as_ref()) {
+                    let on = |n| t.only.as_ref().is_none_or(|o| o.contains(&n));
+                    self.dl.files = Some((id, (0..t.files.len()).map(on).collect()));
+                }
+            }
+            Some(Do::Open(p)) if p.is_dir() => self.open_tab(Location::Folder(p), true),
             Some(Do::Open(p)) => self.open_file(p),
             Some(Do::Show(p)) => {
                 if let (Some(d), Some(n)) = (p.parent(), p.file_name()) {
@@ -340,6 +356,100 @@ impl App {
                 }
             }
             None => {}
+        }
+    }
+
+    /// Which files of a torrent to get.
+    fn torrent_files_ui(&mut self, ctx: &egui::Context) {
+        let Some((id, on)) = &mut self.dl.files else {
+            return;
+        };
+        let item = self.dl.items.iter().find(|i| i.id == *id);
+        let Some((i, t)) = item
+            .filter(|i| i.state != State::Done)
+            .and_then(|i| Some((i, i.torrent.as_ref()?)))
+        else {
+            self.dl.files = None;
+            return;
+        };
+        let (mut close, mut save) = (false, false);
+        let m = egui::Modal::new(egui::Id::unique("torrent-files"))
+            .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(18.0))
+            .show(ctx, |ui| {
+                let pal = theme::pal(ui);
+                ui.set_width(520.0);
+                ui.label(RichText::new("Files to download").font(theme::semibold(18.0)));
+                ui.add(egui::Label::new(RichText::new(&i.name).color(pal.text3)).truncate());
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("All").clicked() {
+                        on.fill(true);
+                    }
+                    if ui.button("None").clicked() {
+                        on.fill(false);
+                    }
+                });
+                ui.add_space(6.0);
+                let h = 26.0;
+                egui::ScrollArea::vertical()
+                    .max_height(340.0)
+                    .auto_shrink([false, true])
+                    .show_rows(ui, h, t.files.len(), |ui, range| {
+                        for n in range {
+                            let (name, size) = &t.files[n];
+                            ui.horizontal(|ui| {
+                                ui.set_height(h);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.add_space(12.0);
+                                        ui.label(RichText::new(fmt_size(*size)).color(pal.text3));
+                                        ui.with_layout(
+                                            egui::Layout::left_to_right(egui::Align::Center)
+                                                .with_main_justify(false),
+                                            |ui| {
+                                                if let Some(on) = on.get_mut(n) {
+                                                    ui.checkbox(on, "");
+                                                    let r = ui.add(
+                                                        egui::Label::new(name.as_str())
+                                                            .truncate()
+                                                            .sense(Sense::click()),
+                                                    );
+                                                    if r.clicked() {
+                                                        *on = !*on;
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    },
+                                );
+                            });
+                        }
+                    });
+                ui.add_space(10.0);
+                let size: u64 = t
+                    .files
+                    .iter()
+                    .zip(on.iter())
+                    .filter(|(_, on)| **on)
+                    .map(|(f, _)| f.1)
+                    .sum();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{} chosen", fmt_size(size))).color(pal.text2));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        save = big_button(ui, "Save", on.contains(&true));
+                        close = ui.button("Cancel").clicked();
+                    });
+                });
+            });
+        if save {
+            let only = (0..on.len()).filter(|n| on[*n]).collect();
+            if let Some(m) = &self.dl.mgr {
+                m.choose_files(*id, only);
+            }
+        }
+        if save || close || m.should_close() {
+            self.dl.files = None;
         }
     }
 
@@ -401,7 +511,7 @@ impl App {
                 row(
                     ui,
                     "Speed limit",
-                    Some("For all downloads together"),
+                    Some("For all downloads together. Torrents count separately"),
                     |ui| {
                         dirty |= segmented(
                             ui,
@@ -414,6 +524,42 @@ impl App {
                             ],
                         );
                     },
+                );
+            });
+            card(ui, Some("Torrents"), |ui| {
+                row(
+                    ui,
+                    "Upload limit",
+                    Some("While downloading, a torrent also sends parts to others"),
+                    |ui| {
+                        dirty |= segmented(
+                            ui,
+                            &mut s.torrents_upload_kb,
+                            &[
+                                (128, "128 KB/s"),
+                                (512, "512 KB/s"),
+                                (2048, "2 MB/s"),
+                                (0, "No limit"),
+                            ],
+                        );
+                    },
+                );
+                rule(ui);
+                switch_row(
+                    ui,
+                    &mut dirty,
+                    &mut s.torrents_share,
+                    "Keep sharing when finished",
+                    Some("Off: uploading stops as soon as a torrent is done"),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Others in a torrent can see your internet address. Only download what \
+                         you're allowed to.",
+                    )
+                    .small()
+                    .color(pal.text3),
                 );
             });
             card(ui, Some("Browser"), |ui| {
@@ -472,7 +618,24 @@ fn status(i: &Item, speed: f64) -> String {
         State::Waiting => "Waiting".into(),
         State::Paused => format!("Paused  ·  {of}"),
         State::Failed(e) => e.clone(),
-        State::Done => fmt_size(i.got()),
+        State::Done => match &i.torrent {
+            Some(t) if t.sharing => format!(
+                "{}  ·  Sharing with {}  ·  {} sent",
+                fmt_size(i.got()),
+                people(t.peers),
+                fmt_size(t.sent)
+            ),
+            _ => fmt_size(i.got()),
+        },
+        State::Active if i.torrent.as_ref().is_some_and(|t| t.checking) => {
+            "Checking the files…".into()
+        }
+        State::Active if i.torrent.as_ref().is_some_and(|t| t.files.is_empty()) => {
+            "Looking for the torrent…".into()
+        }
+        State::Active if i.torrent.as_ref().is_some_and(|t| t.peers == 0) => {
+            format!("{of}  ·  Looking for others who have it…")
+        }
         State::Active if i.got() == 0 => "Connecting…".into(),
         State::Active => {
             let mut s = of;
@@ -483,11 +646,21 @@ fn status(i: &Item, speed: f64) -> String {
                     s += &format!("  ·  {} left", super::ops_ui::fmt_eta(left));
                 }
             }
+            if let Some(t) = &i.torrent {
+                return format!("{s}  ·  {}", people(t.peers));
+            }
             match i.connections() {
                 0 | 1 => s,
                 n => format!("{s}  ·  {n} connections"),
             }
         }
+    }
+}
+
+fn people(n: usize) -> String {
+    match n {
+        1 => "1 person".into(),
+        n => format!("{n} people"),
     }
 }
 
@@ -499,11 +672,21 @@ fn item_row(ui: &mut Ui, i: &Item, speed: f64) -> Option<Do> {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let tip = if i.state == State::Done {
                 "Only from the list. The file stays."
+            } else if i.torrent.is_some() {
+                "Stops it and puts what's there in the Recycle Bin"
             } else {
                 "Stops it and deletes the unfinished file"
             };
             if ui.button("Remove").on_hover_text(tip).clicked() {
                 act = Some(Do::Remove(i.id));
+            }
+            if let Some(t) = &i.torrent {
+                if t.sharing && ui.button("Stop sharing").clicked() {
+                    act = Some(Do::StopSharing(i.id));
+                }
+                if i.state != State::Done && t.files.len() > 1 && ui.button("Files").clicked() {
+                    act = Some(Do::Files(i.id));
+                }
             }
             match &i.state {
                 State::Done => {
@@ -540,7 +723,7 @@ fn item_row(ui: &mut Ui, i: &Item, speed: f64) -> Option<Do> {
             }
             let (r, resp) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-            resp.on_hover_text(&i.url);
+            resp.on_hover_text(i.url.chars().take(300).collect::<String>());
             let done = i.state == State::Done;
             let bad = matches!(i.state, State::Failed(_));
             let ic =

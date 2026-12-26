@@ -6,7 +6,9 @@
 //! nothing has to be joined afterwards. The list is kept in
 //! `downloads.json`, so paused downloads go on after a restart.
 
+use crate::torrents::{self, Cmd, Event};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -69,6 +71,29 @@ pub struct Item {
     ranges: bool,
     /// ETag or date: is it still the same file when we go on?
     tag: String,
+    pub torrent: Option<Torrent>,
+}
+
+/// What a torrent has besides the usual.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Torrent {
+    hash: Option<String>,
+    folder: Option<PathBuf>,
+    /// The file or folder it makes.
+    path: Option<PathBuf>,
+    pub files: Vec<(String, u64)>,
+    /// Files to get (`None` = all).
+    pub only: Option<Vec<usize>>,
+    /// Finished, but still uploading to others.
+    pub sharing: bool,
+    got: u64,
+    #[serde(skip)]
+    pub sent: u64,
+    #[serde(skip)]
+    pub peers: usize,
+    #[serde(skip)]
+    pub checking: bool,
 }
 
 impl Item {
@@ -76,14 +101,32 @@ impl Item {
         if self.state == State::Done {
             return self.total.unwrap_or(0);
         }
+        if let Some(t) = &self.torrent {
+            return t.got;
+        }
         self.parts.iter().map(|p| p.done).sum()
+    }
+    /// Are a torrent's files still there? Sharing would download missing
+    /// ones again.
+    fn complete(&self) -> bool {
+        let Some((t, d)) = self
+            .torrent
+            .as_ref()
+            .and_then(|t| Some((t, t.folder.as_ref()?)))
+        else {
+            return false;
+        };
+        t.files.iter().enumerate().all(|(n, (f, len))| {
+            t.only.as_ref().is_some_and(|o| !o.contains(&n))
+                || std::fs::metadata(d.join(f)).is_ok_and(|m| m.len() == *len)
+        })
     }
     pub fn connections(&self) -> usize {
         self.parts.iter().filter(|p| p.busy).count()
     }
     /// Pausing keeps what's there.
     pub fn can_resume(&self) -> bool {
-        self.ranges || self.parts.is_empty()
+        self.ranges || self.parts.is_empty() || self.torrent.is_some()
     }
     fn forget_progress(&mut self) {
         self.parts.clear();
@@ -155,7 +198,7 @@ impl Limit {
     }
 }
 
-type Notify = Box<dyn Fn(Option<Item>) + Send + Sync>;
+type Notify = Box<dyn Fn(Option<Box<Item>>) + Send + Sync>;
 
 struct Shared {
     jobs: Mutex<Vec<Arc<Job>>>,
@@ -165,6 +208,7 @@ struct Shared {
     closed: AtomicBool,
     store: PathBuf,
     curl: PathBuf,
+    engine: Mutex<EngineSlot>,
     /// Something ended (with the finished or failed item).
     notify: Notify,
 }
@@ -194,7 +238,7 @@ impl Manager {
     /// `Ok(None)`: another Swift window is looking after the downloads.
     pub fn open(
         dir: &Path,
-        notify: impl Fn(Option<Item>) + Send + Sync + 'static,
+        notify: impl Fn(Option<Box<Item>>) + Send + Sync + 'static,
     ) -> Result<Option<Self>, String> {
         let curl = find_curl().ok_or("curl was not found. Windows 10 and 11 come with it")?;
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -224,6 +268,7 @@ impl Manager {
                 closed: AtomicBool::new(false),
                 store,
                 curl,
+                engine: Mutex::default(),
                 notify: Box::new(notify),
             }),
             _lock: file,
@@ -242,15 +287,79 @@ impl Manager {
         lock(&self.shared.jobs).iter().map(|j| j.get()).collect()
     }
 
-    /// Queue a link. An error when it isn't a web link.
+    /// Torrents: upload limit, and whether finished ones go on uploading.
+    pub fn configure_torrents(&self, down_kb: u64, up_kb: u64, share: bool) {
+        let bytes = |kb: u64| u32::try_from(kb * 1024).unwrap_or(u32::MAX);
+        let c = (bytes(down_kb), bytes(up_kb), share);
+        let mut e = lock(&self.shared.engine);
+        if e.config != c {
+            e.config = c;
+            e.send(&config_cmd(c));
+        }
+    }
+
+    /// Choose what to get of a torrent (at least one file).
+    pub fn choose_files(&self, id: u64, only: Vec<usize>) {
+        let Some(j) = self.job(id) else { return };
+        if only.is_empty() {
+            return;
+        }
+        if let Some(t) = &mut lock(&j.item).torrent {
+            t.only = Some(only.clone());
+        }
+        lock(&self.shared.engine).send(&Cmd::Files(id, only));
+        self.shared.save();
+    }
+
+    /// A finished torrent stops uploading.
+    pub fn stop_sharing(&self, id: u64) {
+        let Some(j) = self.job(id) else { return };
+        if let Some(t) = &mut lock(&j.item).torrent {
+            t.sharing = false;
+        }
+        lock(&self.shared.engine).send(&Cmd::Remove(id));
+        self.shared.save();
+    }
+
+    /// Queue a link: a web link, a magnet link, or the path of a .torrent
+    /// file.
     pub fn add(&self, url: &str, dir: &Path) -> Result<u64, String> {
-        let url = web_link(url).ok_or("That isn't a web link (http or https)")?;
+        let url = url.trim();
+        let (url, torrent) = if let Some(hash) = torrents::magnet_hash(url) {
+            let again = self.items().iter().any(|i| {
+                i.state != State::Done
+                    && (torrents::magnet_hash(&i.url).as_ref() == Some(&hash)
+                        || i.torrent
+                            .as_ref()
+                            .is_some_and(|t| t.hash.as_ref() == Some(&hash)))
+            });
+            if again {
+                return Err("That torrent is already in the list".into());
+            }
+            (url.to_string(), true)
+        } else if let Some(u) = web_link(url) {
+            let torrent = name_from_url(&u).is_some_and(|n| is_torrent_name(&n));
+            (u, torrent)
+        } else if is_torrent_name(url) && Path::new(url).is_absolute() {
+            (url.to_string(), true)
+        } else {
+            return Err("That isn't a web link or a magnet link".into());
+        };
+        let name = if let Some((_, q)) = url.split_once("magnet:?") {
+            torrents::params(q, "dn").find_map(|n| safe_name(&n))
+        } else if torrent {
+            name_from_url(&format!("x://{}", url.replace('\\', "/")))
+                .map(|n| n[..n.len() - ".torrent".len()].to_string())
+        } else {
+            name_from_url(&url)
+        };
         let id = {
             let mut jobs = lock(&self.shared.jobs);
             let id = jobs.iter().map(|j| lock(&j.item).id).max().unwrap_or(0) + 1;
             jobs.push(Arc::new(Job::new(Item {
                 id,
-                name: name_from_url(&url).unwrap_or_else(|| "download".into()),
+                name: name.unwrap_or_else(|| if torrent { "Torrent" } else { "download" }.into()),
+                torrent: torrent.then(Torrent::default),
                 url,
                 dir: dir.to_path_buf(),
                 ..Default::default()
@@ -276,6 +385,9 @@ impl Manager {
                 return;
             }
             i.state = State::Paused;
+            if i.torrent.is_some() {
+                lock(&self.shared.engine).send(&Cmd::Pause(id));
+            }
         }
         j.halt();
         self.shared.save();
@@ -300,7 +412,21 @@ impl Manager {
         j.halt();
         lock(&self.shared.jobs).retain(|x| !Arc::ptr_eq(x, &j));
         self.shared.save();
-        let part = lock(&j.item).part_file.clone();
+        let item = j.get();
+        if let Some(t) = item.torrent {
+            // Unfinished: to the Recycle Bin, once the engine has let go. A
+            // torrent can have whole files in it already.
+            let junk = t.path.filter(|_| item.state != State::Done);
+            let mut e = lock(&self.shared.engine);
+            if e.send(&Cmd::Remove(id)) {
+                e.leaving.insert(id, junk);
+            } else if let Some(p) = junk {
+                drop(e);
+                to_bin(p);
+            }
+            return;
+        }
+        let part = item.part_file;
         if let Some(p) = part.filter(|p| p.extension().is_some_and(|e| e == EXT)) {
             let _ = std::thread::Builder::new()
                 .name("download-remove".into())
@@ -336,7 +462,277 @@ impl Manager {
         for j in lock(&self.shared.jobs).iter() {
             j.halt();
         }
+        lock(&self.shared.engine).stop();
     }
+}
+
+fn is_torrent_name(n: &str) -> bool {
+    crate::model::ext_of(n).eq_ignore_ascii_case("torrent") && n.len() > ".torrent".len()
+}
+
+/// Put what's left of a removed torrent in the Recycle Bin (never deleted
+/// for good, if that fails it stays).
+fn to_bin(p: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("torrent-remove".into())
+        .spawn(move || {
+            if cfg!(test) {
+                let _ = std::fs::rename(&p, p.with_extension("binned"));
+            } else if p.symlink_metadata().is_ok() {
+                #[cfg(windows)]
+                crate::platform::com_init();
+                let _ = trash::delete(&p);
+            }
+        });
+}
+
+// ---------------------------------------------------------------------------
+// The torrent engine, seen from Swift.
+
+#[derive(Default)]
+struct EngineSlot {
+    /// Commands go here; closing it ends the engine.
+    input: Option<Box<dyn Write + Send>>,
+    /// Counts engines, so the reader of an old one can tell.
+    number: u64,
+    /// Down and up in bytes per second, share.
+    config: (u32, u32, bool),
+    /// Removed torrents: what to put in the Recycle Bin when it's let go.
+    leaving: HashMap<u64, Option<PathBuf>>,
+}
+
+/// Engines that were told to stop.
+static ENDING: Mutex<Vec<Child>> = Mutex::new(Vec::new());
+
+/// After Swift's window is gone: give the engine a moment to save.
+pub fn finish() {
+    let end = Instant::now() + Duration::from_secs(4);
+    for c in lock(&ENDING).iter_mut() {
+        while Instant::now() < end && matches!(c.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+fn config_cmd((down, up, share): (u32, u32, bool)) -> Cmd {
+    Cmd::Config { down, up, share }
+}
+
+impl EngineSlot {
+    /// False when no engine runs.
+    fn send(&mut self, c: &Cmd) -> bool {
+        let Some(w) = &mut self.input else {
+            return false;
+        };
+        let Ok(mut s) = serde_json::to_string(c) else {
+            return false;
+        };
+        s.push('\n');
+        w.write_all(s.as_bytes()).and_then(|()| w.flush()).is_ok()
+    }
+
+    fn stop(&mut self) {
+        self.input = None;
+        self.leaving.clear();
+        lock(&ENDING).retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+    }
+
+    fn start(&mut self, sh: &Arc<Shared>, keep: Vec<String>) -> Result<(), String> {
+        let (input, output) = launch().map_err(|e| format!("Could not start torrents: {e}"))?;
+        self.input = Some(input);
+        self.number += 1;
+        let (number, sh) = (self.number, Arc::downgrade(sh));
+        let dir = match sh.upgrade() {
+            Some(s) => s.store.with_file_name("torrents"),
+            None => return Ok(()),
+        };
+        std::thread::Builder::new()
+            .name("torrent-events".into())
+            .spawn(move || {
+                for l in BufReader::new(output).lines().map_while(Result::ok) {
+                    let Some(sh) = sh.upgrade() else { return };
+                    if let Ok(e) = serde_json::from_str(&l) {
+                        on_event(&sh, number, e);
+                    }
+                }
+                if let Some(sh) = sh.upgrade() {
+                    on_engine_gone(&sh, number);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        self.send(&Cmd::Start {
+            dir,
+            keep,
+            dht: !cfg!(test),
+        });
+        self.send(&config_cmd(self.config));
+        Ok(())
+    }
+}
+
+type Pipes = (Box<dyn Write + Send>, Box<dyn Read + Send>);
+
+/// Tests run the engine on a thread.
+#[cfg(test)]
+fn launch() -> std::io::Result<Pipes> {
+    let (r, input) = std::io::pipe()?;
+    let (output, w) = std::io::pipe()?;
+    std::thread::spawn(move || torrents::serve(r, w));
+    Ok((Box::new(input), Box::new(output)))
+}
+
+#[cfg(not(test))]
+fn launch() -> std::io::Result<Pipes> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.arg(torrents::ARG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut c = cmd.spawn()?;
+    #[cfg(windows)]
+    crate::platform::windows::end_with_us(&c);
+    let pipes = c.stdin.take().zip(c.stdout.take());
+    lock(&ENDING).push(c);
+    let (i, o) = pipes.ok_or(std::io::ErrorKind::BrokenPipe)?;
+    Ok((Box::new(i), Box::new(o)))
+}
+
+fn find(sh: &Shared, id: u64) -> Option<Arc<Job>> {
+    lock(&sh.jobs)
+        .iter()
+        .find(|j| lock(&j.item).id == id)
+        .cloned()
+}
+
+fn on_event(sh: &Arc<Shared>, number: u64, e: Event) {
+    if lock(&sh.engine).number != number || sh.closed.load(Relaxed) {
+        return;
+    }
+    let id = match &e {
+        Event::Meta(m) => m.id,
+        Event::Stat(s) => s.id,
+        Event::Done { id, .. } | Event::Failed(id, _) | Event::Removed(id) => *id,
+    };
+    if let Event::Removed(_) = e {
+        let junk = lock(&sh.engine).leaving.remove(&id).flatten();
+        if let Some(p) = junk {
+            to_bin(p);
+        }
+        start_waiting(sh);
+        return;
+    }
+    let Some(j) = find(sh, id) else { return };
+    let mut told = None;
+    {
+        let mut guard = lock(&j.item);
+        let i = &mut *guard;
+        let Some(t) = &mut i.torrent else { return };
+        match e {
+            Event::Meta(m) => {
+                i.name = m.name;
+                i.total = Some(m.files.iter().map(|f| f.1).sum());
+                t.hash = Some(m.hash);
+                t.folder = Some(m.folder);
+                t.path = Some(m.path);
+                t.files = m.files;
+            }
+            Event::Stat(s) => {
+                t.checking = s.checking;
+                t.peers = s.peers;
+                t.sent = s.sent;
+                if !s.checking {
+                    t.got = s.got;
+                    i.total = Some(s.total);
+                }
+                return;
+            }
+            Event::Done { sharing, .. } => {
+                let first = i.state != State::Done;
+                if first && i.state != State::Active {
+                    return; // paused in the last moment
+                }
+                t.sharing = sharing;
+                i.state = State::Done;
+                i.file = t.path.clone();
+                if first {
+                    told = Some(i.clone());
+                }
+            }
+            Event::Failed(_, e) => {
+                t.sharing = false;
+                if i.state == State::Active {
+                    i.state = State::Failed(e);
+                    told = Some(i.clone());
+                }
+            }
+            Event::Removed(_) => {}
+        }
+    }
+    #[cfg(windows)]
+    if let Some(i) = told.as_ref().filter(|i| i.state == State::Done)
+        && let Some(t) = &i.torrent
+        && let Some(d) = &t.folder
+    {
+        for (f, _) in t.files.iter().take(5000) {
+            let f = d.join(f);
+            if f.is_file() {
+                crate::platform::windows::mark_from_internet(&f);
+            }
+        }
+    }
+    sh.save();
+    start_waiting(sh);
+    (sh.notify)(told.map(Box::new));
+}
+
+/// The engine ended. If that wasn't asked for, its torrents failed.
+fn on_engine_gone(sh: &Arc<Shared>, number: u64) {
+    {
+        let mut e = lock(&sh.engine);
+        if e.number != number || e.input.is_none() || sh.closed.load(Relaxed) {
+            return;
+        }
+        e.stop();
+    }
+    let mut last = None;
+    for j in lock(&sh.jobs).iter() {
+        let mut i = lock(&j.item);
+        let Some(t) = &mut i.torrent else { continue };
+        t.sharing = false;
+        if i.state == State::Active {
+            i.state = State::Failed("The torrent engine stopped. Try again".into());
+            last = Some(i.clone());
+        }
+    }
+    sh.save();
+    (sh.notify)(last.map(Box::new));
+}
+
+/// Start a waiting torrent, or go on sharing a finished one.
+fn start_torrent(sh: &Arc<Shared>, item: &Item, keep: &[String]) -> Result<(), String> {
+    let Some(t) = &item.torrent else {
+        return Ok(());
+    };
+    let mut e = lock(&sh.engine);
+    if e.input.is_none() {
+        e.start(sh, keep.to_vec())?;
+    }
+    e.send(&Cmd::Add(torrents::Add {
+        id: item.id,
+        src: item.url.clone(),
+        dir: item.dir.clone(),
+        folder: t.folder.clone(),
+        hash: t.hash.clone(),
+        only: t.only.clone(),
+    }));
+    Ok(())
 }
 
 fn start_waiting(sh: &Arc<Shared>) {
@@ -344,13 +740,53 @@ fn start_waiting(sh: &Arc<Shared>) {
     if sh.closed.load(Relaxed) {
         return;
     }
-    let mut active = jobs.iter().filter(|j| j.running.load(Relaxed)).count();
+    let mut active = 0;
+    // Hashes the engine may keep, and whether anything needs it.
+    let (mut keep, mut wanted) = (Vec::new(), false);
+    for j in jobs.iter() {
+        let i = lock(&j.item);
+        match &i.torrent {
+            Some(t) => {
+                keep.extend(
+                    t.hash
+                        .clone()
+                        .filter(|_| i.state != State::Done || t.sharing),
+                );
+                active += usize::from(i.state == State::Active);
+                wanted |= i.state == State::Active || t.sharing;
+            }
+            None => active += usize::from(j.running.load(Relaxed)),
+        }
+    }
+    if wanted {
+        // Swift was closed while these were uploading.
+        let idle = lock(&sh.engine).input.is_none();
+        for j in jobs.iter().filter(|_| idle) {
+            let i = j.get();
+            if i.torrent.as_ref().is_some_and(|t| t.sharing)
+                && (!i.complete() || start_torrent(sh, &i, &keep).is_err())
+                && let Some(t) = &mut lock(&j.item).torrent
+            {
+                t.sharing = false;
+            }
+        }
+    }
     for j in jobs.iter() {
         if active >= sh.at_once.load(Relaxed) {
             break;
         }
         // Still winding down after a pause: next time.
         if j.running.load(Relaxed) || lock(&j.item).state != State::Waiting {
+            continue;
+        }
+        let item = j.get();
+        if item.torrent.is_some() {
+            let r = start_torrent(sh, &item, &keep);
+            lock(&j.item).state = match r {
+                Ok(()) => State::Active,
+                Err(e) => State::Failed(e),
+            };
+            (wanted, active) = (true, active + 1);
             continue;
         }
         j.stop.store(false, Relaxed);
@@ -366,6 +802,12 @@ fn start_waiting(sh: &Arc<Shared>) {
             lock(&j.item).state = State::Failed("Could not start a thread".into());
         }
         active += 1;
+    }
+    if !wanted {
+        let mut e = lock(&sh.engine);
+        if e.leaving.is_empty() && e.input.is_some() {
+            e.stop();
+        }
     }
 }
 
@@ -385,7 +827,7 @@ pub fn web_link(s: &str) -> Option<String> {
     ok.then(|| s.to_string())
 }
 
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -409,8 +851,22 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Names Windows keeps for devices, like `NUL` or `COM1.txt`.
+pub fn is_device_name(n: &str) -> bool {
+    let stem = n
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()))
+}
+
 /// A name that is safe on every system: no folders, no reserved names.
-fn safe_name(s: &str) -> Option<String> {
+pub fn safe_name(s: &str) -> Option<String> {
     let last = s.rsplit(['/', '\\']).next()?;
     let mut n: String = last
         .chars()
@@ -430,11 +886,7 @@ fn safe_name(s: &str) -> Option<String> {
         n.remove(c);
     }
     let n = n.trim().trim_end_matches(['.', ' ']).to_string();
-    let stem = n.split('.').next()?.trim().to_ascii_uppercase();
-    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.ends_with(|c: char| c.is_ascii_digit()));
+    let device = is_device_name(&n);
     match n.as_str() {
         "" => None,
         _ if device => Some(format!("_{n}")),
@@ -598,7 +1050,7 @@ fn run(sh: &Arc<Shared>, job: &Arc<Job>) {
         sh.save();
     }
     start_waiting(sh);
-    (sh.notify)(ended);
+    (sh.notify)(ended.map(Box::new));
 }
 
 fn download(sh: &Arc<Shared>, job: &Arc<Job>) -> Result<PathBuf, Fail> {
@@ -1262,6 +1714,239 @@ mod tests {
         assert_eq!(size("/plain"), Some(5_000_000));
         assert_eq!(size("/stream"), None);
         assert_eq!(size("/missing"), None);
+    }
+
+    /// Someone else who has `path` and gives it to others. Returns the
+    /// magnet link and the .torrent file.
+    fn seeder(path: &Path, name: &str, speed: u32) -> (String, Vec<u8>) {
+        use librqbit::*;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (path, name) = (path.to_path_buf(), name.to_string());
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let o = CreateTorrentOptions {
+                    name: Some(&name),
+                    piece_length: Some(65536),
+                    ..Default::default()
+                };
+                let sp = spawn_utils::BlockingSpawner::new(2);
+                let t = create_torrent(&path, o, &sp).await.unwrap();
+                let s = Session::new_with_opts(
+                    path.clone(),
+                    SessionOptions {
+                        dht: None,
+                        disable_local_service_discovery: true,
+                        listen: Some(ListenerOptions {
+                            listen_addr: "127.0.0.1:0".parse().unwrap(),
+                            ..Default::default()
+                        }),
+                        ratelimits: limits::LimitsConfig {
+                            upload_bps: std::num::NonZeroU32::new(speed),
+                            download_bps: None,
+                        },
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                let at = if path.is_dir() {
+                    path.clone()
+                } else {
+                    path.parent().unwrap().into()
+                };
+                let bytes = t.as_bytes().unwrap();
+                let h = s
+                    .add_torrent(
+                        AddTorrent::from_bytes(bytes.clone()),
+                        Some(AddTorrentOptions {
+                            overwrite: true,
+                            output_folder: Some(at.to_string_lossy().into_owned()),
+                            ..Default::default()
+                        }),
+                    )
+                    .await
+                    .unwrap()
+                    .into_handle()
+                    .unwrap();
+                h.wait_until_completed().await.unwrap();
+                let port = s.listen_addr().unwrap().port();
+                let hash = format!("{:?}", t.info_hash());
+                let m = format!("magnet:?xt=urn:btih:{hash}&dn=x&x.pe=127.0.0.1:{port}");
+                tx.send((m, bytes.to_vec())).unwrap();
+                std::future::pending::<()>().await;
+            });
+        });
+        rx.recv_timeout(Duration::from_secs(20)).unwrap()
+    }
+
+    /// librqbit needs an IPv6 socket, which some containers don't allow.
+    fn no_ipv6() -> bool {
+        let no = std::net::UdpSocket::bind("[::]:0").is_err();
+        if no {
+            eprintln!("skipped: no IPv6 here");
+        }
+        no
+    }
+
+    /// A tracker that knows one peer.
+    fn tracker(peer: u16) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let r = BufReader::new(s.try_clone().unwrap());
+                    let _ = r.lines().map_while(Result::ok).find(|l| l.is_empty());
+                    let mut b = b"d8:intervali60e5:peers6:\x7f\0\0\x01".to_vec();
+                    b.extend(peer.to_be_bytes());
+                    b.push(b'e');
+                    let h = format!(
+                        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                        b.len()
+                    );
+                    let _ = s.write_all(h.as_bytes()).and_then(|()| s.write_all(&b));
+                });
+            }
+        });
+        port
+    }
+
+    fn noise(n: usize, seed: u64) -> Vec<u8> {
+        (0..n as u64)
+            .map(|i| ((i + seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn torrent_with_folders_pause_restart_and_choosing_files() {
+        if no_ipv6() {
+            return;
+        }
+        let d = crate::fs::paths::test_dir("dl-torrent");
+        let src = d.join("src");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        let (a, b, c) = (noise(6_000_001, 1), noise(500_000, 2), noise(3_000_000, 3));
+        std::fs::write(src.join("a.bin"), &a).unwrap();
+        std::fs::write(src.join("sub/b.bin"), &b).unwrap();
+        std::fs::write(src.join("z.bin"), &c).unwrap();
+        let (magnet, _) = seeder(&src, "My: Pack", 3 << 19);
+        // Found through a tracker, as usual, not named in the link.
+        let (magnet, port) = magnet.split_once("&x.pe=127.0.0.1:").unwrap();
+        let tracker = tracker(port.parse().unwrap());
+        let magnet = format!("{magnet}&tr=http%3A%2F%2F127.0.0.1%3A{tracker}%2Fannounce");
+        let out = d.join("out");
+        // A folder of that name is there already: it is left alone.
+        std::fs::create_dir_all(out.join("My_ Pack")).unwrap();
+        let cfg = d.join("cfg");
+        let m = open(&cfg);
+        let id = m.add(&magnet, &out).unwrap();
+        assert!(m.add(&magnet, &out).is_err(), "twice");
+        until(&m, id, |i| i.torrent.as_ref().unwrap().files.len() == 3);
+        let files = m.items()[0].torrent.clone().unwrap().files;
+        let want: Vec<usize> = (0..3).filter(|&n| files[n].0 != "z.bin").collect();
+        m.choose_files(id, want);
+        until(&m, id, |i| {
+            i.got() > 1_000_000 && !i.torrent.as_ref().unwrap().checking
+        });
+        m.pause(id);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(m.items()[0].state, State::Paused);
+        m.close();
+        drop(m);
+        let m = open(&cfg);
+        let had = m.items()[0].got();
+        assert!(had > 1_000_000, "remembered");
+        m.resume(id);
+        // Closed while it's going: it goes on by itself.
+        until(&m, id, |i| i.got() > had + 200_000);
+        m.close();
+        drop(m);
+        let m = open(&cfg);
+        let i = m.items().remove(0);
+        assert_eq!(i.state, State::Waiting);
+        // The engine notes every part it has (of 64 KB) before it goes.
+        let hash = i.torrent.as_ref().unwrap().hash.clone().unwrap();
+        let note = cfg.join("torrents").join(format!("{hash}.bitv"));
+        let noted = || {
+            let b = std::fs::read(&note).unwrap_or_default();
+            b.iter().map(|b| u64::from(b.count_ones())).sum::<u64>() * 65536
+        };
+        let t = Instant::now();
+        while noted() + 65536 < i.got() {
+            assert!(t.elapsed() < Duration::from_secs(8), "{} {i:?}", noted());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let i = until(&m, id, ended);
+        assert_eq!(i.state, State::Done, "{i:?}");
+        let f = i.file.unwrap();
+        assert_eq!(f, out.join("My_ Pack (2)"));
+        assert!(std::fs::read(f.join("a.bin")).unwrap() == a);
+        assert!(std::fs::read(f.join("sub").join("b.bin")).unwrap() == b);
+        assert!(!f.join("z.bin").exists(), "not wanted");
+        assert_eq!(std::fs::read_dir(out.join("My_ Pack")).unwrap().count(), 0);
+        // Nothing to do: the engine goes.
+        m.tick();
+        assert!(lock(&m.shared.engine).input.is_none());
+    }
+
+    #[test]
+    fn torrent_file_sharing_and_removing() {
+        if no_ipv6() {
+            return;
+        }
+        let d = crate::fs::paths::test_dir("dl-torrent1");
+        let src = d.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let a = noise(12_000_000, 5);
+        std::fs::write(src.join("one.bin"), &a).unwrap();
+        let (magnet, bytes) = seeder(&src.join("one.bin"), "one.bin", 2 << 20);
+        let out = d.join("out");
+        let m = open(&d.join("cfg"));
+        // Removed half way: what's there goes to the bin.
+        let id = m.add(&magnet, &out).unwrap();
+        until(&m, id, |i| {
+            i.got() > 500_000 && !i.torrent.as_ref().unwrap().checking
+        });
+        assert!(out.join("one.bin").exists());
+        // Also after a restart.
+        m.close();
+        drop(m);
+        let m = open(&d.join("cfg"));
+        let had = m.items()[0].got();
+        let i = until(&m, id, |i| i.got() > had + 300_000);
+        assert_eq!(i.state, State::Active, "{had} {i:?}");
+        m.remove(id);
+        let t = Instant::now();
+        while out.join("one.bin").exists() {
+            assert!(t.elapsed() < Duration::from_secs(10), "still there");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Again, sharing afterwards until told to stop.
+        m.configure_torrents(0, 512, true);
+        let id = m.add(&magnet, &out).unwrap();
+        let i = until(&m, id, |i| i.torrent.as_ref().unwrap().sharing);
+        assert_eq!(i.state, State::Done);
+        assert!(std::fs::read(out.join("one.bin")).unwrap() == a);
+        m.stop_sharing(id);
+        assert!(!m.items()[0].torrent.as_ref().unwrap().sharing);
+        // A .torrent file that isn't one.
+        let bad = d.join("bad.torrent");
+        std::fs::write(&bad, "hello").unwrap();
+        let id = m.add(&bad.to_string_lossy(), &out).unwrap();
+        let i = until(&m, id, ended);
+        assert!(
+            matches!(&i.state, State::Failed(e) if e.contains("isn't a torrent")),
+            "{i:?}"
+        );
+        // A real one has its name and files at once (nobody to get it from).
+        let good = d.join("good one.torrent");
+        std::fs::write(&good, bytes).unwrap();
+        let id = m.add(&good.to_string_lossy(), &out).unwrap();
+        assert_eq!(m.items().last().unwrap().name, "good one");
+        let i = until(&m, id, |i| i.name == "one.bin");
+        assert_eq!(i.total, Some(12_000_000));
+        m.close();
     }
 
     #[test]

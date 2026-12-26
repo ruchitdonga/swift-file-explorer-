@@ -25,6 +25,7 @@ mod settings;
 mod setup;
 mod tags;
 mod thumbs;
+mod torrents;
 mod update;
 mod util;
 
@@ -109,6 +110,11 @@ fn main() {
     }
     if args.iter().any(|a| a == "--version") {
         println!("swift {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    // The torrent engine, started by Swift itself (see torrents.rs).
+    if args.first().is_some_and(|a| a == torrents::ARG) {
+        torrents::serve(std::io::stdin(), std::io::stdout());
         return;
     }
     // The administrator part of "Clean memory" (see memory.rs).
@@ -278,6 +284,7 @@ fn run_ui(
     );
     // The window is gone; disconnecting cloud drives can take a few seconds.
     gdrive::finish_unmounts();
+    downloads::finish();
     if let Err(e) = r {
         eprintln!("swift: {e}");
         #[cfg(windows)]

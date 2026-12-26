@@ -54,7 +54,7 @@ pub enum Msg {
     MemoryInfo(Option<crate::memory::Usage>, Vec<crate::memory::AppUse>),
     MemoryCleaned(Result<crate::memory::Cleaned, String>),
     /// A download ended (the item, unless it was only paused).
-    Download(Option<crate::downloads::Item>),
+    Download(Option<Box<crate::downloads::Item>>),
     List {
         pane: u64,
         generation: u64,
@@ -909,6 +909,16 @@ impl App {
         if self.opts.pick.is_some() {
             // Picking for the browser: opening a file chooses it.
             self.pick_confirm(Some(path));
+            return;
+        }
+        if self.settings.downloads
+            && crate::model::ext_of(&path.to_string_lossy()).eq_ignore_ascii_case("torrent")
+            && path.is_absolute()
+        {
+            match self.add_download(&path.to_string_lossy()) {
+                Ok(()) => self.open_tab(Location::Downloads, true),
+                Err(e) => self.toast(ToastKind::Error, e),
+            }
             return;
         }
         self.settings.push_recent_file(path.clone());

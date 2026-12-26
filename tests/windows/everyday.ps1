@@ -152,7 +152,22 @@ $f = "$got\big file.bin"; for ($i = 0; $i -lt 20 -and -not (Test-Path $f); $i++)
 Start-Sleep 1; $same = (Test-Path $f) -and (Get-FileHash $f).Hash -eq (Get-FileHash "$web\big file.bin").Hash
 Check "the whole file arrives" $same "$(Get-ChildItem $got | Out-String) $(Get-Content "$cfg\downloads.json" -Raw)"
 $z = "$(Get-Content -LiteralPath $f -Stream Zone.Identifier -ErrorAction SilentlyContinue)"; Check "marked as from the internet" ($z -match "ZoneId=3") $z
-Shot "downloads"; $null = Ipc "quit"; $null = $sw.WaitForExit(8000); Stop-Process $py.Id
+Shot "downloads"
+# A torrent from a sharer on this machine.
+$tor = Join-Path $env:RUNNER_TEMP "t.torrent"
+$seed = Start-Process python "`"$PSScriptRoot\seed.py`" `"$tor`" 1500" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$tor.txt"
+for ($i = 0; $i -lt 20 -and -not (Test-Path "$tor.magnet"); $i++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep 1; $m = Get-Content "$tor.magnet" -Raw; $r = Ipc "download $m"; Check "Swift takes a magnet link" ($r -match '"ok":true') $r
+Start-Sleep 4; $eng = Get-CimInstance Win32_Process -Filter "Name='swift.exe'" | Where-Object CommandLine -match "--torrent-engine"
+$mem = if ($eng) { [math]::Round((Get-Process -Id $eng.ProcessId).PrivateMemorySize64 / 1MB, 1) } else { 0 }
+Check "the torrent engine is its own process" ($null -ne $eng) "uses $mem MB"; Write-Host "INFO torrent engine: $mem MB private"; Shot "torrent"
+$f = "$got\Test_ pack\sub\film.bin"; for ($i = 0; $i -lt 60 -and (Get-Content "$cfg\downloads.json" -Raw) -notmatch "Test_ pack`",\s*`"total`": \d+,\s*`"state`": `"Done"; $i++) { Start-Sleep -Milliseconds 500 }
+$want = (Get-Content "$tor.txt" -Raw).Trim().Split(" ")[-1]; $same = (Test-Path $f) -and (Get-FileHash $f).Hash -eq $want
+Check "the whole torrent arrives" $same "$(Get-ChildItem $got -Recurse | Out-String) $(Get-Content "$cfg\downloads.json" -Raw)"
+$z = "$(Get-Content -LiteralPath $f -Stream Zone.Identifier -ErrorAction SilentlyContinue)"; Check "torrent files marked as from the internet" ($z -match "ZoneId=3") $z
+Start-Sleep 4; $eng = Get-CimInstance Win32_Process -Filter "Name='swift.exe'" | Where-Object CommandLine -match "--torrent-engine"
+Check "the engine ends with the last torrent" ($null -eq $eng); Shot "torrent-done"; Stop-Process $seed.Id
+$null = Ipc "quit"; $null = $sw.WaitForExit(8000); Stop-Process $py.Id
 
 # Closing with a cloud drive connected: a stand-in rclone that is slow to stop.
 Start-Sleep 3; $fake = Join-Path $env:RUNNER_TEMP "fakerclone"; New-Item -ItemType Directory -Force $fake | Out-Null

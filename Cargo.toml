@@ -37,12 +37,23 @@ sevenz-rust = { version = "0.6", default-features = false, features = ["compress
 # RAR browsing (C++ library, built with the platform C++ compiler).
 unrar = { version = "0.5", optional = true }
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-mp3", "symphonia-wav", "symphonia-flac", "symphonia-vorbis"] }
+# Torrents (approved; runs in its own process, see torrents.rs). On Windows it
+# uses the system's TLS and SHA-1, which keeps the exe small.
+librqbit = { version = "9.1", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 [features]
 default = ["rar"]
 rar = ["dep:unrar"]
 
+[target.'cfg(unix)'.dependencies]
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+
 [target.'cfg(windows)'.dependencies]
+# Only to choose features for librqbit.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+librqbit-core = { version = "9.1", default-features = false, features = ["sha1-crypto-hash"] }
+librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-crypto-hash"] }
 winreg = "0.56"
 windows = { version = "0.101", features = [
     "Win32_Foundation",

@@ -333,6 +333,9 @@ pub struct Settings {
     pub downloads_limit_kb: u64,
     /// Take over big downloads from the browser (needs the extension).
     pub downloads_from_browser: bool,
+    /// Torrents: upload limit (0 = none), and go on uploading when finished.
+    pub torrents_upload_kb: u64,
+    pub torrents_share: bool,
 }
 
 /// How tightly rows are packed.
@@ -420,6 +423,8 @@ impl Default for Settings {
             downloads_at_once: 3,
             downloads_limit_kb: 0,
             downloads_from_browser: false,
+            torrents_upload_kb: 512,
+            torrents_share: false,
         }
     }
 }

@@ -94,6 +94,10 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener(async (info) => {
   const url = info.linkUrl || info.srcUrl || "";
   if (info.menuItemId !== "swift-download") return;
+  if (/^magnet:/i.test(url)) {
+    askSwift(url); // the browser can't get these itself
+    return;
+  }
   if (!/^https?:/i.test(url) || !(await askSwift(url))) {
     chrome.downloads.download({ url }, () => void chrome.runtime.lastError);
   }

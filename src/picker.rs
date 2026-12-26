@@ -300,8 +300,10 @@ pub struct Fetch {
 pub fn parse_fetch(msg: &str) -> Option<Fetch> {
     let v: serde_json::Value = serde_json::from_str(msg).ok()?;
     (v["type"].as_str() == Some("download")).then_some(())?;
+    let url = v["url"].as_str()?;
     Some(Fetch {
-        url: crate::downloads::web_link(v["url"].as_str()?)?,
+        url: crate::downloads::web_link(url)
+            .or_else(|| crate::torrents::magnet_hash(url).map(|_| url.trim().to_string()))?,
         size: v["size"].as_u64(),
     })
 }
@@ -313,7 +315,10 @@ pub fn answer_fetch(f: &Fetch, s: &crate::settings::Settings) {
         _ if !s.downloads => false,
         // Only when Swift gets the very same file without being signed in.
         Some(n) => s.downloads_from_browser && crate::downloads::size_of(&f.url) == Some(n),
-        None => crate::downloads::size_of(&f.url).is_some(),
+        None => {
+            crate::torrents::magnet_hash(&f.url).is_some()
+                || crate::downloads::size_of(&f.url).is_some()
+        }
     };
     let kind = if wanted && hand_over(&f.url) {
         "taken"
@@ -580,6 +585,11 @@ mod tests {
         );
         assert!(parse_fetch(r#"{"type":"download","url":"file:///etc/passwd"}"#).is_none());
         assert!(parse_fetch(r#"{"type":"pick","url":"https://a.b/"}"#).is_none());
+        // Magnet links, but never a path to a file.
+        let m = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        let f = parse_fetch(&format!(r#"{{"type":"download","url":"{m}"}}"#));
+        assert_eq!(f.unwrap().url, m);
+        assert!(parse_fetch(r#"{"type":"download","url":"/tmp/x.torrent"}"#).is_none());
     }
 
     #[test]
