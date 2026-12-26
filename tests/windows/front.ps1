@@ -20,7 +20,7 @@ function Upload($label, $exe, $mode, $cancel) {
   $out = Join-Path $env:RUNNER_TEMP "front-$label.txt"; Remove-Item $out -ErrorAction SilentlyContinue
   $n = Start-Process node "tests/windows/chrome.mjs `"$out`" hold $mode" -PassThru -WindowStyle Hidden
   Start-Sleep 16; Write-Host "INFO $label open:  $([W]::Tops())"; Shot "front-$label-open"
-  if ($cancel) { Keys "{ESC}"; Keys "{ESC}" } elseif ($mode -eq "folder") { Keys "$files\sub{ENTER}" } else { Keys "one"; Keys "{ENTER}" }
+  if ($cancel) { Keys "%{F4}" } elseif ($mode -eq "folder") { Keys "$files\sub{ENTER}"; Keys "{ENTER}" } else { Keys "one"; Keys "{ENTER}" }
   foreach ($i in 1..4) { Start-Sleep -Milliseconds 900; $t = [W]::Tops(); Write-Host "INFO $label after: $t" }
   Shot "front-$label"; $script:got = if (Test-Path $out) { Get-Content $out } else { "" }; $script:tops = $t
 }
@@ -39,8 +39,8 @@ Check "a folder upload keeps Chrome in front" ($tops -match "^FRONT=Upload" -and
 foreach ($exe in @($swift)) {
   Get-Process swift, chrome, node -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
   Start-Process $exe "`"$files`""; Start-Sleep 6; $null = Ipc "newtab"; Start-Sleep 1
-  Write-Host "INFO before restart: $([W]::Tops())"; $null = Ipc "restart"; $bad = ""
-  foreach ($i in 1..30) { Start-Sleep -Milliseconds 200; $t = [W]::Tops(); if ($t -notmatch "^FRONT=[^>]*Swift") { $bad = $t } }
+  Write-Host "INFO before restart: $([W]::Tops())"; $null = Ipc "restart"; $bad = ""; $last = ""
+  foreach ($i in 1..60) { Start-Sleep -Milliseconds 100; $t = [W]::Tops(); if ($t -ne $last) { Write-Host "INFO restart $($i * 100) ms: $t"; $last = $t }; if ($t -notmatch "^FRONT=[^>]*Swift") { $bad = $t } }
   Write-Host "INFO after restart: $t"; Check "Swift stays in front while it restarts" (-not $bad) $bad
 }
 Get-Process swift, notepad -ErrorAction SilentlyContinue | Stop-Process -Force

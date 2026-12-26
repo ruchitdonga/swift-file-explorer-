@@ -303,3 +303,204 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.zune-jpeg]
 opt-level = "s"
+# Torrents wait for the network and the disk.
+[profile.release.package.allocator-api2]
+opt-level = "z"
+[profile.release.package.anyhow]
+opt-level = "z"
+[profile.release.package.arc-swap]
+opt-level = "z"
+[profile.release.package.assert_cfg]
+opt-level = "z"
+[profile.release.package.async-compression]
+opt-level = "z"
+[profile.release.package.async-stream]
+opt-level = "z"
+[profile.release.package.atoi]
+opt-level = "z"
+[profile.release.package.axum]
+opt-level = "z"
+[profile.release.package.axum-core]
+opt-level = "z"
+[profile.release.package.axum-extra]
+opt-level = "z"
+[profile.release.package.backon]
+opt-level = "z"
+[profile.release.package.bitvec]
+opt-level = "z"
+[profile.release.package.chacha20]
+opt-level = "z"
+[profile.release.package.chardetng]
+opt-level = "z"
+[profile.release.package.compression-codecs]
+opt-level = "z"
+[profile.release.package.compression-core]
+opt-level = "z"
+[profile.release.package.const_panic]
+opt-level = "z"
+[profile.release.package.crypto-hash]
+opt-level = "z"
+[profile.release.package.darling]
+opt-level = "z"
+[profile.release.package.darling_core]
+opt-level = "z"
+[profile.release.package.dashmap]
+opt-level = "z"
+[profile.release.package.data-encoding]
+opt-level = "z"
+[profile.release.package.dontfrag]
+opt-level = "z"
+[profile.release.package.funty]
+opt-level = "z"
+[profile.release.package.futures]
+opt-level = "z"
+[profile.release.package.futures-channel]
+opt-level = "z"
+[profile.release.package.futures-executor]
+opt-level = "z"
+[profile.release.package.futures-io]
+opt-level = "z"
+[profile.release.package.futures-sink]
+opt-level = "z"
+[profile.release.package.futures-timer]
+opt-level = "z"
+[profile.release.package.governor]
+opt-level = "z"
+[profile.release.package.http]
+opt-level = "z"
+[profile.release.package.http-body]
+opt-level = "z"
+[profile.release.package.http-body-util]
+opt-level = "z"
+[profile.release.package.httparse]
+opt-level = "z"
+[profile.release.package.httpdate]
+opt-level = "z"
+[profile.release.package.hyper]
+opt-level = "z"
+[profile.release.package.hyper-tls]
+opt-level = "z"
+[profile.release.package.hyper-util]
+opt-level = "z"
+[profile.release.package.ident_case]
+opt-level = "z"
+[profile.release.package.intervaltree]
+opt-level = "z"
+[profile.release.package.ipnet]
+opt-level = "z"
+[profile.release.package.leaky-bucket]
+opt-level = "z"
+[profile.release.package.librqbit]
+opt-level = "z"
+[profile.release.package.librqbit-bencode]
+opt-level = "z"
+[profile.release.package.librqbit-buffers]
+opt-level = "z"
+[profile.release.package.librqbit-clone-to-owned]
+opt-level = "z"
+[profile.release.package.librqbit-core]
+opt-level = "z"
+[profile.release.package.librqbit-dht]
+opt-level = "z"
+[profile.release.package.librqbit-dualstack-sockets]
+opt-level = "z"
+[profile.release.package.librqbit-lsd]
+opt-level = "z"
+[profile.release.package.librqbit-peer-protocol]
+opt-level = "z"
+[profile.release.package.librqbit-sha1-wrapper]
+opt-level = "z"
+[profile.release.package.librqbit-tracker-comms]
+opt-level = "z"
+[profile.release.package.librqbit-upnp]
+opt-level = "z"
+[profile.release.package.librqbit-utp]
+opt-level = "z"
+[profile.release.package.matchit]
+opt-level = "z"
+[profile.release.package.metrics]
+opt-level = "z"
+[profile.release.package.mime]
+opt-level = "z"
+[profile.release.package.mime_guess]
+opt-level = "z"
+[profile.release.package.native-tls]
+opt-level = "z"
+[profile.release.package.network-interface]
+opt-level = "z"
+[profile.release.package.nonzero_ext]
+opt-level = "z"
+[profile.release.package.num]
+opt-level = "z"
+[profile.release.package.num-complex]
+opt-level = "z"
+[profile.release.package.num-iter]
+opt-level = "z"
+[profile.release.package.ppv-lite86]
+opt-level = "z"
+[profile.release.package.quanta]
+opt-level = "z"
+[profile.release.package.radium]
+opt-level = "z"
+[profile.release.package.rand_chacha]
+opt-level = "z"
+[profile.release.package.rapidhash]
+opt-level = "z"
+[profile.release.package.raw-cpuid]
+opt-level = "z"
+[profile.release.package.reqwest]
+opt-level = "z"
+[profile.release.package.ringbuf]
+opt-level = "z"
+[profile.release.package.rlimit]
+opt-level = "z"
+[profile.release.package.rustls-pki-types]
+opt-level = "z"
+[profile.release.package.schannel]
+opt-level = "z"
+[profile.release.package.serde_html_form]
+opt-level = "z"
+[profile.release.package.serde_path_to_error]
+opt-level = "z"
+[profile.release.package.serde_urlencoded]
+opt-level = "z"
+[profile.release.package.serde_with]
+opt-level = "z"
+[profile.release.package.size_format]
+opt-level = "z"
+[profile.release.package.socket2]
+opt-level = "z"
+[profile.release.package.spinning_top]
+opt-level = "z"
+[profile.release.package.strsim]
+opt-level = "z"
+[profile.release.package.sync_wrapper]
+opt-level = "z"
+[profile.release.package.tap]
+opt-level = "z"
+[profile.release.package.tokio-native-tls]
+opt-level = "z"
+[profile.release.package.tokio-socks]
+opt-level = "z"
+[profile.release.package.tokio-stream]
+opt-level = "z"
+[profile.release.package.tokio-util]
+opt-level = "z"
+[profile.release.package.tower]
+opt-level = "z"
+[profile.release.package.tower-http]
+opt-level = "z"
+[profile.release.package.tower-layer]
+opt-level = "z"
+[profile.release.package.tower-service]
+opt-level = "z"
+[profile.release.package.try-lock]
+opt-level = "z"
+[profile.release.package.typewit]
+opt-level = "z"
+[profile.release.package.unicase]
+opt-level = "z"
+[profile.release.package.want]
+opt-level = "z"
+[profile.release.package.wyz]
+opt-level = "z"

@@ -306,7 +306,8 @@ fn take_over(dlg: HWND, exe: &Path) {
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty())
-            .map(PathBuf::from)
+            // The dialog refuses forward slashes.
+            .map(|l| PathBuf::from(l.replace('/', "\\")))
             .collect(),
         Err(_) => return restore(dlg), // Swift didn't start: keep Windows'
     };

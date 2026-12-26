@@ -132,13 +132,18 @@ pub fn front_when_open(pid: u32) {
     unsafe {
         let _ = AllowSetForegroundWindow(pid);
     }
-    let t = std::time::Instant::now();
-    while t.elapsed() < std::time::Duration::from_secs(8) {
-        if let Some(h) = window_of(pid) {
-            to_front(h);
-            return;
-        }
+    // It has to stay there for a moment: while it starts, Windows may
+    // still be busy handing over.
+    let (t, mut good) = (std::time::Instant::now(), 0);
+    while good < 5 && t.elapsed() < std::time::Duration::from_secs(8) {
         std::thread::sleep(std::time::Duration::from_millis(40));
+        let Some(h) = window_of(pid) else { continue };
+        if front_window() == h {
+            good += 1;
+        } else {
+            good = 0;
+            to_front(h);
+        }
     }
 }
 
