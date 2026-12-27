@@ -297,6 +297,25 @@ pub struct Pane {
     pub git: super::git_ui::PaneGit,
     pub photos: super::photos::PanePhotos,
     pub columns: super::columns::PaneColumns,
+    /// Picking for another app: only these files, or only folders.
+    pub only: Option<Only>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Only {
+    Folders,
+    /// Folders and files with these endings (`.png,.jpg`).
+    Files(String),
+}
+
+impl Only {
+    fn shows(&self, e: &Entry) -> bool {
+        e.is_dir()
+            || match self {
+                Only::Folders => false,
+                Only::Files(accept) => crate::picker::ends_like(accept, &e.name),
+            }
+    }
 }
 
 impl Pane {
@@ -346,6 +365,7 @@ impl Pane {
             git: Default::default(),
             photos: Default::default(),
             columns: Default::default(),
+            only: None,
             dup_stats: Default::default(),
         }
     }
@@ -963,7 +983,7 @@ impl Pane {
         self.rows_dirty = false;
         let entries = &self.list.entries;
         let filtered: Vec<u32>;
-        let order: &[u32] = if show_hidden && show_system {
+        let order: &[u32] = if show_hidden && show_system && self.only.is_none() {
             &self.list.order
         } else {
             filtered = self
@@ -974,7 +994,9 @@ impl Pane {
                 .filter(|&i| {
                     let e = &entries[i as usize];
                     let system = e.flags & model::flags::SYSTEM != 0;
-                    (show_hidden || !e.is_hidden()) && (show_system || !system)
+                    (show_hidden || !e.is_hidden())
+                        && (show_system || !system)
+                        && self.only.as_ref().is_none_or(|o| o.shows(e))
                 })
                 .collect();
             &filtered

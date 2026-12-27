@@ -277,6 +277,7 @@ struct ClosedTab {
 pub struct App {
     ctx: egui::Context,
     settings: Settings,
+    pick: pick_ui::PickState,
     settings_dirty: bool,
     last_save: Instant,
     /// Hash of the open tabs as last saved (see `tabs_hash`).
@@ -363,6 +364,7 @@ impl App {
         let mut app = Self {
             ctx: ctx.clone(),
             settings,
+            pick: Default::default(),
             settings_dirty: false,
             last_save: Instant::now(),
             saved_tabs: None,
@@ -1437,7 +1439,7 @@ impl App {
         let gap = if d.flat() { 6.0 } else { f32::from(d.gap) };
         if self.opts.pick.is_some() {
             let bar = Rect::from_min_max(
-                egui::pos2(full.left(), full.bottom() - pick_ui::BAR_H),
+                egui::pos2(full.left(), full.bottom() - self.pick_height()),
                 full.max,
             );
             full.max.y = bar.top() - gap;
@@ -1518,10 +1520,15 @@ impl App {
         let show_hidden = self.settings.show_hidden;
         let show_system = self.settings.show_system;
         let show_ext = self.settings.show_extensions;
+        let only = self.pick_only();
         let renaming = ops_ui::renaming_in(&mut self.ops, &self.tabs[tab].panes[idx]);
         let cut_set = &self.ops.cut;
         let pane = &mut self.tabs[tab].panes[idx];
         let is_search = pane.search.is_some();
+        if pane.only != only {
+            pane.only = only;
+            pane.rows_dirty = true;
+        }
         // Search already filtered hidden files at the walker.
         pane.rebuild_rows(show_hidden || is_search, show_system);
         match pane.loc.clone() {

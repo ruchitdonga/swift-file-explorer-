@@ -28,8 +28,7 @@ $r = Dialog "single" "$files\one.txt"; Check "one file" ($r -eq "$files\one.txt"
 $r = Dialog "multi" @("$files\one.txt", "$files\two two.txt"); Check "two files" ($r -eq "$files\one.txt|$files\two two.txt" -or $r -eq "$files\two two.txt|$files\one.txt") "$r"; if ($open) { $dump }
 $r = Dialog "filter" "$files\pic.png"; Check "with a type filter" ($r -eq "$files\pic.png") "$r"; if ($open) { $dump }
 $r = Dialog "cancelled" @(); Check "cancel in Swift cancels" ($r -eq "CANCEL") "$r"; if ($open) { $dump }
-$null = Dialog "save" "$files\one.txt" 5; Check "Save dialog left alone" $open "it was taken over"
-$null = Dialog "folder" "$files\one.txt" 5; Check "folder picker left alone" $open "it was taken over"
+# Save and folder dialogs: dialogs.ps1.
 
 [IO.File]::WriteAllLines($pick, [string[]]@("$files\one.txt", "$files\two two.txt"))
 $out = Join-Path $env:RUNNER_TEMP "chrome.txt"; node tests/windows/chrome.mjs $out

@@ -1339,11 +1339,11 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
     let mut d = dlg_on;
     row(
         ui,
-        "Use Swift for Open dialogs in other apps",
+        "Use Swift for file dialogs in other apps",
         Some(
-            "When an app or a website shows Windows' Open dialog (to attach or upload a file), Swift opens \
-             instead and hands it the files you pick. Hold Shift to get Windows' dialog. \
-             Save dialogs and folder pickers stay as they are.",
+            "When an app or a website shows Windows' Open, Save or Select Folder dialog, Swift opens \
+             instead, in the same folder, and hands over what you choose. Hold Shift to get \
+             Windows' dialog.",
         ),
         |ui| {
             if switch(ui, &mut d)

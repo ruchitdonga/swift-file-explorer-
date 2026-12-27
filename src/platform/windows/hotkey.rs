@@ -222,7 +222,8 @@ pub(super) fn name_box(dlg: HWND) -> Option<HWND> {
 }
 
 /// The File name box and the control id that identified it (0x47C in Open
-/// dialogs, 0x480 in folder pickers and old-style dialogs).
+/// dialogs, 0x480 in folder pickers and old-style dialogs, `SAVE_BOX` in
+/// today's Save dialogs).
 pub(super) fn name_box_id(dlg: HWND) -> Option<(HWND, i32)> {
     if dlg.is_invalid() || class_of(dlg) != "#32770" {
         return None;
@@ -244,7 +245,7 @@ pub(super) fn name_box_id(dlg: HWND) -> Option<(HWND, i32)> {
                 let mut p = h;
                 for _ in 0..3 {
                     let id = GetDlgCtrlID(p);
-                    if id == 0x47C || id == 0x480 {
+                    if id == 0x47C || id == 0x480 || (id == SAVE_BOX && in_save_host(p)) {
                         f.edit = Some((h, id));
                         return BOOL(0);
                     }
@@ -263,6 +264,26 @@ pub(super) fn name_box_id(dlg: HWND) -> Option<(HWND, i32)> {
         let _ = EnumChildWindows(Some(dlg), Some(visit), LPARAM(&mut f as *mut Find as isize));
     }
     f.edit
+}
+
+/// Control id of the name box in the Save dialog of Windows Vista and later.
+pub(super) const SAVE_BOX: i32 = 0x3E9;
+
+/// Id 0x3E9 is also used elsewhere: the name box sits in a combo box on one
+/// of the dialog's own carriers.
+fn in_save_host(h: HWND) -> bool {
+    let mut p = h;
+    for _ in 0..3 {
+        // SAFETY: plain window query.
+        match unsafe { GetParent(p) } {
+            Ok(q) if !q.is_invalid() => p = q,
+            _ => return false,
+        }
+        if class_of(p) == "FloatNotifySink" {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn set_text(edit: HWND, text: &str) {

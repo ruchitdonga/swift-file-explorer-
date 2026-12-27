@@ -27,6 +27,22 @@ pub const MAX_TOTAL: u64 = 1 << 30;
 /// a little faster; the browser's message pipe is the bottleneck.
 const CHUNK: usize = 512 * 1024;
 
+/// What the window is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Open,
+    Save,
+    Folder,
+}
+
+/// A line of a dialog's file-type box: its text and the endings
+/// (`.png,.jpg`; empty = everything).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileType {
+    pub label: String,
+    pub accept: String,
+}
+
 /// What the page asked for, and where the window puts the answer.
 #[derive(Clone)]
 pub struct PickRequest {
@@ -37,17 +53,57 @@ pub struct PickRequest {
     pub site: String,
     /// Set by the window: `Some(files)` on Upload.
     pub result: Arc<Mutex<Option<Vec<PathBuf>>>>,
-    /// For another app's Open dialog (`site` is then the app's name):
+    /// For another app's file dialog (`site` is then the app's name):
     /// "Open" wording, no size limit, files from one folder.
     pub for_app: bool,
+    pub kind: Kind,
+    /// The dialog's file types and the one it shows.
+    pub types: Vec<FileType>,
+    pub type_at: usize,
+    /// Save: the name the app suggests.
+    pub name: String,
+    /// The folder the dialog shows.
+    pub folder: Option<PathBuf>,
+    /// Set by the window: the file type chosen, or `WINDOWS` for "show me
+    /// Windows' own dialog".
+    pub answer: Arc<std::sync::atomic::AtomicUsize>,
     /// Windows: the asking program's window, to go back to.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub owner: isize,
 }
 
+/// `PickRequest::answer`: the user wants Windows' own dialog.
+pub const WINDOWS: usize = usize::MAX;
+
+/// What the dialog helper gets back from the picker's output.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Default, PartialEq)]
+pub struct Picked {
+    pub paths: Vec<PathBuf>,
+    pub type_at: Option<usize>,
+    /// Show Windows' dialog instead.
+    pub system: bool,
+}
+
+/// Reads what `print_result` wrote. The extra lines start with a `|`, which
+/// no path does.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn parse_result(out: &str) -> Picked {
+    let mut r = Picked::default();
+    for l in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match l.strip_prefix('|') {
+            Some("windows") => r.system = true,
+            Some(x) => r.type_at = x.strip_prefix("type ").and_then(|n| n.parse().ok()),
+            None => r.paths.push(PathBuf::from(l)),
+        }
+    }
+    r
+}
+
 impl PickRequest {
-    /// `swift --pick-dialog --title <app> --accept <.png,.jpg>`: the picker
-    /// for another app's Open dialog. Prints the chosen paths, one per line.
+    /// `swift --pick-dialog --title <app> --kind open --types <label|.png,.jpg
+    /// per line>`: the picker for another app's file dialog. Prints the
+    /// chosen paths, one per line.
     pub fn for_dialog(args: &[String]) -> Self {
         let val = |k: &str| {
             args.iter()
@@ -56,12 +112,34 @@ impl PickRequest {
                 .cloned()
                 .unwrap_or_default()
         };
+        let kind = match val("--kind").as_str() {
+            "save" => Kind::Save,
+            "folder" => Kind::Folder,
+            _ => Kind::Open,
+        };
+        let types: Vec<FileType> = val("--types")
+            .lines()
+            .filter_map(|l| l.rsplit_once('|'))
+            .map(|(label, accept)| FileType {
+                label: label.trim().to_string(),
+                accept: accept.to_string(),
+            })
+            .collect();
+        let type_at: usize = val("--type").parse().unwrap_or(0);
+        let type_at = type_at.min(types.len().saturating_sub(1));
+        let folder = PathBuf::from(val("--folder"));
         PickRequest {
-            multiple: true,
+            multiple: kind == Kind::Open,
             accept: val("--accept"),
             site: val("--title"),
             result: Arc::new(Mutex::new(None)),
             for_app: true,
+            kind,
+            answer: Arc::new(type_at.into()),
+            types,
+            type_at,
+            name: val("--name"),
+            folder: (folder.is_absolute() && folder.is_dir()).then_some(folder),
             owner: val("--owner").parse().unwrap_or(0),
         }
     }
@@ -71,6 +149,15 @@ impl PickRequest {
         use std::io::Write;
         let picked = self.result.lock().ok().and_then(|mut r| r.take());
         let mut out = std::io::stdout().lock();
+        match self.answer.load(std::sync::atomic::Ordering::Relaxed) {
+            WINDOWS => {
+                let _ = writeln!(out, "|windows");
+            }
+            n if !self.types.is_empty() => {
+                let _ = writeln!(out, "|type {n}");
+            }
+            _ => {}
+        }
         for p in picked.unwrap_or_default() {
             let _ = writeln!(out, "{}", p.display());
         }
@@ -241,6 +328,32 @@ pub fn accepts(accept: &str, name: &str) -> bool {
     })
 }
 
+/// Does the name end in one of the endings of `accept` (`.png,.tar.gz`)?
+pub fn ends_like(accept: &str, name: &str) -> bool {
+    accept.split(',').any(|e| {
+        let (n, e) = (name.as_bytes(), e.as_bytes());
+        !e.is_empty() && n.len() > e.len() && n[n.len() - e.len()..].eq_ignore_ascii_case(e)
+    })
+}
+
+/// The name to save under when the file type `to` is chosen: an ending of
+/// the old type goes, and the new type's first one is added unless the name
+/// has one that fits. A name keeps an ending of its own (`notes.v2`).
+pub fn name_for_type(name: &str, from: &str, to: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() || to.is_empty() || ends_like(to, name) {
+        return name.to_string();
+    }
+    let old = from
+        .split(',')
+        .filter(|e| !e.is_empty() && ends_like(e, name))
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let stem = name.get(..name.len() - old).unwrap_or(name);
+    format!("{stem}{}", to.split(',').next().unwrap_or_default())
+}
+
 /// Stream `files` to the browser: file / chunk… / end per file, then done.
 pub fn send_files(w: &mut impl Write, files: &[PathBuf]) -> std::io::Result<()> {
     let mut buf = vec![0u8; CHUNK];
@@ -385,6 +498,12 @@ pub fn parse_request(msg: &str) -> Option<PickRequest> {
         site: json_str(msg, "site").unwrap_or_default(),
         result: Arc::new(Mutex::new(None)),
         for_app: false,
+        kind: Kind::Open,
+        types: Vec::new(),
+        type_at: 0,
+        name: String::new(),
+        folder: None,
+        answer: Default::default(),
         #[cfg(windows)]
         owner: crate::platform::windows::helpers::front_window(),
         #[cfg(not(windows))]
@@ -566,6 +685,39 @@ pub fn is_installed() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_follow_the_type() {
+        let f = name_for_type;
+        assert_eq!(f("report.docx", ".docx", ".pdf"), "report.pdf");
+        assert_eq!(f("report", "", ".jpg,.jpeg"), "report.jpg");
+        assert_eq!(f("a.JPEG", ".png", ".jpg,.jpeg"), "a.JPEG");
+        assert_eq!(f("notes.v2", ".txt", ".txt"), "notes.v2.txt");
+        assert_eq!(f("x.tar.gz", ".gz,.tar.gz", ".zip"), "x.zip");
+        assert_eq!(f("any.thing", ".txt", ""), "any.thing");
+        assert!(!ends_like(".png", ".png"), "a name that is only an ending");
+    }
+
+    #[test]
+    fn dialog_answers() {
+        let r = parse_result("|type 2\nC:\\a b\\x.txt\r\n\n");
+        assert_eq!((r.type_at, r.system, r.paths.len()), (Some(2), false, 1));
+        assert!(parse_result("|windows\n").system);
+        assert_eq!(parse_result(""), Picked::default());
+        let args: Vec<String> = [
+            "--kind",
+            "save",
+            "--types",
+            "Text (*.txt)|.txt\nAll|",
+            "--type",
+            "9",
+        ]
+        .map(String::from)
+        .to_vec();
+        let q = PickRequest::for_dialog(&args);
+        assert_eq!((q.kind, q.types.len(), q.type_at), (Kind::Save, 2, 1));
+        assert_eq!(q.types[0].accept, ".txt");
+    }
 
     #[test]
     fn base64_matches_rfc4648() {

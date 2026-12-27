@@ -178,6 +178,12 @@ cargo test
 - **Quick Look** (Space): a large preview of images, PDFs and other
   shell-previewable files, text and folders. Arrow keys move to the next
   file, Enter opens it, P plays or pauses audio (mp3, wav, flac, ogg).
+- **Videos in Quick Look**: Space plays a video right there, with a seek
+  bar, time, volume, mute, speed (0.5× to 2×), repeat and full screen. **P**
+  or **K** plays and pauses, **Shift+←/→** jumps 5 seconds, **J**/**L** 10,
+  **M** mutes, **F** is full screen; ←/→ still go to the next file. Windows'
+  own player does the work (on the graphics card); for formats it doesn't
+  know, and on Linux, Swift uses ffmpeg if it is there.
 - **Live updates**: the folder refreshes by itself when files change
   outside Swift.
 - **Quick search anywhere** (Settings › Integration, off by default): press
@@ -465,14 +471,15 @@ cargo test
   Swift gets each file over several connections, with pause, resume (also
   after a restart) and a speed limit. It can take over big downloads from
   the browser, and get torrents. See [Download manager](#download-manager).
-- **Swift for Open dialogs in other apps** (Windows, Settings ›
-  Integration, off by default): when any app shows Windows' Open dialog to
-  attach or upload a file (Claude, Chrome, WhatsApp, Discord, Office…), Swift's
-  picker opens instead. Pick files and click Open: Swift types them into
-  the app's own dialog and presses Open, so the app gets them as usual.
-  Cancel cancels. Hold **Shift** while the dialog opens to get Windows'
-  dialog. Save dialogs and folder pickers are left alone. See
-  [Open dialogs in other apps](#open-dialogs-in-other-apps).
+- **Swift for file dialogs in other apps** (Windows, Settings ›
+  Integration, off by default): when any app shows Windows' Open, Save or
+  Select Folder dialog (Claude, Chrome, WhatsApp, Discord, Office…),
+  Swift's picker opens instead, in the same folder and with the same file
+  types. Swift types your choice into the app's own dialog and presses its
+  button, so the app gets it as usual. Before a file is replaced, Windows
+  asks. Cancel cancels; "Windows' dialog", or holding **Shift** while the
+  dialog opens, gets you the usual one. See
+  [File dialogs in other apps](#file-dialogs-in-other-apps).
 - **Ctrl+G in file dialogs** (Windows, Settings, off by default): in a
   standard Open or Save dialog, such as a browser's upload picker, Ctrl+G
   goes to the folder open in Swift and types the names of the files
@@ -682,21 +689,31 @@ created that is left empty. It also deletes the `SwiftWinE` sign-in entry
 `DisabledHotkeys`, but only if Swift added it. Explorer takes Win+E back
 at its next restart.
 
-### Open dialogs in other apps
+### File dialogs in other apps
 
-**"Use Swift for Open dialogs in other apps"** (Settings › Integration,
+**"Use Swift for file dialogs in other apps"** (Settings › Integration,
 Windows, off by default). A small background helper (`swift.exe
---dialog-agent`, no window) checks the front window a few times a second.
-When it's a standard Windows Open dialog (recognised by its File name box,
-whatever its button says; Save dialogs and "Select Folder" pickers are
-skipped), the helper hides it and
-opens Swift's picker, filtered to the file types the dialog asks for.
-Pick files and click Open (or double-click one): Swift types the full
-path, or the folder and then the names for several files from one
-folder, into the dialog's File name box and presses Open. Cancel presses
-the dialog's Cancel. If the dialog refuses the answer (an app that takes
-one file, say), it comes back so you can see why. Hold Shift while the
-dialog opens to keep Windows' dialog that time.
+--dialog-agent`, no window) is told by Windows when another window comes to
+the front. When it's a standard Windows Open, Save or Select Folder dialog
+(recognised by its name box, whatever its button says), the helper hides it
+and opens Swift's picker in the folder the dialog shows.
+
+- **Open**: only files of the types the dialog asks for are listed; the box
+  at the bottom has the dialog's other types, and "Every file". Several
+  files have to be in one folder.
+- **Save**: the name the app suggests is ready to be typed over, and the
+  dialog's file types are there. A new type changes the name's ending. A
+  typed folder name goes there. If the file exists the button says
+  "Replace…", and Windows' own question comes before anything is replaced;
+  "No" brings you back to Swift.
+- **Select Folder**: takes the selected folder, or the one that is open.
+
+Swift types the answer into the dialog's name box and presses its button.
+Cancel presses the dialog's Cancel. If the dialog refuses the answer (an app
+that takes one file, say), or Swift can't open, the Windows dialog comes
+back. "Windows' dialog" in the picker does that too, and holding Shift while
+the dialog opens keeps it from the start. Dialogs of programs that run as
+administrator are left alone, and so is the old tree-style folder dialog.
 
 Nothing is injected into other programs and the system dialog isn't
 replaced: the app still gets its answer from its own dialog, through
@@ -833,10 +850,8 @@ No registry keys.
 
 ### File dialogs
 
-Swift doesn't replace the file dialog that other programs open: that
-dialog runs inside the other program, so swapping it would mean injecting
-code into that program or hooking it. For browsers, use
-[Browser uploads](#browser-uploads). Elsewhere:
+Swift can answer other programs' file dialogs for you, see [File dialogs in
+other apps](#file-dialogs-in-other-apps). Without that switch:
 
 - **Drag and drop**: drag files from Swift onto the page or the dialog.
 - **Copy as path** (Ctrl+Shift+C), then paste into the dialog's File name

@@ -1,5 +1,5 @@
-# Runs Swift's Windows helpers on a real Windows machine: real Open dialogs,
-# a real Chrome upload and "Show in folder", and everyday use. Started by hand, or by pushing
+# Runs Swift's Windows helpers on a real Windows machine: real file
+# dialogs, a real Chrome upload, "Show in folder", video and everyday use. Started by hand, or by pushing
 # to the windows-checks branch.
 name: Windows checks
 
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [helpers, everyday, front, electron]
+        script: [helpers, dialogs, video, everyday, front, electron]
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

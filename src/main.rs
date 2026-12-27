@@ -158,7 +158,7 @@ fn main() {
         }
         return;
     }
-    // Another app's Open dialog asked for files (see dialogs.rs).
+    // Another app's file dialog asked for files (see dialogs.rs).
     if args.iter().any(|a| a == "--pick-dialog") {
         let req = picker::PickRequest::for_dialog(&args);
         #[cfg(debug_assertions)]
@@ -166,7 +166,11 @@ fn main() {
             return;
         }
         let settings = settings::Settings::load();
-        let start = settings.last_folder.clone().filter(|p| p.is_dir());
+        let start = req
+            .folder
+            .clone()
+            .or_else(|| settings.last_folder.clone())
+            .filter(|p| p.is_dir());
         run_ui(settings, start, false, t0, Some(req.clone()));
         req.print_result();
         return;
@@ -245,8 +249,18 @@ fn run_ui(
 ) {
     let [w, h] = settings.window_size;
     let title = match &pick {
-        Some(p) if p.for_app && !p.site.is_empty() => format!("Open in {} - Swift", p.site),
-        Some(p) if p.for_app => "Open - Swift".to_string(),
+        Some(p) if p.for_app => {
+            let what = match p.kind {
+                picker::Kind::Open => "Open",
+                picker::Kind::Save => "Save",
+                picker::Kind::Folder => "Choose a folder",
+            };
+            match (p.site.is_empty(), p.kind) {
+                (true, _) => format!("{what} - Swift"),
+                (_, picker::Kind::Open) => format!("{what} in {} - Swift", p.site),
+                _ => format!("{what} from {} - Swift", p.site),
+            }
+        }
         Some(p) if !p.site.is_empty() => format!("Choose files to upload to {} - Swift", p.site),
         Some(_) => "Choose files to upload - Swift".to_string(),
         None => "Swift".to_string(),
