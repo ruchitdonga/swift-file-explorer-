@@ -99,7 +99,7 @@ fn card(ui: &mut Ui, pal: &theme::Pal, size: egui::Vec2) -> (Rect, egui::Respons
     ui.painter().rect(
         r,
         CornerRadius::same(theme::card_radius()),
-        if hovered { pal.field_hover } else { pal.field },
+        super::design::now().field_fill(pal, hovered),
         egui::Stroke::new(
             1.0,
             if hovered {

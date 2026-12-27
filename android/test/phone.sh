@@ -3,6 +3,8 @@
 # machine. For the test machines of GitHub: see .github/workflows/phone.yml.
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+# The app's texts hold characters like ›; without this grep sees "binary" data.
+export LC_ALL=C.UTF-8
 W=$(mktemp -d); mkdir -p shots "$W"/{home/Downloads,cfg,f}; bad=0
 P=io.github.ruchitdonga.swift
 
@@ -47,6 +49,8 @@ done
 echo "booted after $SECONDS s"
 adb shell getprop ro.build.version.release
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
+# Slow machines: no "isn't responding" windows of other apps over ours.
+adb shell settings put global hide_error_dialogs 1
 adb shell svc power stayon true; adb shell input keyevent 82; adb shell cmd uimode night yes >/dev/null
 sleep 10
 ok "installs" 'adb install -r swift.apk | grep Success' install
@@ -62,10 +66,13 @@ ok "says what to do when no PC is found" 'at "No PC found yet" >/dev/null' none
 adb shell cmd uimode night no >/dev/null; sleep 3; phone light; adb shell cmd uimode night yes >/dev/null; sleep 2
 
 # Choose a file and send it to an address.
-tap Files; sleep 3; phone picker
-at "notes.txt" 4 >/dev/null || { tap "Show roots"; tap "Downloads"; sleep 2; }
-tap "notes.txt"; sleep 2; phone chosen
-ok "a file is chosen" 'at "1 file" >/dev/null' chosen
+choose() {
+    tap Files; sleep 3; phone "${2:-picker}"
+    at "$1" 4 >/dev/null || { tap "Show roots"; tap "Downloads"; sleep 2; }
+    tap "$1"; sleep 2
+}
+choose "notes.txt"; phone chosen
+ok "a file is chosen" 'at "1 file  " >/dev/null' chosen
 tap "Or its address"; adb shell input text 10.0.2.2; sleep 1; phone typed; adb shell input keyevent 66
 ok "shows the code" 'at "Is this Living room" >/dev/null' code
 phone check; sleep 1; pc pc-check
@@ -77,17 +84,16 @@ sleep 1; phone sent; pc pc-done
 ok "both remember" 'grep -q "\"name\"" "$W/cfg/nearby.json"' remember
 tap Done
 
-# Share a big file from another app, and switch the screen off meanwhile.
-id() { adb shell "content query --uri content://media/external/file --projection _id:_display_name" | grep "_display_name=$1" | grep -oE '_id=[0-9]+' | head -1 | cut -d= -f2 | tr -d '\r'; }
-v=$(id film.mp4); j=$(id "holiday picture.jpg"); echo "film $v picture $j"
-share() { adb shell "am start -a android.intent.action.$1 -t '$2' $3 --grant-read-uri-permission -n $P/.MainActivity" | tail -1; sleep 3; }
-share SEND video/mp4 "--eu android.intent.extra.STREAM content://media/external/file/$v"
-ok "a shared file is there" 'at "1 file" >/dev/null' share
+# A big file, and the screen goes off meanwhile.
+share() { adb shell "am start -a android.intent.action.$1 -t '$2' $3 -n $P/.MainActivity" | tail -1; sleep 3; }
+choose film.mp4 picker-big
+ok "a big file is chosen" 'at "1 file  " >/dev/null' share
 phone shared
-tap "Or its address"; adb shell input text 10.0.2.2; adb shell input keyevent 66; sleep .6; phone moving
-adb shell input keyevent 26
+tap "Or its address"; adb shell input text 10.0.2.2; adb shell input keyevent 66; sleep .8; adb shell input keyevent 26
 ok "goes on with the screen off, without a question" 'got "$W/film.mp4" film.mp4 90' big
-adb shell input keyevent 224; adb shell input keyevent 82; sleep 2; phone big-sent
+adb shell input keyevent 224; adb shell input keyevent 82; sleep 2
+at "Allow Swift" 2 >/dev/null && { phone notifications; tap "Allow"; }
+phone big-sent
 adb shell dumpsys activity services $P | grep -c "ServiceRecord" | sed 's/^/services left: /'
 ok "the service ends" '! adb shell dumpsys activity services $P | grep -q ServiceRecord' service
 adb shell dumpsys meminfo $P | grep -E "TOTAL( PSS)?:? " | head -1
@@ -100,7 +106,7 @@ ok "a shared link arrives" 'got "$W/link" "Shared text.txt"' text
 tap Done
 
 # Errors in words.
-share SEND image/jpeg "--eu android.intent.extra.STREAM content://media/external/file/$j"
+choose "holiday picture.jpg" picker-photo
 tap "Or its address"; adb shell input text 8.8.8.8; adb shell input keyevent 66; sleep 1
 ok "only the own network" 'at "Or its address|text=\"8.8.8.8" >/dev/null' far
 kill $swift; sleep 1
@@ -108,7 +114,7 @@ adb shell input keyevent 67 67 67 67 67 67 67; adb shell input text 10.0.2.2; ad
 ok "says that the PC can't be reached" 'at "Can.t reach that PC" >/dev/null' reach
 phone unreachable
 tap Back
-ok "and keeps the files" 'at "1 file" >/dev/null' keep
+ok "and keeps the files" 'at "1 file  " >/dev/null' keep
 ok "never crashed" '! adb logcat -d | grep -A12 "FATAL EXCEPTION" | grep -A12 "'$P'"' crash
 adb logcat -d | grep -E "AndroidRuntime|$P" | grep -iE " E | W " | tail -15
 grep -i panick "$W/swift.log"

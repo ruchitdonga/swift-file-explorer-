@@ -1,7 +1,8 @@
 //! View menu (sort, group, hidden files, extensions) and the Settings
 //! window, including the opt-in default-file-manager toggle.
 
-use super::{App, ToastKind};
+use super::theme::{self, Pal};
+use super::{App, ToastKind, design};
 use crate::model::{GroupBy, SortKey};
 use crate::settings::{Theme, ViewMode};
 use egui::{RichText, Ui};
@@ -281,76 +282,150 @@ impl App {
                     out.send(super::Msg::DefaultFm(now));
                 });
         }
-        let mut open = true;
         let screen = ctx.content_rect();
         // Fits any window size (Swift's window can be as small as 480 x 320).
-        // (Sizes are the content; the title bar adds about 60 px.)
-        let min = egui::vec2(360.0, 180.0);
-        let max = egui::vec2(
-            (screen.width() - 16.0).max(min.x),
-            (screen.height() - 76.0).max(min.y),
-        );
-        let size = egui::vec2(
-            (screen.width() - 40.0).clamp(min.x, 820.0).min(max.x),
-            (screen.height() - 100.0).clamp(min.y, 620.0).min(max.y),
-        );
+        let min = egui::vec2(400.0, 240.0);
+        let max = (screen.size() - egui::vec2(16.0, 16.0)).max(min);
+        let size = (screen.size() - egui::vec2(40.0, 40.0))
+            .clamp(min, egui::vec2(880.0, 660.0))
+            .min(max);
+        let (d, pal) = (design::now(), theme::pal_ctx(ctx));
+        let round = if d.flat() { d.card } else { d.pane.max(d.card) };
+        let glass = d.tabs == design::Tabs::Glass;
+        let fill = if glass { pal.gap } else { d.page_fill(&pal) };
+        let line = if glass {
+            egui::Stroke::new(1.0, pal.text.gamma_multiply(0.18))
+        } else {
+            egui::Stroke::new(1.0, theme::mix(pal.card_stroke, pal.text, 0.06))
+        };
+        let frame = egui::Frame::new()
+            .fill(fill)
+            .stroke(line)
+            .corner_radius(round)
+            .shadow(ctx.global_style().visuals.window_shadow);
         egui::Window::new("Settings")
             .id(egui::Id::unique("settings"))
-            .open(&mut open)
-            .collapsible(false)
+            .title_bar(false)
+            .frame(frame)
             .resizable(true)
             .default_size(size)
             .min_size(min)
             .max_size(max)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(screen.center())
-            .show(ctx, |ui| {
-                let h = ui.available_height().max(160.0);
-                let nav_w = if ui.available_width() < 600.0 {
-                    128.0
-                } else {
-                    168.0
-                };
-                ui.horizontal_top(|ui| {
-                    ui.set_min_height(h);
-                    // Navigation.
-                    ui.vertical(|ui| {
-                        ui.set_width(nav_w);
-                        egui::ScrollArea::vertical()
-                            .id_salt("settings-nav")
-                            .auto_shrink([false, false])
-                            .max_height(h)
-                            .show(ui, |ui| {
-                                ui.add_space(2.0);
-                                for page in Page::ALL {
-                                    if nav_item(ui, page.label(), self.settings_ui.page == page) {
-                                        self.settings_ui.page = page;
-                                    }
-                                }
-                            });
-                    });
-                    let pal = super::theme::pal(ui);
-                    let (line, _) =
-                        ui.allocate_exact_size(egui::vec2(1.0, h), egui::Sense::hover());
-                    ui.painter().rect_filled(line, 0.0, pal.divider);
-                    ui.add_space(4.0);
-                    // The page.
-                    ui.vertical(|ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt(("settings-page", self.settings_ui.page as u8))
-                            .auto_shrink([false, false])
-                            .max_height(h)
-                            .show(ui, |ui| {
-                                ui.add_space(2.0);
-                                let page = self.settings_ui.page;
-                                page_title(ui, page.label(), page.blurb());
-                                self.settings_page(ui, page);
-                                ui.add_space(12.0);
-                            });
-                    });
+            .show(ctx, |ui| self.settings_body(ui, d, &pal, f32::from(round)));
+    }
+
+    /// The pages on the left and the open one on the right, shaped like the
+    /// main window in the same design.
+    fn settings_body(&mut self, ui: &mut Ui, d: &design::Design, pal: &Pal, round: f32) {
+        let (all, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        design::backdrop(ui.painter(), all.shrink(0.5), round, d, pal);
+        if d.tabs == design::Tabs::Glass {
+            // Buttons and fields are panes too, not solid blocks.
+            let light = egui::Color32::WHITE;
+            let (rest, over) = if pal.dark { (0.08, 0.14) } else { (0.7, 0.95) };
+            let line = egui::Stroke::new(1.0, pal.text.gamma_multiply(0.13));
+            let v = ui.visuals_mut();
+            v.text_edit_bg_color = Some(light.gamma_multiply(rest * 0.7));
+            let w = &mut v.widgets;
+            for (w, t) in [
+                (&mut w.inactive, rest),
+                (&mut w.hovered, over),
+                (&mut w.active, rest * 0.7),
+                (&mut w.open, over),
+            ] {
+                w.weak_bg_fill = light.gamma_multiply(t);
+                w.bg_stroke = line;
+            }
+        }
+        let small = all.width() < 640.0;
+        let gap = if d.side_boxed && !d.flat() {
+            f32::from(d.gap)
+        } else {
+            0.0
+        };
+        let nav_w = if small { 156.0 } else { 206.0 };
+        let nav = egui::Rect::from_min_max(
+            all.min + egui::vec2(gap, gap),
+            egui::pos2(all.left() + gap + nav_w, all.bottom() - gap),
+        );
+        if gap > 0.0 {
+            // A floating panel, like the sidebar.
+            ui.painter().rect(
+                nav,
+                egui::CornerRadius::same(d.pane),
+                d.side_fill(pal),
+                d.pane_line(pal),
+                egui::StrokeKind::Inside,
+            );
+        } else {
+            let line = d.pane_line(pal);
+            ui.painter().vline(nav.right(), all.y_range(), line);
+        }
+        let head = 52.0;
+        ui.painter().text(
+            egui::pos2(nav.left() + 18.0, nav.top() + head / 2.0),
+            egui::Align2::LEFT_CENTER,
+            "Settings",
+            theme::semibold(16.0),
+            pal.text,
+        );
+        let list = egui::Rect::from_min_max(
+            egui::pos2(nav.left() + 6.0, nav.top() + head),
+            nav.max - egui::vec2(6.0, 8.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            egui::ScrollArea::vertical()
+                .id_salt("settings-nav")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for page in Page::ALL {
+                        if nav_item(ui, page, self.settings_ui.page == page) {
+                            self.settings_ui.page = page;
+                        }
+                    }
                 });
-            });
-        if !open {
+        });
+        // The page. Its scroll bar runs along the window's edge.
+        let side = if small { 16.0 } else { 24.0 };
+        let body = egui::Rect::from_min_max(
+            egui::pos2(nav.right() + side, all.top() + 1.0),
+            egui::pos2(all.right() - 6.0, all.bottom() - 1.0),
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+            let page = self.settings_ui.page;
+            ui.add_space(16.0);
+            page_title(ui, page.label(), page.blurb());
+            egui::ScrollArea::vertical()
+                .id_salt(("settings-page", page as u8))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width() - side + 8.0);
+                    self.settings_page(ui, page);
+                    ui.add_space(12.0);
+                });
+        });
+        // Last, so it is on top.
+        let r = egui::Rect::from_center_size(
+            egui::pos2(all.right() - 27.0, all.top() + 27.0),
+            egui::vec2(32.0, 32.0),
+        );
+        let resp = ui
+            .interact(r, ui.scope_id().with("close"), egui::Sense::click())
+            .on_hover_text("Close (Esc)");
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close settings"));
+        let t = super::fx::fade(ui.ctx(), resp.id, resp.hovered(), 0.12);
+        ui.painter()
+            .rect_filled(r, d.corner(), pal.hover.gamma_multiply(t));
+        super::icons::glyph(
+            ui.painter(),
+            egui::Rect::from_center_size(r.center(), egui::vec2(14.0, 14.0)),
+            super::icons::Glyph::Close,
+            theme::mix(pal.text2, pal.text, t),
+        );
+        if resp.clicked() {
             self.settings_ui.open = false;
         }
     }
@@ -435,12 +510,12 @@ impl App {
             }
             row(ui, "Accent colour", None, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let text = super::theme::pal(ui).text;
+                let text = theme::pal(ui).text;
                 // Right-to-left layout: draw the swatches in reverse.
                 // The first is the theme's own colour (Swift's is orange).
-                let dark = super::theme::pal(ui).dark;
-                let own = super::theme::own_accent(dark);
-                let mut all = super::theme::ACCENTS.to_vec();
+                let dark = theme::pal(ui).dark;
+                let own = theme::own_accent(dark);
+                let mut all = theme::ACCENTS.to_vec();
                 let first = ("The theme's own", [own.r(), own.g(), own.b()]);
                 if s.colors.is_empty() {
                     all[0] = first;
@@ -948,47 +1023,44 @@ impl App {
         {
             {
                 if let Some(n) = &self.settings_ui.shortcut_note {
-                    ui.colored_label(super::theme::pal(ui).danger, n);
+                    ui.colored_label(theme::pal(ui).danger, n);
                 }
-                egui::Grid::new("shortcut-grid")
-                    .num_columns(3)
-                    .spacing(egui::vec2(12.0, 4.0))
-                    .show(ui, |ui| {
-                        for a in ALL {
-                            ui.label(a.label());
-                            let recording = self.settings_ui.recording == Some(a);
-                            let text = if recording {
-                                "Press keys…".to_string()
-                            } else {
-                                binding(&self.settings.shortcuts, a)
-                                    .map_or("None".into(), |b| b.text())
-                            };
-                            let mut rt = RichText::new(text).monospace();
-                            if recording {
-                                rt = rt.color(super::theme::pal(ui).on_accent);
-                            }
-                            let btn = egui::Button::new(rt)
-                                .min_size(egui::vec2(150.0, 24.0))
-                                .selected(recording);
-                            if ui.add(btn).clicked() {
-                                self.settings_ui.recording = if recording { None } else { Some(a) };
-                                self.settings_ui.shortcut_note = None;
-                            }
-                            ui.horizontal(|ui| {
-                                let custom = self.settings.shortcuts.contains_key(a.id());
-                                if ui.add_enabled(custom, egui::Button::new("Reset")).clicked() {
-                                    self.settings.shortcuts.remove(a.id());
-                                    changed = true;
-                                }
-                                let bound = binding(&self.settings.shortcuts, a).is_some();
-                                if ui.add_enabled(bound, egui::Button::new("Clear")).clicked() {
-                                    self.settings.shortcuts.insert(a.id().into(), String::new());
-                                    changed = true;
-                                }
-                            });
-                            ui.end_row();
+                for (i, a) in ALL.into_iter().enumerate() {
+                    if i > 0 {
+                        rule(ui);
+                    }
+                    row(ui, a.label(), None, |ui| {
+                        // Right to left.
+                        let bound = binding(&self.settings.shortcuts, a);
+                        let clear = egui::Button::new("Clear");
+                        if ui.add_enabled(bound.is_some(), clear).clicked() {
+                            self.settings.shortcuts.insert(a.id().into(), String::new());
+                            changed = true;
+                        }
+                        let custom = self.settings.shortcuts.contains_key(a.id());
+                        if ui.add_enabled(custom, egui::Button::new("Reset")).clicked() {
+                            self.settings.shortcuts.remove(a.id());
+                            changed = true;
+                        }
+                        let recording = self.settings_ui.recording == Some(a);
+                        let text = if recording {
+                            "Press keys…".to_string()
+                        } else {
+                            bound.map_or("None".into(), |b| b.text())
+                        };
+                        let mut rt = RichText::new(text).monospace();
+                        if recording {
+                            rt = rt.color(theme::pal(ui).on_accent);
+                        }
+                        let btn = egui::Button::new(rt)
+                            .min_size(egui::vec2(150.0, 26.0))
+                            .selected(recording);
+                        if ui.add(btn).clicked() {
+                            self.settings_ui.recording = if recording { None } else { Some(a) };
+                            self.settings_ui.shortcut_note = None;
                         }
                     });
+                }
                 if !self.settings.shortcuts.is_empty() && ui.button("Reset all shortcuts").clicked()
                 {
                     self.settings.shortcuts.clear();
@@ -1001,7 +1073,7 @@ impl App {
 
     /// Settings location and portable mode.
     fn portable_ui(&mut self, ui: &mut Ui) {
-        let pal = super::theme::pal(ui);
+        let pal = theme::pal(ui);
         let dir = crate::settings::config_dir();
         if crate::settings::portable_dir().is_some() {
             ui.label("On: settings, tags and pinned folders are kept next to swift.exe, so the whole folder can move to another PC or a USB stick. Delete portable.txt to turn it off.");
@@ -1032,7 +1104,7 @@ impl App {
     /// Top of Settings: version and a visible "Check for updates".
     fn about_ui(&mut self, ui: &mut Ui) {
         use crate::update::State;
-        let pal = super::theme::pal(ui);
+        let pal = theme::pal(ui);
         // Narrow window: the buttons go on their own line under the version.
         let narrow = ui.available_width() < 420.0;
         ui.horizontal(|ui| {
@@ -1059,6 +1131,9 @@ impl App {
                 egui::Color32::WHITE,
             );
             ui.vertical(|ui| {
+                if matches!(self.update, State::Idle) {
+                    ui.add_space(8.0);
+                }
                 ui.label(
                     RichText::new(format!("Swift {}", env!("CARGO_PKG_VERSION")))
                         .strong()
@@ -1143,7 +1218,7 @@ impl App {
         if dirty {
             self.settings_dirty = true;
         }
-        let pal = super::theme::pal(ui);
+        let pal = theme::pal(ui);
         rule(ui);
         ui.add_space(6.0);
         ui.label(
@@ -1184,7 +1259,7 @@ fn turn_on_portable() -> std::io::Result<()> {
 #[cfg(windows)]
 fn helper_state(ui: &mut Ui, flag: &str) {
     use crate::platform::windows::helpers;
-    let pal = super::theme::pal(ui);
+    let pal = theme::pal(ui);
     if helpers::is_running(flag) {
         ui.label(egui::RichText::new("Running").small().color(pal.text2));
     } else if ui
@@ -1383,7 +1458,7 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
         },
     );
     if let Some(e) = &st.extras_error {
-        ui.colored_label(super::theme::pal(ui).danger, e);
+        ui.colored_label(theme::pal(ui).danger, e);
     }
     jump
 }
@@ -1551,6 +1626,39 @@ impl Page {
         }
     }
 
+    /// Its icon in the left column.
+    fn icon(self) -> &'static [super::vector::El] {
+        use super::icons::line;
+        match self {
+            Page::General => line::SLIDERS,
+            Page::Appearance => line::PALETTE,
+            Page::Files => line::FOLDER,
+            Page::Dual => line::COLUMNS,
+            Page::Keyboard => line::KEYBOARD,
+            Page::Integration => line::LINK,
+            Page::Uploads => line::UPLOAD,
+            Page::Downloads => line::DOWNLOAD,
+            Page::Nearby => line::WIFI,
+            Page::Cloud => line::CLOUD,
+        }
+    }
+
+    /// The colours of its tile, in designs with tiles.
+    fn tile(self) -> (u32, u32) {
+        match self {
+            Page::General => (0xA5B1C0FF, 0x6C7A8CFF),
+            Page::Appearance => (0xC08BFFFF, 0x7A3BE0FF),
+            Page::Files => (0xFFCB45FF, 0xF09A0CFF),
+            Page::Dual => (0x9C8CFFFF, 0x5F48E0FF),
+            Page::Keyboard => (0x8794A6FF, 0x4E5B6CFF),
+            Page::Integration => (0x40D0C4FF, 0x0E8C99FF),
+            Page::Uploads => (0xFFA94DFF, 0xF2650FFF),
+            Page::Downloads => (0x5FB0FFFF, 0x2468E0FF),
+            Page::Nearby => (0x4FD594FF, 0x16975FFF),
+            Page::Cloud => (0x6CC4FFFF, 0x2B86E0FF),
+        }
+    }
+
     pub fn blurb(self) -> &'static str {
         match self {
             Page::General => "Version, updates and where Swift keeps its settings.",
@@ -1577,69 +1685,101 @@ impl Page {
 // Settings widgets.
 
 /// A row in the left column. True when clicked.
-fn nav_item(ui: &mut Ui, label: &str, selected: bool) -> bool {
-    let pal = super::theme::pal(ui);
-    let (r, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
-    let fill = if selected {
-        pal.field
-    } else if resp.hovered() {
-        pal.hover
-    } else {
-        egui::Color32::TRANSPARENT
-    };
-    ui.painter()
-        .rect_filled(r.shrink2(egui::vec2(2.0, 1.0)), 6.0, fill);
+fn nav_item(ui: &mut Ui, page: Page, selected: bool) -> bool {
+    let (d, pal) = (design::now(), theme::pal(ui));
+    let size = egui::vec2(ui.available_width(), d.side_row.max(30.0));
+    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, page.label())
+    });
+    let on = super::fx::fade(ui.ctx(), resp.id.with("on"), selected, 0.15);
+    let hov = super::fx::fade(ui.ctx(), resp.id.with("hov"), resp.hovered(), 0.12);
+    let row = r.shrink2(egui::vec2(0.0, 0.5));
+    let p = ui.painter();
     if selected {
-        let bar = egui::Rect::from_min_size(
-            egui::pos2(r.left() + 3.0, r.center().y - 8.0),
-            egui::vec2(3.0, 16.0),
-        );
-        ui.painter().rect_filled(bar, 2.0, pal.accent);
+        p.add(design::side_pill(row, d.corner(), d, &pal));
+    } else if hov > 0.0 {
+        p.rect_filled(row, d.corner(), pal.hover.gamma_multiply(hov));
     }
-    ui.painter().text(
-        egui::pos2(r.left() + 14.0, r.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(13.5),
-        if selected { pal.text } else { pal.text2 },
+    if d.select == design::Select::Bar && on > 0.0 {
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(row.left() + 1.5, row.center().y),
+            egui::vec2(3.0, 16.0 * on),
+        );
+        p.rect_filled(bar, 1.5, pal.accent);
+    }
+    let icon = egui::Rect::from_center_size(
+        egui::pos2(row.left() + 20.0, row.center().y),
+        egui::vec2(17.0, 17.0),
     );
+    let text = theme::mix(pal.text2, pal.text, on.max(hov));
+    match d.icons {
+        design::Icons::Tile => super::art::tile_with(p, icon.expand(2.5), page.tile(), page.icon()),
+        design::Icons::Outline => super::vector::draw(p, icon, page.icon(), pal.accent),
+        design::Icons::Plain => super::vector::draw(p, icon, page.icon(), text),
+        design::Icons::Picture => {
+            super::vector::draw(p, icon, page.icon(), theme::mix(pal.text2, pal.accent, on))
+        }
+    }
+    let label = egui::Rect::from_min_max(
+        egui::pos2(row.left() + 38.0, row.top()),
+        egui::pos2(row.right() - 6.0, row.bottom()),
+    );
+    let font = if selected {
+        theme::semibold(13.5)
+    } else {
+        egui::FontId::proportional(13.5)
+    };
+    super::view::paint_text(p, label, page.label(), font, text, false);
     resp.clicked()
 }
 
 fn page_title(ui: &mut Ui, title: &str, blurb: &str) {
-    let pal = super::theme::pal(ui);
-    ui.label(RichText::new(title).size(20.0).strong().color(pal.text));
-    ui.label(RichText::new(blurb).color(pal.text3));
-    ui.add_space(10.0);
+    let pal = theme::pal(ui);
+    ui.spacing_mut().item_spacing.y = 4.0;
+    ui.label(
+        RichText::new(title)
+            .font(theme::semibold(21.0))
+            .color(pal.text),
+    );
+    ui.label(RichText::new(blurb).size(13.0).color(pal.text3));
+    ui.add_space(12.0);
+    ui.spacing_mut().item_spacing.y = 6.0;
 }
 
-/// A rounded group of rows, with an optional small title above it.
+/// A group of rows, with an optional small title above it.
 pub(super) fn card(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
-    let pal = super::theme::pal(ui);
+    let (d, pal) = (design::now(), theme::pal(ui));
     if let Some(t) = title {
-        ui.label(
-            RichText::new(t)
-                .font(super::theme::semibold(13.0))
-                .color(pal.text2),
-        );
-        ui.add_space(6.0);
+        let (font, space) = d.heading_font();
+        ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(d.heading(t))
+                    .font(font)
+                    .extra_letter_spacing(space)
+                    .color(pal.text2),
+            );
+        });
+        ui.add_space(2.0);
     }
-    egui::Frame::new()
-        .fill(pal.content)
-        .stroke(egui::Stroke::new(1.0, pal.card_stroke.gamma_multiply(0.7)))
-        .corner_radius(egui::CornerRadius::same(super::theme::card_radius()))
-        .inner_margin(egui::Margin::symmetric(14, 10))
+    let back = ui.painter().add(egui::Shape::Noop);
+    let pad = if d.radius > 10 { 18 } else { 16 };
+    let r = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(pad, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui);
-        });
+        })
+        .response
+        .rect;
+    ui.painter().set(back, d.card(r, &pal));
     ui.add_space(14.0);
 }
 
 /// Label (and a short description) on the left, the control on the right.
 pub(super) fn row(ui: &mut Ui, label: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
-    let pal = super::theme::pal(ui);
+    let pal = theme::pal(ui);
     let w = ui.available_width();
     ui.allocate_ui_with_layout(
         egui::vec2(w, 38.0),
@@ -1681,80 +1821,187 @@ pub(super) fn switch_row(
 
 /// Thin line between rows.
 pub(super) fn rule(ui: &mut Ui) {
-    let pal = super::theme::pal(ui);
+    let pal = theme::pal(ui);
     let (r, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, 0.0, pal.divider);
+    ui.painter()
+        .rect_filled(r, 0.0, pal.text.gamma_multiply(0.075));
+}
+
+/// Corners of a control this high: round in the soft designs, square in
+/// Studio.
+fn control_round(height: f32) -> f32 {
+    let d = design::now();
+    match d.field {
+        design::Field::Pill => height / 2.0,
+        _ => f32::from(d.radius.min(7)),
+    }
 }
 
 /// An on/off switch.
 pub(super) fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
-    let pal = super::theme::pal(ui);
-    let (r, mut resp) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), egui::Sense::click());
+    let (d, pal) = (design::now(), theme::pal(ui));
+    let (r, mut resp) = ui.allocate_exact_size(egui::vec2(40.0, 22.0), egui::Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool_responsive(resp.id, *on);
-    let off_fill = if pal.dark {
-        super::theme::mix(pal.chrome, pal.text, 0.22)
-    } else {
-        super::theme::mix(pal.chrome, pal.text, 0.27)
-    };
-    let fill = off_fill.lerp_to_gamma(pal.accent, t);
-    ui.painter().rect_filled(r, 11.0, fill);
+    let value = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, value, ""));
+    let t = super::fx::fade(ui.ctx(), resp.id, *on, 0.16);
+    let hov = super::fx::fade(ui.ctx(), resp.id.with("hov"), resp.hovered(), 0.12);
+    // Square in Studio, round everywhere else.
+    let square = d.tabs == design::Tabs::Line;
+    let round = if square { 3.0 } else { 11.0 };
+    let p = ui.painter();
+    // Off: an outline. On: filled with the accent.
+    let edge = theme::mix(pal.content, pal.text, 0.42 + 0.15 * hov);
+    p.rect(
+        r,
+        round,
+        pal.text.gamma_multiply(0.05 + 0.04 * hov),
+        egui::Stroke::new(1.0, edge.gamma_multiply(1.0 - t)),
+        egui::StrokeKind::Inside,
+    );
+    let full = theme::mix(pal.accent, pal.text, 0.1 * hov);
+    p.rect_filled(r, round, full.gamma_multiply(t));
     let x = egui::lerp((r.left() + 11.0)..=(r.right() - 11.0), t);
-    ui.painter()
-        .circle_filled(egui::pos2(x, r.center().y), 8.0, egui::Color32::WHITE);
+    let c = egui::pos2(x, r.center().y);
+    let knob = theme::mix(edge, pal.on_accent, t);
+    let half = 5.5 + 1.0 * t + 0.6 * hov;
+    if square {
+        let k = egui::Rect::from_center_size(c, egui::Vec2::splat(half * 2.0));
+        p.rect_filled(k, 1.5, knob);
+    } else {
+        p.circle_filled(c, half, knob);
+    }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp
 }
 
-/// Buttons joined into one control; the chosen one is filled. True when
-/// the value changed. (Laid out right to left inside a row: drawn reversed.)
+/// A choice between a few words in one control; a raised piece slides to
+/// the chosen one. A list instead when there is no room. True when the
+/// value changed.
 pub(super) fn segmented<T: PartialEq + Copy>(
     ui: &mut Ui,
     value: &mut T,
     opts: &[(T, &str)],
 ) -> bool {
-    let pal = super::theme::pal(ui);
-    let mut changed = false;
-    egui::Frame::new()
-        .fill(pal.field)
-        .stroke(egui::Stroke::new(1.0, pal.field_stroke))
-        .corner_radius(egui::CornerRadius::same(7))
-        .inner_margin(egui::Margin::same(2))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let rtl = ui.layout().prefer_right_to_left();
-            let order: Vec<&(T, &str)> = if rtl {
-                opts.iter().rev().collect()
-            } else {
-                opts.iter().collect()
-            };
-            for (v, label) in order {
-                let on = *value == *v;
-                let text = RichText::new(*label).size(12.5).color(if on {
-                    pal.on_accent
-                } else {
-                    pal.text2
-                });
-                let b = egui::Button::new(text)
-                    .fill(if on {
-                        pal.accent
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(egui::CornerRadius::same(5))
-                    .min_size(egui::vec2(0.0, 24.0));
-                if ui.add(b).clicked() && !on {
-                    *value = *v;
-                    changed = true;
+    const H: f32 = 32.0;
+    const EDGE: f32 = 3.0;
+    let (d, pal) = (design::now(), theme::pal(ui));
+    let texts: Vec<_> = opts
+        .iter()
+        .map(|(_, label)| {
+            ui.painter().layout_no_wrap(
+                (*label).to_string(),
+                egui::FontId::proportional(13.0),
+                egui::Color32::PLACEHOLDER,
+            )
+        })
+        .collect();
+    let widths: Vec<f32> = texts
+        .iter()
+        .map(|t| (t.size().x + 26.0).max(48.0).round())
+        .collect();
+    let total = widths.iter().sum::<f32>() + 2.0 * EDGE;
+    let now = opts.iter().position(|(v, _)| v == value);
+    let mut chosen = None;
+    if total > ui.available_width() {
+        egui::ComboBox::from_id_salt(ui.next_auto_id())
+            .selected_text(now.map_or("", |i| opts[i].1))
+            .show_ui(ui, |ui| {
+                for (i, (_, label)) in opts.iter().enumerate() {
+                    if ui.selectable_label(now == Some(i), *label).clicked() {
+                        chosen = Some(i);
+                    }
                 }
+            });
+    } else {
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(total, H), egui::Sense::hover());
+        let p = ui.painter().clone();
+        let round = control_round(H);
+        // The track: a dent in the card.
+        let (track, line) = if d.tabs == design::Tabs::Glass {
+            (pal.text.gamma_multiply(0.05), pal.text.gamma_multiply(0.1))
+        } else {
+            (pal.text.gamma_multiply(0.06), pal.text.gamma_multiply(0.05))
+        };
+        let line = egui::Stroke::new(1.0, line);
+        p.rect(r, round, track, line, egui::StrokeKind::Inside);
+        let knob = p.add(egui::Shape::Noop);
+        let mut x = r.left() + EDGE;
+        for (i, (text, w)) in texts.into_iter().zip(widths).enumerate() {
+            let cell = egui::Rect::from_min_size(
+                egui::pos2(x, r.top() + EDGE),
+                egui::vec2(w, H - 2.0 * EDGE),
+            );
+            x += w;
+            let on = now == Some(i);
+            let c = ui.interact(cell, resp.id.with(i), egui::Sense::click());
+            c.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, opts[i].1)
+            });
+            if on {
+                let left =
+                    super::fx::glide(ui.ctx(), resp.id.with("x"), cell.left() - r.left(), 0.16);
+                let wide = super::fx::glide(ui.ctx(), resp.id.with("w"), w, 0.16);
+                let k = egui::Rect::from_min_size(
+                    egui::pos2(r.left() + left, cell.top()),
+                    egui::vec2(wide, cell.height()),
+                );
+                let inner = (round - EDGE).max(1.0);
+                p.set(knob, segment_knob(k, inner, d, &pal));
+            } else if c.hovered() {
+                p.rect_filled(cell, (round - EDGE).max(1.0), pal.hover);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-        });
-    changed
+            let solid = matches!(d.tabs, design::Tabs::Capsule | design::Tabs::Line);
+            let color = match on {
+                true if solid => pal.on_accent,
+                true => pal.text,
+                _ if c.hovered() => pal.text,
+                _ => pal.text2,
+            };
+            let at = cell.center() - text.size() / 2.0;
+            p.galley(egui::pos2(at.x.round(), at.y.round()), text, color);
+            if c.clicked() && !on {
+                chosen = Some(i);
+            }
+        }
+    }
+    let Some(i) = chosen else { return false };
+    *value = opts[i].0;
+    true
+}
+
+/// The chosen piece, made like the design's open tab.
+fn segment_knob(r: egui::Rect, round: f32, d: &design::Design, pal: &Pal) -> egui::Shape {
+    use design::Tabs;
+    let corner = egui::CornerRadius::same(round as u8);
+    let filled = |r, round, c| egui::epaint::RectShape::filled(r, round, c).into();
+    match d.tabs {
+        Tabs::Capsule | Tabs::Line => filled(r, corner, pal.accent),
+        Tabs::Glass => design::pane(r, corner, pal, 2.0),
+        Tabs::Button | Tabs::Joined => {
+            let raised = if pal.dark {
+                theme::mix(pal.button, pal.text, 0.15)
+            } else {
+                pal.button
+            };
+            let line = egui::Stroke::new(1.0, pal.text.gamma_multiply(0.09));
+            // A short accent line under the word, like the tab's.
+            let mark = egui::Rect::from_center_size(
+                egui::pos2(r.center().x, r.bottom() - 2.5),
+                egui::vec2((r.width() * 0.34).max(12.0), 2.0),
+            );
+            egui::Shape::Vec(vec![
+                egui::epaint::RectShape::new(r, corner, raised, line, egui::StrokeKind::Inside)
+                    .into(),
+                filled(mark, egui::CornerRadius::same(1), pal.accent),
+            ])
+        }
+    }
 }

@@ -345,7 +345,7 @@ pub fn tile(p: &Painter, r: Rect, w: Place) {
     tile_with(p, r, w.tile(), w.line());
 }
 
-fn tile_with(p: &Painter, r: Rect, (a, b): (u32, u32), line: &[El]) {
+pub fn tile_with(p: &Painter, r: Rect, (a, b): (u32, u32), line: &[El]) {
     let key = (u64::from(a) << 32) | u64::from(b);
     picture(p, r, ("tile", key), || {
         vec![fill(

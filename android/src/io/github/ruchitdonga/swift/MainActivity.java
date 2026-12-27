@@ -60,6 +60,8 @@ public final class MainActivity extends Activity {
     // The transfer on the screen.
     private Transfer shown;
     private Transfer.Stage stage;
+    /** Whether showing notifications was asked for since the app opened. */
+    private boolean asked;
     private ProgressBar bar;
     private TextView progress;
 
@@ -212,10 +214,6 @@ public final class MainActivity extends Activity {
             toast("Choose files first");
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            // For the progress in the notifications. It works without, too.
-            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
-        }
         SendService.start(this, new Transfer(to, name, new ArrayList<>(files), app, App::changed));
         refresh();
     }
@@ -229,6 +227,12 @@ public final class MainActivity extends Activity {
             bar = null;
             page.addView(t == null ? home() : transfer(t));
             // The screen stays on while there is something to compare or see.
+            if (Build.VERSION.SDK_INT >= 33 && stage == Transfer.Stage.MOVING && !asked) {
+                // For the progress in the notifications. It works without, too.
+                // Not earlier: the question would cover the code to compare.
+                asked = true;
+                requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
+            }
             if (App.busy()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }

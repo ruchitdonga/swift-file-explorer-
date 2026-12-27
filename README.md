@@ -343,9 +343,14 @@ cargo test
   PowerPoint, Outlook, Visio and OpenDocument files with the same preview
   handlers Explorer's preview pane uses (installed by Office and other apps).
 - **Ctrl+1 … Ctrl+9** jump to the first nine Quick access folders.
-- **Workspaces**: the grid button next to + in the tab bar saves your open
-  tabs under a name ("Work", "Photos") and switches between saved sets.
-  Pinned tabs stay put. Also in the command palette.
+- **Workspaces**: sets of tabs, for example "Work" and "Photos". The grid
+  button next to + in the tab bar makes one (empty, or with a copy of the
+  tabs you have open), switches, renames and deletes. The open one's name is
+  on the button, and it follows what you do: switch away and back, or
+  restart Swift, and its tabs are as you left them, split tabs and places
+  like This PC included. "Default" is always there, and pinned tabs show in
+  every workspace. Also in the command palette. Kept in `workspaces.toml`
+  beside the settings.
 - **Search filters**: type `ext:pdf,docx`, `type:image` (folder, file,
   image, video, audio, doc, code, archive), `size:>100MB` or
   `size:10MB..1GB`, `modified:today` / `week` / `month` / `year` or

@@ -325,7 +325,7 @@ pub struct App {
     locks: Option<tools_ui::LocksWin>,
     diff: Option<tools_ui::DiffWin>,
     taskbar_last: Option<(u64, bool)>,
-    ws_name: String,
+    ws: workspaces::Spaces,
     saved_search_name: String,
     /// The shelf (session only).
     shelf: Vec<PathBuf>,
@@ -409,7 +409,7 @@ impl App {
             locks: None,
             diff: None,
             taskbar_last: None,
-            ws_name: String::new(),
+            ws: Default::default(),
             saved_search_name: String::new(),
             shelf: Vec::new(),
             side_tree: sidetree::SideTree::default(),
@@ -437,6 +437,10 @@ impl App {
             }
         }
         let pinned_n = app.tabs.len();
+        if !picking {
+            app.ws = workspaces::Spaces::load(&app.settings.workspaces, app.opts.start.is_none());
+        }
+        let space = if picking { None } else { app.ws.first() };
         let mut start_tabs: Vec<Location> = Vec::new();
         let mut select: Option<Box<str>> = None;
         if let Some(mut p) = app.opts.start.clone() {
@@ -448,6 +452,8 @@ impl App {
                 p = d.to_path_buf();
             }
             start_tabs.push(Location::Folder(p));
+        } else if let Some(s) = &space {
+            app.add_space_tabs(s);
         } else if !app.settings.tabs.is_empty() && !picking {
             start_tabs.extend(app.settings.tabs.iter().cloned().map(Location::Folder));
             app.active = pinned_n + app.settings.active_tab.min(start_tabs.len() - 1);
@@ -1130,14 +1136,17 @@ impl App {
         self.settings_dirty = false;
         self.last_save = Instant::now();
         self.saved_tabs = Some(self.tabs_hash());
+        let space = self.space_snapshot();
         if force {
             let _ = crate::settings::save_blocking(&text);
+            let _ = space.save();
         } else {
             let out = self.out.clone();
             let _ = std::thread::Builder::new()
                 .name("save".into())
                 .spawn(move || {
-                    if let Err(e) = crate::settings::save_blocking(&text) {
+                    let done = crate::settings::save_blocking(&text).and(space.save());
+                    if let Err(e) = done {
                         out.send(Msg::Toast(
                             ToastKind::Error,
                             format!("Could not save settings: {e}"),
@@ -1364,7 +1373,11 @@ impl App {
         self.active.hash(&mut h);
         for t in &self.tabs {
             t.pinned.hash(&mut h);
-            t.pane().path().hash(&mut h);
+            t.focus.hash(&mut h);
+            for p in &t.panes {
+                std::mem::discriminant(&p.loc).hash(&mut h);
+                p.path().hash(&mut h);
+            }
         }
         h.finish()
     }
@@ -1713,7 +1726,7 @@ impl App {
                                 ui.painter().rect(
                                     r,
                                     CornerRadius::same(theme::card_radius()),
-                                    if hovered { pal.field_hover } else { pal.field },
+                                    design::now().field_fill(&pal, hovered),
                                     egui::Stroke::new(
                                         1.0,
                                         if hovered {
@@ -2173,13 +2186,10 @@ impl eframe::App for App {
         // sidebar, files and Inspector are panels with an even gap (or none,
         // see `design`).
         let d = design::now();
-        design::backdrop(ui.painter(), ui.max_rect(), d, &pal);
+        design::backdrop(ui.painter(), ui.max_rect(), 0.0, d, &pal);
         let pg = d.gap;
         let side = pg.max(6);
-        let joined = matches!(
-            d.tabs,
-            design::Tabs::Joined | design::Tabs::Glass | design::Tabs::Line
-        );
+        let joined = matches!(d.tabs, design::Tabs::Joined | design::Tabs::Line);
         let (tab_r, tab_t) = if custom_frame() { (0, 0) } else { (side, 6) };
         egui::Panel::top("tabs")
             .frame(egui::Frame::new().fill(d.window_fill(&pal)).inner_margin(m(

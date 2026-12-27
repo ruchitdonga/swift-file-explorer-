@@ -349,13 +349,23 @@ impl App {
                 Do::Tab(i),
             ));
         }
-        for (i, w) in self.settings.workspaces.iter().enumerate() {
-            v.push(e(
-                &format!("Workspace: {}", w.name),
-                &format!("{} tabs", w.tabs.len()),
-                Glyph::Grid,
-                Do::Workspace(i),
-            ));
+        for (i, name) in std::iter::once("Default")
+            .chain(self.ws.list.iter().map(|w| w.name.as_str()))
+            .enumerate()
+        {
+            let open = if i == 0 {
+                self.ws.current.is_empty()
+            } else {
+                self.ws.current == name
+            };
+            if !open {
+                v.push(e(
+                    &format!("Workspace: {name}"),
+                    "Switch to its tabs",
+                    Glyph::Grid,
+                    Do::Workspace(i),
+                ));
+            }
         }
         let mut places: Vec<(String, PathBuf)> = Vec::new();
         for p in &self.settings.pinned {
@@ -450,7 +460,16 @@ impl App {
             Do::CheckUpdates => self.check_for_updates(true),
             Do::CleanMemory => self.clean_memory(),
             Do::QuickSearch => self.open_quick_search(),
-            Do::Workspace(i) => self.open_workspace(i),
+            Do::Workspace(i) => {
+                // 0 is Default.
+                let name = match i.checked_sub(1) {
+                    Some(i) => self.ws.list.get(i).map(|w| w.name.clone()),
+                    None => Some(String::new()),
+                };
+                if let Some(name) = name {
+                    self.open_workspace(&name);
+                }
+            }
             Do::SwapPanes => self.swap_panes(),
             Do::SameFolder => self.same_folder_other(),
             Do::SyncNav => {

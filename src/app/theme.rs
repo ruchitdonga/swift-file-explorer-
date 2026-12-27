@@ -272,7 +272,8 @@ fn visuals(p: &Pal) -> Visuals {
     w.active.expansion = 0.0;
 
     w.open.bg_fill = p.field_hover;
-    w.open.weak_bg_fill = button_hover;
+    // Also behind a window's title.
+    w.open.weak_bg_fill = mix(p.chrome, p.text, 0.04);
     w.open.bg_stroke = Stroke::new(1.0, button_stroke);
     w.open.fg_stroke = Stroke::new(1.0, p.text);
     w.open.corner_radius = r;
@@ -443,19 +444,12 @@ pub fn paint_field(ui: &Ui, rect: egui::Rect, hovered: bool, focused: bool, id: 
     // A soft translucent pill on the backdrop (works over Mica too), a
     // little brighter on hover, solid while typing.
     // Solid, so text reads clearly on the glass; a touch brighter on hover.
-    let fill = if focused || !hovered {
-        p.field
-    } else {
-        p.field_hover
-    };
+    let d = super::design::now();
+    let fill = d.field_fill(&p, hovered && !focused);
     ui.painter().rect_filled(rect, r, fill);
     if !focused {
-        ui.painter().rect_stroke(
-            rect,
-            r,
-            Stroke::new(1.0, card_edge(&p)),
-            egui::StrokeKind::Inside,
-        );
+        ui.painter()
+            .rect_stroke(rect, r, d.field_line(&p), egui::StrokeKind::Inside);
     }
     let t = super::fx::fade(ui.ctx(), id.with("focusline"), focused, 0.15);
     if t > 0.0 {

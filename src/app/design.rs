@@ -17,7 +17,7 @@ pub enum Tabs {
     Button,
     /// Grows out of the bar below, like File Explorer's.
     Joined,
-    /// Joined, as a pane of glass with a bright edge.
+    /// Panes of glass, the open one brighter.
     Glass,
     /// Flat and square, with an accent line on top.
     Line,
@@ -275,10 +275,76 @@ impl Design {
 
     pub fn list_fill(&self, p: &Pal) -> Color32 {
         if self.tabs == Tabs::Glass {
-            p.content.gamma_multiply(if p.dark { 0.55 } else { 0.72 })
+            // Light falls on the pane, so it stands out on black too.
+            if p.dark {
+                mix(p.content, p.text, 0.05).gamma_multiply(0.6)
+            } else {
+                p.content.gamma_multiply(0.72)
+            }
         } else {
             p.content
         }
+    }
+
+    /// Address, search and other fields on the window.
+    pub fn field_fill(&self, p: &Pal, hovered: bool) -> Color32 {
+        match (self.tabs, hovered) {
+            (Tabs::Glass, _) if p.dark => {
+                Color32::WHITE.gamma_multiply(if hovered { 0.1 } else { 0.065 })
+            }
+            (Tabs::Glass, _) => Color32::WHITE.gamma_multiply(if hovered { 0.85 } else { 0.6 }),
+            (_, true) => p.field_hover,
+            _ => p.field,
+        }
+    }
+
+    pub fn field_line(&self, p: &Pal) -> Stroke {
+        let c = match self.tabs {
+            Tabs::Glass => p.text.gamma_multiply(0.14),
+            _ => p.field_stroke,
+        };
+        Stroke::new(1.0, c)
+    }
+
+    /// Behind the Settings window's pages.
+    pub fn page_fill(&self, p: &Pal) -> Color32 {
+        if self.tabs == Tabs::Glass {
+            Color32::TRANSPARENT
+        } else if self.flat() {
+            p.chrome
+        } else {
+            p.gap
+        }
+    }
+
+    /// A group of settings: always a step lighter than the page.
+    pub fn card(&self, r: Rect, p: &Pal) -> Shape {
+        let round = CornerRadius::same(self.card);
+        if self.tabs == Tabs::Glass {
+            return if p.dark {
+                glass(r, round, p, 0.75)
+            } else {
+                egui::epaint::RectShape::new(
+                    r,
+                    round,
+                    Color32::WHITE.gamma_multiply(0.62),
+                    Stroke::new(1.0, p.text.gamma_multiply(0.1)),
+                    StrokeKind::Inside,
+                )
+                .into()
+            };
+        }
+        let fill = if p.dark {
+            mix(self.page_fill(p), p.text, 0.05)
+        } else {
+            p.content
+        };
+        let line = if self.tabs == Tabs::Capsule {
+            Stroke::NONE
+        } else {
+            Stroke::new(1.0, p.card_stroke)
+        };
+        egui::epaint::RectShape::new(r, round, fill, line, StrokeKind::Inside).into()
     }
 
     /// The line around a panel (between panels when they touch).
@@ -320,34 +386,65 @@ impl Design {
     }
 }
 
-/// The window behind everything: only glass has something to show, a soft
-/// light in the accent colour.
-pub fn backdrop(p: &Painter, r: Rect, d: &Design, pal: &Pal) {
-    if d.tabs != Tabs::Glass {
+/// The window behind everything: only glass has something to show, two soft
+/// lights that meet in the middle, never plain black. `round`: its corners.
+pub fn backdrop(p: &Painter, r: Rect, round: f32, d: &Design, pal: &Pal) {
+    if d.tabs != Tabs::Glass || !r.is_positive() {
         return;
     }
-    let k = if pal.dark { 1.0 } else { 1.5 };
-    let glow = |t: f32| mix(pal.gap, pal.accent, t * k);
-    // Its opposite on the colour wheel, for depth.
+    // The accent's opposite on the colour wheel, for depth.
     let [cr, cg, cb, _] = pal.accent.to_array();
     let cool = Color32::from_rgb(cb, cg.max(cr / 2), cr);
-    let cold = |t: f32| mix(pal.gap, cool, t * k);
-    // A 3 × 3 grid of colours, blended by the graphics card.
-    let grid = [
-        [cold(0.16), pal.gap, glow(0.10)],
-        [glow(0.03), cold(0.07), pal.gap],
-        [glow(0.15), pal.gap, cold(0.13)],
-    ];
+    let base = mix(
+        mix(pal.gap, pal.text, if pal.dark { 0.07 } else { 0.0 }),
+        cool,
+        if pal.dark { 0.05 } else { 0.07 },
+    );
+    let (warm, cold) = if pal.dark { (0.13, 0.15) } else { (0.22, 0.20) };
+    let light = |x: f32, y: f32| {
+        let t = (1.0 - vec2(x, y).length() / 1.15).max(0.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let shade = |x: f32, y: f32| {
+        let c = mix(base, cool, cold * light(x, y));
+        mix(c, pal.accent, warm * light(1.0 - x, 1.0 - y))
+    };
+    // A grid of colours, blended by the graphics card. Its rows follow the
+    // rounded corners.
+    const COLS: u32 = 14;
+    const ROWS: u32 = 10;
+    let round = round.min(r.width().min(r.height()) / 2.0);
+    let mut ys: Vec<f32> = Vec::with_capacity(32);
+    let arc = |k: u32| round * (1.0 - (std::f32::consts::FRAC_PI_2 * k as f32 / 8.0).cos());
+    if round > 0.0 {
+        ys.extend((0..8).map(arc));
+    }
+    let middle = r.height() - 2.0 * round;
+    ys.extend((0..=ROWS).map(|k| round + middle * k as f32 / ROWS as f32));
+    if round > 0.0 {
+        ys.extend((0..8).rev().map(|k| r.height() - arc(k)));
+    }
     let mut m = Mesh::default();
-    for (y, row) in grid.iter().enumerate() {
-        for (x, c) in row.iter().enumerate() {
-            let at = r.min + r.size() * vec2(x as f32, y as f32) / 2.0;
-            m.colored_vertex(at, *c);
+    for y in &ys {
+        let to_edge = round - y.min(r.height() - y);
+        let inset = if to_edge > 0.0 {
+            round - (round * round - to_edge * to_edge).max(0.0).sqrt()
+        } else {
+            0.0
+        };
+        for x in 0..=COLS {
+            let x = inset + (r.width() - 2.0 * inset) * x as f32 / COLS as f32;
+            let c = shade(x / r.width(), y / r.height());
+            m.colored_vertex(r.min + vec2(x, *y), c);
         }
     }
-    for i in [0, 1, 3, 4] {
-        m.add_triangle(i, i + 1, i + 3);
-        m.add_triangle(i + 1, i + 4, i + 3);
+    let w = COLS + 1;
+    for row in 0..ys.len() as u32 - 1 {
+        for x in 0..COLS {
+            let i = row * w + x;
+            m.add_triangle(i, i + 1, i + w);
+            m.add_triangle(i + 1, i + w + 1, i + w);
+        }
     }
     p.add(Shape::mesh(m));
 }
@@ -369,7 +466,7 @@ pub fn glass(r: Rect, corner: CornerRadius, pal: &Pal, t: f32) -> Shape {
     // The light catches the top edge in the middle.
     let side = f32::from(corner.nw).max(3.0);
     let (x0, x1, y) = (r.left() + side, r.right() - side, r.top());
-    let c = light.gamma_multiply(if pal.dark { 0.42 } else { 0.3 } * t);
+    let c = light.gamma_multiply(if pal.dark { 0.2 } else { 0.22 } * t);
     let mut m = Mesh::default();
     for (x, c) in [
         (x0, Color32::TRANSPARENT),
@@ -384,6 +481,22 @@ pub fn glass(r: Rect, corner: CornerRadius, pal: &Pal, t: f32) -> Shape {
         m.add_triangle(i + 1, i + 3, i + 2);
     }
     Shape::Vec(vec![body.into(), Shape::mesh(m)])
+}
+
+/// A pane lying on the window itself. In light mode it is white, not a
+/// shade darker (`glass` has to show on white lists).
+pub fn pane(r: Rect, corner: CornerRadius, pal: &Pal, t: f32) -> Shape {
+    if pal.dark {
+        return glass(r, corner, pal, t);
+    }
+    egui::epaint::RectShape::new(
+        r,
+        corner,
+        Color32::WHITE.gamma_multiply((0.48 * t).min(0.92)),
+        Stroke::new(1.0, pal.text.gamma_multiply((0.07 * t).min(0.13))),
+        StrokeKind::Inside,
+    )
+    .into()
 }
 
 /// The active tab's background. `floor`: where the bar below begins.
@@ -437,33 +550,7 @@ pub fn tab_shape(d: &Design, r: Rect, floor: f32, pal: &Pal) -> Shape {
             }
             Shape::Vec(v)
         }
-        Tabs::Glass => {
-            let c = pal.text;
-            let body = r.with_max_y(floor);
-            let mut m = Mesh::default();
-            let inner = body.shrink(1.0);
-            for (y, a) in [(inner.top() + 8.0, 0.07), (inner.bottom(), 0.0)] {
-                m.colored_vertex(pos2(inner.left(), y), c.gamma_multiply(a));
-                m.colored_vertex(pos2(inner.right(), y), c.gamma_multiply(a));
-            }
-            m.add_triangle(0, 1, 2);
-            m.add_triangle(1, 3, 2);
-            Shape::Vec(vec![
-                fill(
-                    Rect::from_min_max(inner.min, pos2(inner.right(), inner.top() + 8.0)),
-                    top(8),
-                    c.gamma_multiply(0.07),
-                ),
-                Shape::mesh(m),
-                egui::epaint::RectShape::stroke(
-                    body.with_max_y(floor + 12.0),
-                    top(9),
-                    Stroke::new(1.0, c.gamma_multiply(0.2)),
-                    StrokeKind::Inside,
-                )
-                .into(),
-            ])
-        }
+        Tabs::Glass => pane(r, round(d.radius), pal, 1.7),
         Tabs::Line => {
             let body = r.with_max_y(floor);
             let line = Rect::from_min_max(body.min, pos2(body.right(), body.top() + 2.0));
@@ -486,7 +573,7 @@ pub fn preview(p: &Painter, pic: Rect, d: &Design, pal: &Pal) {
     let g = f32::from(d.gap) * 0.6;
     let p = &p.with_clip_rect(p.clip_rect().intersect(pic));
     p.rect_filled(pic, CornerRadius::same(8), pal.gap);
-    backdrop(p, pic.shrink(1.0), d, pal);
+    backdrop(p, pic.shrink(1.0), 7.0, d, pal);
     let bar = |r: Rect, c: Color32| {
         p.rect_filled(r, CornerRadius::same(2), c);
     };
@@ -519,10 +606,10 @@ pub fn preview(p: &Painter, pic: Rect, d: &Design, pal: &Pal) {
     } else {
         d.radius.min(3)
     });
-    let edge = Stroke::new(1.0, pal.field_stroke);
+    let edge = d.field_line(pal);
     for (r, on) in [(addr, d.field != Field::Bare), (find, true)] {
         if on {
-            p.rect(r, fc, pal.field, edge, StrokeKind::Inside);
+            p.rect(r, fc, d.field_fill(pal, false), edge, StrokeKind::Inside);
         }
     }
     for i in 0..2 {
@@ -648,7 +735,7 @@ pub fn preview(p: &Painter, pic: Rect, d: &Design, pal: &Pal) {
 /// The selected sidebar row's background.
 pub fn side_pill(r: Rect, corner: CornerRadius, d: &Design, pal: &Pal) -> Shape {
     let c = match d.select {
-        Select::Glass => return glass(r, corner, pal, 1.0),
+        Select::Glass => return pane(r, corner, pal, 1.2),
         Select::Solid => mix(pal.chrome, pal.accent, 0.24),
         _ if pal.dark && !d.flat() => pal.button,
         _ => mix(d.side_fill(pal), pal.text, 0.08),

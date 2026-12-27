@@ -36,7 +36,7 @@ jobs:
       matrix:
         api: [28, 35]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       ANDROID_AVD_HOME: /home/runner/avd
     steps:
@@ -63,7 +63,7 @@ jobs:
           android/build.sh swift.apk
           wait %1
       - name: Checks
-        run: timeout 900 bash android/test/phone.sh
+        run: timeout 1500 bash android/test/phone.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

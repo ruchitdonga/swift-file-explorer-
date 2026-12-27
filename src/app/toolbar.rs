@@ -99,7 +99,15 @@ impl App {
         } else {
             0.0
         };
-        let room = ui.available_width() - 80.0 - pill - n_pinned as f32 * 48.0;
+        let space_name = self.ws.title().map(str::to_string);
+        let space_w = space_name.as_ref().map_or(30.0, |n| {
+            let text = n.clone();
+            let t = ui
+                .painter()
+                .layout_no_wrap(text, theme::semibold(12.5), pal.text);
+            (t.size().x + 40.0).ceil().min(150.0)
+        });
+        let room = ui.available_width() - 50.0 - space_w - pill - n_pinned as f32 * 48.0;
         // Many tabs: shrink, down to icon-only (title in the tooltip).
         let tab_w = (room / (n - n_pinned).max(1) as f32 - 4.0).clamp(40.0, 210.0);
         let narrow = tab_w < 76.0;
@@ -143,7 +151,15 @@ impl App {
                     hovered && !sel,
                     0.12,
                 );
-                if !sel && hov > 0.0 {
+                if !sel && d.tabs == design::Tabs::Glass {
+                    // Faint panes, so the row has no holes between names.
+                    painter.add(design::pane(
+                        rect.shrink2(vec2(0.0, 2.0)),
+                        d.corner(),
+                        &pal,
+                        0.4 + 0.5 * hov,
+                    ));
+                } else if !sel && hov > 0.0 {
                     painter.rect_filled(
                         rect.shrink2(vec2(0.0, 3.0)),
                         if d.tabs == design::Tabs::Capsule {
@@ -328,25 +344,44 @@ impl App {
             if resp.on_hover_text("New tab (Ctrl+T)").clicked() {
                 self.new_tab_here();
             }
-            // Workspaces: saved sets of tabs.
-            let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
+            // Workspaces: sets of tabs. The open one's name is on the button.
+            let (r, resp) = ui.allocate_exact_size(vec2(space_w, 30.0), egui::Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Workspaces"));
+            let round = CornerRadius::same((theme::radius() + 2).min(15));
+            if space_name.is_some() {
+                let fill = pal
+                    .accent
+                    .gamma_multiply(if pal.dark { 0.14 } else { 0.16 });
+                ui.painter().rect_filled(r, round, fill);
+            }
             if resp.hovered() {
-                ui.painter().rect_filled(
-                    r,
-                    CornerRadius::same((theme::radius() + 2).min(15)),
-                    pal.hover,
-                );
+                ui.painter().rect_filled(r, round, pal.hover);
             }
             super::icons::glyph(
                 ui.painter(),
-                Rect::from_center_size(r.center(), vec2(13.0, 13.0)),
+                Rect::from_center_size(egui::pos2(r.left() + 15.0, r.center().y), vec2(13.0, 13.0)),
                 Glyph::Grid,
-                pal.text2,
+                if space_name.is_some() {
+                    pal.accent
+                } else {
+                    pal.text2
+                },
             );
-            let resp = resp.on_hover_text("Workspaces: save and switch sets of tabs");
-            egui::Popup::menu(&resp)
+            if let Some(name) = &space_name {
+                let area = Rect::from_min_max(
+                    egui::pos2(r.left() + 28.0, r.top()),
+                    egui::pos2(r.right() - 10.0, r.bottom()),
+                );
+                let font = theme::semibold(12.5);
+                super::view::paint_text(ui.painter(), area, name, font, pal.text, false);
+            }
+            let resp = resp.on_hover_text("Workspaces: sets of tabs to switch between");
+            let shown = egui::Popup::menu(&resp)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| theme::form_popup(ui, |ui| self.workspace_menu(ui)));
+            if shown.is_none() {
+                self.workspace_menu_closed();
+            }
             self.update_pill(ui);
             if super::custom_frame() {
                 title_bar_rest(ui, &pal);
@@ -800,13 +835,24 @@ impl App {
             // Tab = autocomplete (must be consumed before the TextEdit).
             let tab = ui.memory(|m| m.has_focus(id))
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
+            // The same shape as when it isn't being edited.
+            let corner = design::now().field_corner(34.0);
+            let w = &mut ui.visuals_mut().widgets;
+            for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                v.corner_radius = corner;
+            }
+            let side = if design::now().field == design::Field::Pill {
+                14
+            } else {
+                8
+            };
             let te = egui::TextEdit::singleline(&mut self.pathbar.text)
                 .id(id)
                 .lock_focus(true)
                 .desired_width(ui.available_width())
                 .min_size(vec2(0.0, 30.0))
                 .font(egui::FontId::proportional(13.0))
-                .margin(egui::Margin::symmetric(8, 7))
+                .margin(egui::Margin::symmetric(side, 7))
                 .hint_text("Path, web address or command (cmd, powershell, code .)");
             let out = te.show(ui);
             let resp = out.response;
@@ -864,8 +910,8 @@ impl App {
             ui.painter().rect(
                 rect,
                 corner,
-                pal.field,
-                egui::Stroke::new(1.0, theme::card_edge(&pal)),
+                d.field_fill(&pal, false),
+                d.field_line(&pal),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1406,8 +1452,8 @@ fn view_switch(ui: &mut Ui, pal: &theme::Pal, items: [(Glyph, bool, &str); 3]) -
     p.rect(
         rect,
         CornerRadius::same(theme::radius() + 1),
-        pal.field,
-        egui::Stroke::new(1.0, pal.field_stroke),
+        design::now().field_fill(pal, false),
+        design::now().field_line(pal),
         egui::StrokeKind::Inside,
     );
     // Visual order left to right: Details, List, Grid.
