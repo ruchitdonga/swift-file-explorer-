@@ -12,6 +12,7 @@ mod dupes_ui;
 mod fonts;
 mod fx;
 mod gdrive_ui;
+mod git_ui;
 mod icons;
 mod keys;
 mod memory_ui;
@@ -55,6 +56,11 @@ use std::time::{Duration, Instant};
 
 /// Messages from workers to the UI thread.
 pub enum Msg {
+    Git {
+        pane: u64,
+        generation: u64,
+        info: Option<std::sync::Arc<crate::git::Info>>,
+    },
     MemoryInfo(Option<crate::memory::Usage>, Vec<crate::memory::AppUse>),
     MemoryCleaned(Result<crate::memory::Cleaned, String>),
     /// A download ended (the item, unless it was only paused).
@@ -255,6 +261,8 @@ pub struct App {
     rx: Receiver<Msg>,
     tabs: Vec<Tab>,
     active: usize,
+    /// Swift has the focus, and how often it got it back.
+    git_focus: (bool, u64),
     /// Tabs closed in this window, for "Reopen closed tab".
     closed: Vec<ClosedTab>,
     next_pane_id: u64,
@@ -337,6 +345,7 @@ impl App {
             rx,
             tabs: Vec::new(),
             active: 0,
+            git_focus: (true, 0),
             closed: Vec::new(),
             next_pane_id: 1,
             drives: Vec::new(),
@@ -736,6 +745,11 @@ impl App {
                 }
                 Msg::Preview { generation, data } => self.on_preview(generation, data),
                 Msg::Props { generation, info } => self.on_props(generation, info),
+                Msg::Git {
+                    pane,
+                    generation,
+                    info,
+                } => self.on_git(pane, generation, info),
                 Msg::Changed(dirs) => changed.extend(dirs),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::Ipc(r) => self.on_ipc(r),
@@ -1334,6 +1348,9 @@ impl App {
                 }
                 ui.label(s);
             }
+            if p.search.is_none() {
+                self.git_status_label(ui);
+            }
             if p.search.is_some() {
                 self.search_status(ui);
             } else if p.loading {
@@ -1473,6 +1490,9 @@ impl App {
                     });
                     ui.add_space(2.0);
                 }
+                let local = self.tabs[tab].panes[idx]
+                    .path()
+                    .is_some_and(|p| self.is_local(p));
                 let pane = &mut self.tabs[tab].panes[idx];
                 let type_name =
                     |e: &crate::model::Entry| crate::model::type_name(&e.name, e.is_dir());
@@ -1498,17 +1518,7 @@ impl App {
                     !cut_set.is_empty() && p.list.path_of(i).is_some_and(|x| cut_set.contains(&x))
                 };
                 // Folder sizes: local drives only (never network / cloud).
-                let sizes_ok = !pane.cloud_volume
-                    && !recycle
-                    && pane.path().is_some_and(|pp| {
-                        !self.drives.iter().any(|d| {
-                            matches!(
-                                d.kind,
-                                platform::DriveKind::Network | platform::DriveKind::Cloud
-                            ) && d.root.as_os_str().len() > 1
-                                && crate::fs::paths::is_within(pp, &d.root)
-                        })
-                    });
+                let sizes_ok = !pane.cloud_volume && !recycle && local;
                 let dirsizes = &mut self.dirsizes;
                 let ctx2 = ui.ctx().clone();
                 let mut dir_size = |p: &Pane, i: u32| {
@@ -2041,6 +2051,7 @@ impl eframe::App for App {
             use std::sync::atomic::Ordering::Relaxed;
             crate::fs::ops::QUEUE_ON.store(self.settings.queue_transfers, Relaxed);
             crate::fs::ops::VERIFY.store(self.settings.verify_copies, Relaxed);
+            crate::thumbstore::ON.store(self.settings.save_thumbnails, Relaxed);
             crate::convert::USE_SUBFOLDER.store(self.settings.convert_subfolder, Relaxed);
         }
         #[cfg(windows)]
@@ -2204,6 +2215,7 @@ impl eframe::App for App {
         self.meta.pump();
         self.dirsizes.pump();
         self.compare_tick();
+        self.git_tick(&ctx);
         self.sysicons.own = self.settings.swift_icons;
         self.sysicons.pump(&ctx);
         #[cfg(windows)]

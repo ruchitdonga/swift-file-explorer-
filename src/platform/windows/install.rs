@@ -159,6 +159,7 @@ pub fn uninstall() -> std::io::Result<()> {
     let _ = super::dialogs::set_enabled(&exe, false);
     let _ = fm::set_explorer_catch(&exe, false);
     crate::picker::uninstall();
+    crate::thumbstore::clear();
     for l in [start_menu_link(), desktop_link()].into_iter().flatten() {
         let _ = std::fs::remove_file(l);
     }

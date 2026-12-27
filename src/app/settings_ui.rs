@@ -477,6 +477,7 @@ impl App {
     fn files_page(&mut self, ui: &mut Ui) {
         let mut dirty = false;
         let hidden_was = self.settings.show_hidden;
+        let out = self.out.clone();
         card(ui, Some("Browsing"), |ui| {
             let s = &mut self.settings;
             row(ui, "New folders open in", None, |ui| {
@@ -520,6 +521,40 @@ impl App {
                     "Off, like File Explorer: drag by the icon or name (or anywhere on a selected item); dragging from blank space draws a selection box.",
                 ),
             );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.git_status,
+                "Git status",
+                Some(
+                    "In a code folder: M beside changed files, U beside new ones, and the branch in the status bar. Swift only reads; it never runs git.",
+                ),
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.save_thumbnails,
+                "Remember thumbnails",
+                Some(
+                    "Folders of pictures open faster the second time. Takes up to 200 MB of disk space.",
+                ),
+            );
+            row(ui, "Saved thumbnails", None, |ui| {
+                if ui.button("Clear").clicked() {
+                    let out = out.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("clear-thumbs".into())
+                        .spawn(move || {
+                            let n = crate::thumbstore::clear();
+                            out.send(super::Msg::Toast(
+                                ToastKind::Info,
+                                format!("Cleared {} of saved thumbnails", crate::util::fmt_size(n)),
+                            ));
+                        });
+                }
+            });
             rule(ui);
             switch_row(
                 ui,

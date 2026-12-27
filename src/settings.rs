@@ -310,6 +310,10 @@ pub struct Settings {
     /// Drag unselected files from anywhere on their row. Off (default) is
     /// Explorer's way: blank space on a row starts a selection box.
     pub drag_whole_row: bool,
+    /// Marks on changed and new files in Git repositories.
+    pub git_status: bool,
+    /// Keep thumbnails on disk (see `thumbstore`).
+    pub save_thumbnails: bool,
     /// Pasting a copied picture or text into a folder saves it as a file.
     pub paste_as_file: bool,
     /// Off (default): one view, sort and grouping for every folder.
@@ -429,6 +433,8 @@ impl Default for Settings {
             dual_at_start: false,
             sync_nav: false,
             drag_whole_row: false,
+            git_status: true,
+            save_thumbnails: true,
             paste_as_file: true,
             per_folder_view: false,
             default_sort: SortSpec::default(),

@@ -872,6 +872,7 @@ fn row_body(
                                     p.circle_filled(c, 4.5, mc);
                                     text_r.max.x -= 16.0;
                                 }
+                                text_r.max.x -= super::git_ui::mark(&p, text_r, pane, i, &pal);
                                 if cx.renaming == Some(i) {
                                     actions.push(Action::RenameEditor { rect: text_r });
                                 } else {
@@ -1467,6 +1468,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 } else if e.flags & flags::PINNED != 0 {
                     icons::pin_badge(&p, badge);
                 }
+                super::git_ui::badge(&p, badge, pane, i, &pal);
                 let text_r = Rect::from_min_max(
                     pos2(rect.left() + 4.0, icon.bottom() + 2.0),
                     pos2(rect.right() - 4.0, rect.bottom() - 2.0),

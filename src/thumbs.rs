@@ -213,7 +213,10 @@ fn worker(q: Arc<Queue>, tx: Sender<Decoded>, ctx: egui::Context, n: usize) {
                     ctx2.request_repaint();
                     worker(q2, tx2, ctx2, n);
                 };
-                let (rgba, size) = match crate::jobs::guard(|| thumbnail(&key.0, key.2), failed) {
+                let (rgba, size) = match crate::jobs::guard(
+                    || crate::thumbstore::get(&key.0, key.2, || thumbnail(&key.0, key.2)),
+                    failed,
+                ) {
                     Some((r, s)) => (Some(r), s),
                     None => (None, [0, 0]),
                 };

@@ -294,6 +294,7 @@ pub struct Pane {
     pub dups: Option<Arc<Vec<crate::fs::dupes::DupSet>>>,
     pub dup_checked: std::collections::HashSet<PathBuf>,
     pub dup_stats: Arc<crate::fs::dupes::DupStats>,
+    pub git: super::git_ui::PaneGit,
 }
 
 impl Pane {
@@ -340,6 +341,7 @@ impl Pane {
             trash: None,
             dups: None,
             dup_checked: Default::default(),
+            git: Default::default(),
             dup_stats: Default::default(),
         }
     }

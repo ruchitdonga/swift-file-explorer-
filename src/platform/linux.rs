@@ -540,6 +540,7 @@ pub mod install {
 
     /// `swift --uninstall`: remove what `install` added (settings stay).
     pub fn uninstall() -> std::io::Result<()> {
+        crate::thumbstore::clear();
         let exe = install_dir().map(|d| d.join("swift"));
         for p in [exe, menu_entry(), icon(), desktop_link()]
             .into_iter()
