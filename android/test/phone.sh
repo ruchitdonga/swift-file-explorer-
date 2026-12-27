@@ -3,8 +3,8 @@
 # machine. For the test machines of GitHub: see .github/workflows/phone.yml.
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-# The app's texts hold characters like ›; without this grep sees "binary" data.
-export LC_ALL=C.UTF-8
+# Plain bytes: no character in a text can make grep skip the line.
+export LC_ALL=C
 W=$(mktemp -d); mkdir -p shots "$W"/{home/Downloads,cfg,f}; bad=0
 P=io.github.ruchitdonga.swift
 
@@ -12,16 +12,17 @@ ok() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; bad=1; phone "f
 show() { convert "$1" -resize 50% -quality 80 "shots/$2.jpg"; echo; base64 -w 3000 "shots/$2.jpg" | sed "s/^/SHOT:$2:/"; }
 phone() { adb exec-out screencap -p > "$W/s.png"; show "$W/s.png" "$1"; }
 pc() { import -window root "$W/p.png"; show "$W/p.png" "$1"; }
-# Where on the phone is this text? Waits for it.
+# Where on the phone is this text? Waits for it. (Android 9 writes a text with
+# quotation marks in it between single ones.)
 at() {
     local i b
     for i in $(seq "${2:-12}"); do
         adb exec-out uiautomator dump /dev/tty 2>/dev/null | sed 's/<node/\n<node/g' > "$W/ui"
-        b=$(grep -iE "(text|content-desc)=\"$1" "$W/ui" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
+        b=$(grep -aiE "(text|content-desc)=[\"']$1" "$W/ui" | head -1 | grep -aoE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')
         [ -n "$b" ] && { set -- $b; echo $((($1 + $3) / 2)) $((($2 + $4) / 2)); return 0; }
         sleep 1
     done
-    echo "not on the phone: $1; there is: $(grep -oE 'text="[^"]+"' "$W/ui" | tr '\n' ' ' | cut -c1-600)" >&2
+    echo "not on the phone: $1; there is: $(grep -aoE 'text="[^"]+"' "$W/ui" | tr '\n' ' ' | cut -c1-600)" >&2
     return 1
 }
 tap() { local p; p=$(at "$1") && adb shell input tap $p; sleep 1; }
@@ -108,7 +109,7 @@ tap Done
 # Errors in words.
 choose "holiday picture.jpg" picker-photo
 tap "Or its address"; adb shell input text 8.8.8.8; adb shell input keyevent 66; sleep 1
-ok "only the own network" 'at "Or its address|text=\"8.8.8.8" >/dev/null' far
+ok "only the own network" 'at "Or its address|text=.8.8.8.8" >/dev/null' far
 kill $swift; sleep 1
 adb shell input keyevent 67 67 67 67 67 67 67; adb shell input text 10.0.2.2; adb shell input keyevent 66
 ok "says that the PC can't be reached" 'at "Can.t reach that PC" >/dev/null' reach

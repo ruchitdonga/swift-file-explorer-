@@ -332,7 +332,7 @@ public final class MainActivity extends Activity {
         }
         LinearLayout r = row();
         r.setPadding(0, dp(14), 0, 0);
-        r.addView(button("Photos, videos", none, () -> pick("image/*", "video/*")), half(0));
+        r.addView(button(none ? "Photos, videos" : "Photos", none, () -> pick("image/*", "video/*")), half(0));
         r.addView(button("Files", none, () -> pick("*/*")), half(8));
         if (!none) {
             r.addView(
