@@ -81,6 +81,8 @@ tap "It.s the same"; sleep 2; phone asked; pc pc-asked
 # "Remember this PC", then "Accept"; tried where they are in Swift's window.
 accept "${REMEMBER_X:-412}" "${REMEMBER_Y:-485}"; accept "${ACCEPT_X:-743}" "${ACCEPT_Y:-526}"
 ok "the file arrives" 'got "$W/notes.txt" notes.txt' first
+# Newer Androids ask about notifications, once.
+at "Allow Swift" 3 >/dev/null 2>&1 && { phone notifications; at "Allow\"" 3 >/dev/null; tap "Allow\""; }
 sleep 1; phone sent; pc pc-done
 ok "both remember" 'grep -q "\"name\"" "$W/cfg/nearby.json"' remember
 tap Done
@@ -93,7 +95,6 @@ phone shared
 tap "Or its address"; adb shell input text 10.0.2.2; adb shell input keyevent 66; sleep .8; adb shell input keyevent 26
 ok "goes on with the screen off, without a question" 'got "$W/film.mp4" film.mp4 90' big
 adb shell input keyevent 224; adb shell input keyevent 82; sleep 2
-at "Allow Swift" 2 >/dev/null && { phone notifications; tap "Allow"; }
 phone big-sent
 adb shell dumpsys activity services $P | grep -c "ServiceRecord" | sed 's/^/services left: /'
 ok "the service ends" '! adb shell dumpsys activity services $P | grep -q ServiceRecord' service
