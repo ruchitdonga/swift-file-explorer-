@@ -243,6 +243,108 @@ pub fn apps() -> Vec<Found> {
     out
 }
 
+/// Keeps the window looking round where the graphics driver can't make it
+/// see-through: what should be clear is black there. Until that is known
+/// the window is cut to the card's shape, plus one pixel in a corner to
+/// look at.
+#[derive(Default)]
+pub struct Shape {
+    hwnd: isize,
+    since: Option<std::time::Instant>,
+    /// 0 = not known, 1 = see-through works, 2 = it doesn't.
+    state: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    asked: bool,
+    last: Option<[i32; 5]>,
+}
+
+impl Shape {
+    /// Call every frame with the card's place (in points).
+    pub fn follow(
+        &mut self,
+        card: eframe::egui::Rect,
+        corner: f32,
+        scale: f32,
+        ctx: &eframe::egui::Context,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        use windows::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, RGN_OR,
+            SetWindowRgn,
+        };
+        if self.hwnd == 0 {
+            self.hwnd = super::helpers::window_of(std::process::id()).unwrap_or(0);
+            if self.hwnd == 0 {
+                ctx.request_repaint();
+                return;
+            }
+            self.since = Some(std::time::Instant::now());
+        }
+        let h = HWND(self.hwnd as *mut _);
+        if self.state.load(Relaxed) == 1 {
+            if self.last.take().is_some() {
+                // SAFETY: our own window; no region = all of it.
+                unsafe {
+                    let _ = SetWindowRgn(h, None, true);
+                }
+            }
+            return;
+        }
+        // Give it time to be on the screen before looking.
+        if !self.asked {
+            ctx.request_repaint();
+            if self.since.is_some_and(|t| t.elapsed().as_millis() > 120) {
+                self.asked = true;
+                let (hwnd, state, ctx) = (self.hwnd, self.state.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    state.store(if corner_is_clear(hwnd) { 1 } else { 2 }, Relaxed);
+                    ctx.request_repaint();
+                });
+            }
+        }
+        let px = |v: f32| (v * scale).round() as i32;
+        let now = [
+            px(card.left()),
+            px(card.top()),
+            px(card.right()) + 1,
+            px(card.bottom()) + 1,
+            px(corner * 2.0),
+        ];
+        if self.last == Some(now) {
+            return;
+        }
+        self.last = Some(now);
+        // SAFETY: plain region calls; Windows owns the region once it is set.
+        unsafe {
+            let rgn = CreateRoundRectRgn(now[0], now[1], now[2], now[3], now[4], now[4]);
+            let dot = CreateRectRgn(0, 0, 2, 2);
+            let _ = CombineRgn(Some(rgn), Some(rgn), Some(dot), RGN_OR);
+            let _ = DeleteObject(HGDIOBJ(dot.0));
+            if SetWindowRgn(h, Some(rgn), true) == 0 {
+                let _ = DeleteObject(HGDIOBJ(rgn.0));
+            }
+        }
+    }
+}
+
+/// Does what is behind the window show in its corner? (Black behind it
+/// counts as no, which only costs the shadow.)
+fn corner_is_clear(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut r = RECT::default();
+    // SAFETY: plain calls with a valid RECT; the screen's DC is released.
+    unsafe {
+        if GetWindowRect(HWND(hwnd as *mut _), &mut r).is_err() {
+            return false;
+        }
+        let dc = GetDC(None);
+        let c = GetPixel(dc, r.left, r.top).0;
+        ReleaseDC(None, dc);
+        c != 0 && c != u32::MAX
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

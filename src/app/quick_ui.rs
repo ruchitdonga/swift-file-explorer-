@@ -1,9 +1,13 @@
 //! The quick search window: a box to type in and the answers under it.
 //! It closes when something opens, on Esc and when another window is
 //! clicked.
+//!
+//! The window itself is see-through and never changes size; the card is
+//! drawn in it, with room around it for its shadow and glow. It starts as a
+//! slim bar and grows with the answers.
 
 use super::icons::{self, Glyph};
-use super::{design, theme, view};
+use super::{fx, theme, view};
 use crate::jobs::Cancel;
 use crate::quick::{self, Found, Names, Target};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -13,10 +17,50 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-const SIZE: [f32; 2] = [660.0, 486.0];
-const BOX_H: f32 = 60.0;
-const FOOT_H: f32 = 30.0;
-const ROW_H: f32 = 46.0;
+/// Room around the card for the shadow and glow.
+const MARGIN: f32 = 44.0;
+const CARD_W: f32 = 660.0;
+const BOX_H: f32 = 66.0;
+const FOOT_H: f32 = 36.0;
+const ROW_H: f32 = 50.0;
+const LABEL_H: f32 = 26.0;
+/// Rows in view at once.
+const ROWS: usize = 7;
+const SIZE: [f32; 2] = [
+    CARD_W + 2.0 * MARGIN,
+    BOX_H + LABEL_H + ROWS as f32 * ROW_H + 12.0 + FOOT_H + 2.0 * MARGIN + 16.0,
+];
+const CORNER: f32 = 20.0;
+const CLOSE_SECS: f32 = 0.13;
+
+/// Moves towards a goal with a little swing, whatever the frame rate.
+#[derive(Clone, Copy)]
+struct Spring {
+    x: f32,
+    v: f32,
+}
+
+impl Spring {
+    fn at(x: f32) -> Self {
+        Spring { x, v: 0.0 }
+    }
+
+    /// True while it still moves.
+    fn step(&mut self, goal: f32, stiff: f32, damp: f32, dt: f32) -> bool {
+        let mut left = dt.clamp(0.0, 0.05);
+        while left > 0.0 {
+            let h = left.min(0.004);
+            self.v += (stiff * (goal - self.x) - damp * self.v) * h;
+            self.x += self.v * h;
+            left -= h;
+        }
+        if (goal - self.x).abs() < 0.002 && self.v.abs() < 0.02 {
+            *self = Spring::at(goal);
+            return false;
+        }
+        true
+    }
+}
 
 type Px = (Vec<u8>, [usize; 2]);
 
@@ -48,8 +92,17 @@ struct Quick {
     had_focus: bool,
     opened: Instant,
     error: Option<String>,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    rounded: bool,
+    /// Card height, its width (1 = whole) and the chosen row, in motion.
+    height: Spring,
+    width: Spring,
+    at: Spring,
+    /// When each answer appeared, so only new ones slide in.
+    born: HashMap<String, Instant>,
+    /// Enter with nothing to open: a short shake.
+    shake: Option<Instant>,
+    closing: Option<Instant>,
+    #[cfg(windows)]
+    shape: crate::platform::windows::quick::Shape,
 }
 
 pub fn run() {
@@ -61,6 +114,8 @@ pub fn run() {
             .with_resizable(false)
             .with_decorations(false)
             .with_always_on_top()
+            .with_transparent(true)
+            .with_has_shadow(false)
             .with_taskbar(false),
         centered: true,
         multisampling: 0,
@@ -76,6 +131,7 @@ pub fn run() {
             let mut s = crate::settings::Settings::load();
             s.ui_scale = 1.0;
             theme::apply(&cc.egui_ctx, &s);
+            fx::set_enabled(&cc.egui_ctx, s.animations);
             Ok(Box::new(Quick::new(&cc.egui_ctx)))
         }),
     );
@@ -144,7 +200,14 @@ impl Quick {
             had_focus: false,
             opened: Instant::now(),
             error: None,
-            rounded: false,
+            height: Spring::at(BOX_H),
+            width: Spring::at(0.94),
+            at: Spring::at(0.0),
+            born: HashMap::new(),
+            shake: None,
+            closing: None,
+            #[cfg(windows)]
+            shape: Default::default(),
         }
     }
 
@@ -160,6 +223,17 @@ impl Quick {
             } else {
                 self.sel = 0;
             }
+            let now = Instant::now();
+            let mut born = HashMap::new();
+            for (i, f) in a.found.iter().enumerate() {
+                let id = f.target.id();
+                let since = self
+                    .born
+                    .remove(&id)
+                    .unwrap_or_else(|| now + Duration::from_millis(18 * i.min(ROWS) as u64));
+                born.insert(id, since);
+            }
+            self.born = born;
             self.answer = a;
         }
         while let Ok((key, px)) = self.icon_rx.try_recv() {
@@ -181,10 +255,16 @@ impl Quick {
         match quick::open(&f.target, reveal) {
             Ok(()) => {
                 quick::remember(&f.target.id());
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.close(ctx);
             }
             Err(e) => self.error = Some(e),
         }
+    }
+
+    /// Fade out, then go.
+    fn close(&mut self, ctx: &egui::Context) {
+        self.closing.get_or_insert_with(Instant::now);
+        ctx.request_repaint();
     }
 
     /// The icon of a result, painted until its own has been read.
@@ -223,13 +303,24 @@ impl Quick {
         icons::glyph(p, r.shrink(4.0), Glyph::Grid, color);
     }
 
+    /// The list. `area` is its place once the card has its full height;
+    /// `ui` cuts off what the card doesn't show yet.
     fn rows(&mut self, ui: &mut Ui, area: Rect) {
         let pal = theme::pal(ui);
         let ctx = ui.ctx().clone();
         let found = std::mem::take(&mut self.answer.found);
         let mut clicked = None;
         let moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+        let words: Vec<String> = self
+            .answer
+            .text
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let clip = ui.clip_rect();
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        list.set_clip_rect(clip.intersect(area));
         list.spacing_mut().item_spacing.y = 0.0;
         let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]);
         if std::mem::take(&mut self.follow) {
@@ -237,7 +328,28 @@ impl Quick {
             let y = self.y.clamp(top + ROW_H - area.height().max(ROW_H), top);
             sa = sa.vertical_scroll_offset(y.max(0.0));
         }
+        let at = self.at.x;
         let out = sa.show_rows(&mut list, ROW_H, found.len(), |ui, range| {
+            // The highlight glides from row to row, under the text.
+            let top = ui.cursor().top() + (at - range.start as f32) * ROW_H;
+            let bar = Rect::from_min_size(
+                pos2(area.left() + 6.0, top + 1.0),
+                vec2(area.width() - 12.0, ROW_H - 2.0),
+            );
+            let p = ui.painter().clone();
+            p.rect(
+                bar,
+                12.0,
+                pal.accent
+                    .gamma_multiply(if pal.dark { 0.17 } else { 0.13 }),
+                (1.0, pal.accent.gamma_multiply(0.30)),
+                egui::StrokeKind::Inside,
+            );
+            p.rect_filled(
+                Rect::from_center_size(pos2(bar.left() + 5.0, bar.center().y), vec2(3.0, 20.0)),
+                1.5,
+                pal.accent,
+            );
             for (i, f) in found.iter().enumerate().take(range.end).skip(range.start) {
                 let (r, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
@@ -247,55 +359,37 @@ impl Quick {
                 if resp.clicked() {
                     clicked = Some(i);
                 }
-                let on = i == self.sel;
-                let p = ui.painter().clone();
-                let row = r.shrink2(vec2(8.0, 1.0));
-                if on {
-                    p.rect_filled(row, theme::radius(), pal.selected);
-                }
+                // 1 = the highlight is on this row.
+                let on = (1.0 - (at - i as f32).abs()).clamp(0.0, 1.0);
+                let since = self.born.get(&f.target.id());
+                let age = since.map_or(1.0, |t| t.elapsed().as_secs_f32());
+                let come = fx::progress(&ctx, age, 0.0, 0.2);
+                let mut p = ui.painter().clone();
+                p.multiply_opacity(come);
+                let row = r
+                    .shrink2(vec2(6.0, 1.0))
+                    .translate(vec2(0.0, (1.0 - come) * 10.0));
                 let ic = Rect::from_center_size(
-                    pos2(row.left() + 26.0, row.center().y),
-                    vec2(28.0, 28.0),
+                    pos2(row.left() + 32.0, row.center().y),
+                    egui::Vec2::splat(28.0 + 4.0 * on),
                 );
-                self.icon(&p, ic, f, pal.text2);
-                let left = row.left() + 54.0;
-                let is_file = matches!(f.target, Target::File(..));
-                let hint = if on { 110.0 } else { 12.0 };
-                let right = row.right() - hint;
-                let (top, bottom) = (row.top() + 4.0, row.bottom() - 4.0);
+                self.icon(&p, ic, f, theme::mix(pal.text2, pal.accent, on));
+                let left = row.left() + 60.0;
+                let right = row.right() - 12.0 - 74.0 * on;
                 let mid = row.center().y + 1.0;
+                let name = Rect::from_min_max(pos2(left, row.top() + 5.0), pos2(right, mid));
+                paint_name(&p, name, &f.name, &words, &pal);
                 view::paint_text(
                     &p,
-                    Rect::from_min_max(pos2(left, top), pos2(right, mid)),
-                    &f.name,
-                    theme::semibold(14.0),
-                    pal.text,
-                    false,
-                );
-                view::paint_text(
-                    &p,
-                    Rect::from_min_max(pos2(left, mid), pos2(right, bottom)),
+                    Rect::from_min_max(pos2(left, mid), pos2(right, row.bottom() - 5.0)),
                     &f.detail,
                     egui::FontId::proportional(12.0),
                     pal.text2,
                     false,
                 );
-                if on {
-                    view::paint_text(
-                        &p,
-                        Rect::from_min_max(
-                            pos2(row.right() - 100.0, row.top()),
-                            pos2(row.right() - 12.0, row.bottom()),
-                        ),
-                        if is_file {
-                            "Enter opens"
-                        } else {
-                            "Enter starts"
-                        },
-                        egui::FontId::proportional(12.0),
-                        pal.text2,
-                        true,
-                    );
+                if on > 0.01 {
+                    p.multiply_opacity(on);
+                    key(&p, pos2(row.right() - 14.0, row.center().y), "Enter", &pal);
                 }
             }
         });
@@ -304,6 +398,146 @@ impl Quick {
         if let Some(i) = clicked {
             let reveal = ui.input(|i| i.modifiers.command);
             self.open(i, reveal, &ctx);
+        }
+    }
+}
+
+/// A result's name, with the letters that were typed in the accent colour.
+fn paint_name(p: &egui::Painter, r: Rect, name: &str, words: &[String], pal: &theme::Pal) {
+    use egui::text::{LayoutJob, TextFormat, TextWrapping};
+    let low = name.to_lowercase();
+    let mut hit = vec![false; name.len()];
+    // Some letters change their length in lower case: then no colours.
+    if low.len() == name.len() {
+        for w in words {
+            if let Some(i) = low.find(w.as_str()) {
+                hit[i..i + w.len()].fill(true);
+            }
+        }
+    }
+    let mut job = LayoutJob {
+        wrap: TextWrapping::truncate_at_width(r.width().max(0.0)),
+        ..Default::default()
+    };
+    let strong = theme::mix(pal.text, pal.accent, 0.75);
+    let mut from = 0;
+    for (i, _) in name.char_indices().skip(1).chain([(name.len(), ' ')]) {
+        if i == name.len() || hit[i] != hit[from] {
+            if let Some(part) = name.get(from..i) {
+                let color = if hit.get(from) == Some(&true) {
+                    strong
+                } else {
+                    pal.text
+                };
+                job.append(part, 0.0, TextFormat::simple(theme::semibold(14.5), color));
+            }
+            from = i;
+        }
+    }
+    let g = p.layout_job(job);
+    p.galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, pal.text);
+}
+
+/// A small key, ending at `right`. Returns its left edge.
+fn key(p: &egui::Painter, right: egui::Pos2, text: &str, pal: &theme::Pal) -> f32 {
+    let g = p.layout_no_wrap(text.into(), theme::semibold(11.0), pal.text2);
+    let size = g.size() + vec2(14.0, 6.0);
+    let r = Rect::from_min_size(pos2(right.x - size.x, right.y - size.y / 2.0), size);
+    p.rect(
+        r,
+        6.0,
+        pal.field,
+        (1.0, pal.field_stroke),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(r.center() - g.size() / 2.0, g, pal.text2);
+    r.left()
+}
+
+/// Points around a rounded rectangle, about evenly spaced, from its top.
+fn outline(r: Rect, corner: f32) -> Vec<egui::Pos2> {
+    let c = corner.min(r.width() / 2.0).min(r.height() / 2.0);
+    let mut v = Vec::with_capacity(260);
+    let line = |v: &mut Vec<egui::Pos2>, a: egui::Pos2, b: egui::Pos2| {
+        let n = ((b - a).length() / 9.0).ceil().max(1.0) as usize;
+        v.extend((0..n).map(|i| a + (b - a) * (i as f32 / n as f32)));
+    };
+    let arc = |v: &mut Vec<egui::Pos2>, m: egui::Pos2, quarter: f32| {
+        v.extend((0..14).map(|i| {
+            let a = (quarter + i as f32 / 14.0) * std::f32::consts::FRAC_PI_2;
+            m + c * vec2(a.sin(), -a.cos())
+        }));
+    };
+    let i = r.shrink(c);
+    line(&mut v, pos2(i.left(), r.top()), pos2(i.right(), r.top()));
+    arc(&mut v, i.right_top(), 0.0);
+    line(
+        &mut v,
+        pos2(r.right(), i.top()),
+        pos2(r.right(), i.bottom()),
+    );
+    arc(&mut v, i.right_bottom(), 1.0);
+    line(
+        &mut v,
+        pos2(i.right(), r.bottom()),
+        pos2(i.left(), r.bottom()),
+    );
+    arc(&mut v, i.left_bottom(), 2.0);
+    line(&mut v, pos2(r.left(), i.bottom()), pos2(r.left(), i.top()));
+    arc(&mut v, i.left_top(), 3.0);
+    v
+}
+
+/// The card: shadow, glow, a fill that is a touch lighter at the top, and
+/// its edge. `run` is where a light runs along the edge (0..1) and how
+/// bright it is.
+fn card(p: &egui::Painter, r: Rect, pal: &theme::Pal, glow: f32, run: (f32, f32)) {
+    let shadow = |dy: i8, blur: u8, color| {
+        egui::Shadow {
+            offset: [0, dy],
+            blur,
+            spread: 0,
+            color,
+        }
+        .as_shape(r, CORNER)
+    };
+    let dark = if pal.dark { 130 } else { 60 };
+    p.add(shadow(10, 34, egui::Color32::from_black_alpha(dark)));
+    p.add(shadow(0, 40, pal.accent.gamma_multiply(glow)));
+    let pts = outline(r, CORNER);
+    let shade = |y: f32| {
+        let t = ((y - r.top()) / 90.0).clamp(0.0, 1.0);
+        theme::mix(theme::mix(pal.content, pal.accent, 0.07), pal.content, t)
+    };
+    // In bands, because the shade changes only near the top.
+    let n = pts.len() as u32;
+    let mut m = egui::Mesh::default();
+    let mid = pos2(r.center().x, (r.top() + 90.0).min(r.center().y));
+    m.colored_vertex(mid, shade(mid.y));
+    for q in &pts {
+        m.colored_vertex(*q, shade(q.y));
+    }
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(m);
+    p.add(egui::Shape::closed_line(
+        pts.clone(),
+        egui::Stroke::new(1.2, theme::mix(pal.content, pal.text, 0.16)),
+    ));
+    let (head, bright) = run;
+    let spark = theme::mix(pal.accent, egui::Color32::WHITE, 0.25);
+    if bright < 0.01 {
+        return;
+    }
+    for i in 0..pts.len() {
+        let behind = (head - i as f32 / pts.len() as f32).rem_euclid(1.0);
+        // Bright at the head, softly rounded off in front, a long tail.
+        let a = (1.0 - behind / 0.38).max(0.0).powi(2) * (behind / 0.05).min(1.0) * bright;
+        if a > 0.01 {
+            let seg = [pts[i], pts[(i + 1) % pts.len()]];
+            p.line_segment(seg, (7.0, pal.accent.gamma_multiply(a * 0.35)));
+            p.line_segment(seg, (2.2, spark.gamma_multiply(a.sqrt())));
         }
     }
 }
@@ -389,25 +623,8 @@ fn icon_of(f: &Found) -> Option<Px> {
     }
 }
 
-impl eframe::App for Quick {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.pump(&ctx);
-        #[cfg(windows)]
-        if !self.rounded {
-            let h = crate::platform::windows::shell::main_window();
-            if h != 0 {
-                crate::platform::windows::titlebar::round_corners(h);
-                self.rounded = true;
-            }
-        }
-        // Clicked somewhere else: done.
-        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(i.focused));
-        if focused {
-            self.had_focus = true;
-        } else if self.had_focus && self.opened.elapsed() > Duration::from_millis(600) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+impl Quick {
+    fn input(&mut self, ctx: &egui::Context) {
         let n = self.answer.found.len();
         let (up, down, enter, reveal, esc) = ctx.input_mut(|i| {
             (
@@ -420,7 +637,7 @@ impl eframe::App for Quick {
             )
         });
         if esc {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.close(ctx);
         }
         if up {
             self.sel = self.sel.saturating_sub(1);
@@ -441,30 +658,167 @@ impl eframe::App for Quick {
             && (n > 0 || a.done)
             && let Some(reveal) = self.enter.take()
         {
-            self.open(self.sel, reveal, &ctx);
+            if n == 0 {
+                self.shake = Some(Instant::now());
+            } else {
+                self.open(self.sel, reveal, ctx);
+            }
+        }
+    }
+
+    /// Where the card is now, and how solid. Moves everything one frame on.
+    fn moves(&mut self, ctx: &egui::Context, goal_h: f32) -> (Rect, f32) {
+        let dt = ctx.input(|i| i.stable_dt);
+        let mut busy = false;
+        if fx::enabled(ctx) {
+            busy |= self.height.step(goal_h, 420.0, 34.0, dt);
+            busy |= self.width.step(1.0, 340.0, 24.0, dt);
+            busy |= self.at.step(self.sel as f32, 900.0, 56.0, dt);
+        } else {
+            self.height = Spring::at(goal_h);
+            self.width = Spring::at(1.0);
+            self.at = Spring::at(self.sel as f32);
+        }
+        let mut solid = fx::progress(ctx, self.opened.elapsed().as_secs_f32(), 0.0, 0.16);
+        let mut width = self.width.x;
+        if let Some(t) = self.closing {
+            let gone = if fx::enabled(ctx) {
+                (t.elapsed().as_secs_f32() / CLOSE_SECS).min(1.0)
+            } else {
+                1.0
+            };
+            solid *= 1.0 - gone;
+            width -= 0.04 * gone;
+            busy = true;
+            if gone >= 1.0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        let mut dx = 0.0;
+        if let Some(t) = self.shake {
+            let t = t.elapsed().as_secs_f32();
+            if t < 0.35 && fx::enabled(ctx) {
+                dx = (t * 45.0).sin() * 9.0 * (1.0 - t / 0.35);
+                busy = true;
+            } else {
+                self.shake = None;
+            }
+        }
+        if busy {
+            ctx.request_repaint();
+        }
+        let full = ctx.content_rect();
+        let w = CARD_W * width;
+        let card = Rect::from_min_size(
+            pos2(
+                full.center().x - w / 2.0 + dx,
+                full.top() + MARGIN - (1.0 - solid) * 8.0,
+            ),
+            vec2(w, self.height.x.max(BOX_H * 0.8)),
+        );
+        (card, solid)
+    }
+}
+
+impl eframe::App for Quick {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.pump(&ctx);
+        // The hotkey again: fade out first.
+        if ctx.input(|i| i.viewport().close_requested())
+            && self
+                .closing
+                .is_none_or(|t| t.elapsed().as_secs_f32() < CLOSE_SECS)
+            && fx::enabled(&ctx)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close(&ctx);
+        }
+        // Clicked somewhere else: done.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(i.focused));
+        if focused {
+            self.had_focus = true;
+        } else if self.had_focus && self.opened.elapsed() > Duration::from_millis(600) {
+            self.close(&ctx);
+        }
+        if self.closing.is_none() {
+            self.input(&ctx);
         }
 
         let pal = theme::pal(ui);
-        let full = ctx.content_rect();
+        let n = self.answer.found.len();
+        let typed = !self.text.trim().is_empty();
+        // What was opened lately gets a heading.
+        let label = if n > 0 && self.answer.text.trim().is_empty() {
+            LABEL_H
+        } else {
+            0.0
+        };
+        let body = if n > 0 {
+            label + n.min(ROWS) as f32 * ROW_H + 12.0
+        } else if typed {
+            84.0
+        } else {
+            0.0
+        };
+        let foot_h = if body > 0.0 || self.error.is_some() {
+            FOOT_H
+        } else {
+            0.0
+        };
+        let (r, solid) = self.moves(&ctx, BOX_H + body + foot_h);
+        ui.multiply_opacity(solid);
+        #[cfg(windows)]
+        self.shape.follow(r, CORNER, ctx.pixels_per_point(), &ctx);
+        if ctx.input(|i| i.pointer.any_pressed())
+            && ctx
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|at| !r.contains(at))
+        {
+            self.close(&ctx);
+        }
+
+        // A light runs around the edge once at the start, and while the
+        // answer to what was typed is still coming.
+        let age = self.opened.elapsed().as_secs_f32();
+        let looking = typed && (self.answer.text != self.text || !self.answer.done);
+        let live = fx::enabled(&ctx) && self.closing.is_none();
+        let on = fx::fade(&ctx, fx::id("run"), live && (looking || age < 0.9), 0.35);
+        if on > 0.0 {
+            ctx.request_repaint();
+        }
+        let first = (1.0 - (age - 0.1) / 0.9).clamp(0.0, 1.0);
+        let glow = if pal.dark { 0.16 } else { 0.12 } + 0.28 * first * if live { 1.0 } else { 0.0 };
         let p = ui.painter().clone();
-        p.rect_filled(full, 0.0, pal.content);
-        let _ = design::now();
-        let head = Rect::from_min_size(full.min, vec2(full.width(), BOX_H));
+        card(&p, r, &pal, glow, ((age * 0.85).fract(), on));
+
+        let inside = r.shrink(1.0);
+        ui.set_clip_rect(inside);
+        let p = ui.painter().clone();
+        let head = Rect::from_min_size(r.min, vec2(r.width(), BOX_H));
+        let lit = fx::fade(&ctx, fx::id("lit"), typed, 0.18);
         icons::glyph(
             &p,
-            Rect::from_center_size(pos2(head.left() + 30.0, head.center().y), vec2(20.0, 20.0)),
+            Rect::from_center_size(
+                pos2(head.left() + 34.0, head.center().y),
+                egui::Vec2::splat(22.0 + 2.0 * lit),
+            ),
             Glyph::Search,
-            pal.text2,
+            theme::mix(pal.text2, pal.accent, lit),
         );
         let field = Rect::from_min_max(
-            pos2(head.left() + 52.0, head.center().y - 12.0),
-            pos2(head.right() - 16.0, head.bottom() - 12.0),
+            pos2(head.left() + 60.0, head.center().y - 14.0),
+            pos2(head.right() - 66.0, head.bottom() - 10.0),
         );
         let mut top = ui.new_child(egui::UiBuilder::new().max_rect(field));
         let te = top.add(
             egui::TextEdit::singleline(&mut self.text)
-                .hint_text("Search apps, files and settings")
-                .font(egui::FontId::proportional(19.0))
+                .hint_text(egui::RichText::new("Search apps, files and settings").size(21.0))
+                .font(egui::FontId::proportional(21.0))
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .desired_width(f32::INFINITY),
@@ -477,31 +831,57 @@ impl eframe::App for Quick {
             self.follow = true;
             let _ = self.ask.send(self.text.clone());
         }
-        p.hline(full.x_range(), head.bottom(), (1.0, pal.divider));
-        let foot = Rect::from_min_max(pos2(full.left(), full.bottom() - FOOT_H), full.max);
-        let area = Rect::from_min_max(
-            pos2(full.left(), head.bottom() + 6.0),
-            pos2(full.right(), foot.top() - 4.0),
-        );
-        if n > 0 {
-            self.rows(ui, area);
-        } else {
-            let msg = if self.text.trim().is_empty() {
-                "Type the name of an app, a file or a setting"
-            } else if self.answer.done && self.answer.text == self.text {
-                "Nothing found"
-            } else {
-                "Searching…"
-            };
-            p.text(
-                area.center(),
-                egui::Align2::CENTER_CENTER,
-                msg,
-                egui::FontId::proportional(14.0),
-                pal.text2,
-            );
+        key(&p, pos2(head.right() - 18.0, head.center().y), "Esc", &pal);
+        if foot_h == 0.0 {
+            return;
         }
-        p.hline(full.x_range(), foot.top(), (1.0, pal.divider));
+
+        let foot = Rect::from_min_max(pos2(r.left(), r.bottom() - FOOT_H), r.max);
+        // Soft lines that end before the edge.
+        let line = |y: f32| p.hline(r.shrink(18.0).x_range(), y, (1.0, pal.divider));
+        line(head.bottom());
+        let seen = Rect::from_min_max(
+            pos2(r.left(), head.bottom() + 1.0),
+            pos2(r.right(), foot.top()),
+        );
+        if seen.is_positive() {
+            let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(seen));
+            body_ui.set_clip_rect(seen.intersect(inside));
+            if n > 0 {
+                let top = head.bottom() + 6.0;
+                if label > 0.0 {
+                    body_ui.painter().text(
+                        pos2(r.left() + 22.0, top + LABEL_H / 2.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Opened lately",
+                        theme::semibold(12.0),
+                        pal.text2,
+                    );
+                }
+                let area = Rect::from_min_size(
+                    pos2(r.left() + 4.0, top + label),
+                    vec2(r.width() - 8.0, n.min(ROWS) as f32 * ROW_H),
+                );
+                self.rows(&mut body_ui, area);
+            } else if typed {
+                let msg = if self.answer.done && self.answer.text == self.text {
+                    "Nothing found"
+                } else {
+                    "Searching…"
+                };
+                body_ui.painter().text(
+                    pos2(r.center().x, head.bottom() + 42.0),
+                    egui::Align2::CENTER_CENTER,
+                    msg,
+                    egui::FontId::proportional(14.0),
+                    pal.text2,
+                );
+            }
+        }
+        if foot.top() < head.bottom() {
+            return; // still opening
+        }
+        line(foot.top());
         let (left, color) = match &self.error {
             Some(e) => (format!("Couldn't open it: {e}"), pal.danger),
             None => (
@@ -518,17 +898,33 @@ impl eframe::App for Quick {
             ),
         };
         let small = egui::FontId::proportional(12.0);
-        let inner = foot.shrink2(vec2(16.0, 0.0));
+        let inner = foot.shrink2(vec2(20.0, 0.0));
         view::paint_text(&p, inner, &left, small.clone(), color, false);
-        if self.error.is_none() {
-            view::paint_text(
-                &p,
-                inner,
-                "Ctrl+Enter shows it in Swift   ·   Esc closes",
+        if self.error.is_none() && n > 0 {
+            let y = foot.center().y;
+            let hint = p.text(
+                pos2(inner.right(), y),
+                egui::Align2::RIGHT_CENTER,
+                "show in Swift",
                 small,
                 pal.text2,
-                true,
             );
+            let x = key(&p, pos2(hint.left() - 8.0, y), "Enter", &pal);
+            key(&p, pos2(x - 4.0, y), "Ctrl", &pal);
         }
     }
+}
+
+#[test]
+fn springs_settle() {
+    let mut s = Spring::at(66.0);
+    let mut frames = 0;
+    while s.step(400.0, 420.0, 34.0, 1.0 / 60.0) {
+        frames += 1;
+        assert!(frames < 90 && s.x < 420.0, "{} {}", frames, s.x);
+    }
+    assert_eq!(s.x, 400.0);
+    // A long pause between two frames must not throw it off.
+    s.step(66.0, 420.0, 34.0, 5.0);
+    assert!((66.0..=400.0).contains(&s.x));
 }

@@ -114,6 +114,7 @@ Start-Process $swift "--quick-agent"; Start-Sleep 3
 function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k) }
 Keys "% "; Start-Sleep 4
 Check "Alt+Space opens quick search" (@(Procs "--quick-search").Count -eq 1) "$([W]::Dump()[0])"
+Shot "quick-bar"
 Keys "calc"; Start-Sleep 4; Shot "quick-search"
 Keys "% "; Start-Sleep 2
 Check "Alt+Space again closes it" (@(Procs "--quick-search").Count -eq 0) "still open"
