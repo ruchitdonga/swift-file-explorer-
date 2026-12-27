@@ -71,7 +71,10 @@ Check "opening a drive" ($st -match '"C:(\\\\|/)"') "$st"; Shot "drive"
 
 # The real picker: type a name, press Enter. Another window lies behind the
 # program that asks, and must not come to the front afterwards.
-$decoy = Start-Process notepad -PassThru; Start-Sleep 2
+$decoy = Start-Process notepad -PassThru
+# A cold start can be slow: opening late, it would cover the picker.
+for ($i = 0; $i -lt 60 -and -not ([W]::Dump() -match "Notepad"); $i++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep 2
 function Pick($label) {
   $out = Join-Path $env:RUNNER_TEMP "out-real.txt"; Remove-Item $out, "$out.front" -ErrorAction SilentlyContinue
   Start-Process powershell -ArgumentList "-Sta -NoProfile -ExecutionPolicy Bypass -File `"$root\tests\windows\dialog.ps1`" -Kind single -Out `"$out`""
