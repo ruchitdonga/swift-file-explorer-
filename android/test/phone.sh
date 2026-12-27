@@ -113,7 +113,7 @@ tap "Or its address"; adb shell input text 8.8.8.8; adb shell input keyevent 66;
 ok "only the own network" 'at "Or its address|text=.8.8.8.8" >/dev/null' far
 kill $swift; sleep 1
 adb shell input keyevent 67 67 67 67 67 67 67; adb shell input text 10.0.2.2; adb shell input keyevent 66
-ok "says that the PC can't be reached" 'at "Can.t reach that PC" >/dev/null' reach
+ok "says that the PC can't be reached" 'at "Can.{1,6}t reach that PC" >/dev/null' reach
 phone unreachable
 tap Back
 ok "and keeps the files" 'at "1 file  " >/dev/null' keep
