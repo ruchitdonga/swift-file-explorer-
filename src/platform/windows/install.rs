@@ -190,21 +190,23 @@ pub fn uninstall() -> std::io::Result<()> {
 /// `swift.exe --uninstall` (from Settings › Apps): confirm, uninstall.
 pub fn uninstall_from_cli() {
     use windows::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW,
+        IDYES, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
     };
     let title = HSTRING::from("Uninstall Swift");
     let ask = HSTRING::from(
         "Remove Swift, its Start menu shortcut and its Windows integrations?\n\nYour Swift settings are kept.",
     );
+    // Not behind another window: it would seem that nothing happened.
+    let front = MB_SETFOREGROUND | MB_TOPMOST;
     // SAFETY: plain message boxes with valid strings.
     unsafe {
-        if MessageBoxW(None, &ask, &title, MB_YESNO | MB_ICONQUESTION) != IDYES {
+        if MessageBoxW(None, &ask, &title, MB_YESNO | MB_ICONQUESTION | front) != IDYES {
             return;
         }
         let msg = match uninstall() {
             Ok(()) => HSTRING::from("Swift was uninstalled."),
             Err(e) => HSTRING::from(format!("Uninstall failed: {e}")),
         };
-        MessageBoxW(None, &msg, &title, MB_OK);
+        MessageBoxW(None, &msg, &title, MB_OK | front);
     }
 }

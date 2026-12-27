@@ -218,6 +218,16 @@ pub fn refresh(old: PathBuf) {
         });
 }
 
+/// Give back the memory that starting took: a helper only waits, and what
+/// it does need comes back by itself.
+pub fn trim() {
+    use windows::Win32::System::{ProcessStatus::K32EmptyWorkingSet, Threading::GetCurrentProcess};
+    // SAFETY: our own process.
+    unsafe {
+        let _ = K32EmptyWorkingSet(GetCurrentProcess());
+    }
+}
+
 /// Lets a running helper notice that its program was updated.
 pub struct Watch {
     exe: PathBuf,
@@ -233,6 +243,7 @@ fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
 
 impl Watch {
     pub fn new(flag: &'static str, mutex: HANDLE) -> Self {
+        trim();
         let exe = std::env::current_exe().unwrap_or_default();
         Watch {
             stamp: stamp(&exe),

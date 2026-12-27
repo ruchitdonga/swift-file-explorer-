@@ -145,6 +145,7 @@ pub fn run_agent() {
             && !matches!(w.try_wait(), Ok(None))
         {
             window = None;
+            super::helpers::trim();
         }
         if watch.replaced() {
             break;

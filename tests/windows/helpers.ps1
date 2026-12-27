@@ -121,7 +121,8 @@ $pads = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
 Keys "% "; Start-Sleep 4; Keys "notepad"; Start-Sleep 3; Shot "quick-notepad"; Keys "{ENTER}"; Start-Sleep 4
 Check "Enter starts the app" (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $pads) "$([W]::Dump()[0])"
 Check "and closes the window" (@(Procs "--quick-search").Count -eq 0) "still open"
-$m = @(Procs "--quick-agent")[0]; "quick search helper: $([math]::Round($m.WorkingSetSize/1MB,1)) MB"
+$m = @(Procs "--quick-agent")[0]; "quick search helper: $([math]::Round($m.WorkingSetSize/1MB,1)) MB in use, $([math]::Round($m.PrivatePageCount/1MB,1)) MB its own"
+Check "the waiting helper is small" ($m.WorkingSetSize -lt 12MB) "$($m.WorkingSetSize)"
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
 Remove-ItemProperty $run SwiftOpenDialogs, SwiftExplorerCatch, SwiftQuickSearch -ErrorAction SilentlyContinue
@@ -131,6 +132,7 @@ Check "helpers quit when switched off" (@(Procs "-agent").Count -eq 0) "$(@(Proc
 $inst = "$env:LOCALAPPDATA\Programs\Swift"; New-Item -ItemType Directory -Force $inst | Out-Null
 Copy-Item $swift "$inst\swift.exe"
 Start-Process "$inst\swift.exe" "--uninstall" -WorkingDirectory $inst; Start-Sleep 3
+Shot "uninstall-ask"; (New-Object -ComObject WScript.Shell).AppActivate("Uninstall Swift") | Out-Null; Start-Sleep 1
 [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep 2; Shot "uninstall"
 [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep 12
 Check "uninstall removes the folder" (-not (Test-Path $inst)) "$((Get-ChildItem $inst -ErrorAction SilentlyContinue).Name)"
