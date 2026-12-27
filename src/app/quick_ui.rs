@@ -260,7 +260,7 @@ impl Quick {
                 self.icon(&p, ic, f, pal.text2);
                 let left = row.left() + 54.0;
                 let is_file = matches!(f.target, Target::File(..));
-                let hint = if on { 90.0 } else { 12.0 };
+                let hint = if on { 110.0 } else { 12.0 };
                 let right = row.right() - hint;
                 let (top, bottom) = (row.top() + 4.0, row.bottom() - 4.0);
                 let mid = row.center().y + 1.0;
@@ -284,10 +284,14 @@ impl Quick {
                     view::paint_text(
                         &p,
                         Rect::from_min_max(
-                            pos2(row.right() - 80.0, row.top()),
+                            pos2(row.right() - 100.0, row.top()),
                             pos2(row.right() - 12.0, row.bottom()),
                         ),
-                        if is_file { "Open  ↵" } else { "Start  ↵" },
+                        if is_file {
+                            "Enter opens"
+                        } else {
+                            "Enter starts"
+                        },
                         egui::FontId::proportional(12.0),
                         pal.text2,
                         true,
@@ -520,7 +524,7 @@ impl eframe::App for Quick {
             view::paint_text(
                 &p,
                 inner,
-                "Enter opens   ·   Ctrl+Enter shows it in Swift   ·   Esc closes",
+                "Ctrl+Enter shows it in Swift   ·   Esc closes",
                 small,
                 pal.text2,
                 true,
