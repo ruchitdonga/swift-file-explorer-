@@ -11,8 +11,10 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, RichText, Sense, Ui, pos2, vec2};
 
+use super::art::Place;
+use super::design;
 use super::pane::Location;
-use super::{Action, App, ToastKind, icons, theme, view};
+use super::{Action, App, ToastKind, theme, view};
 use crate::platform::{DriveInfo, DriveKind};
 
 /// (shown name, target) for each network computer, device or share.
@@ -83,8 +85,8 @@ fn header(ui: &mut Ui, pal: &theme::Pal, title: &str) {
 fn section(ui: &mut Ui, pal: &theme::Pal, title: &str) {
     ui.add_space(6.0);
     ui.label(
-        RichText::new(title.to_uppercase())
-            .font(theme::semibold(10.5))
+        RichText::new(design::now().heading(title))
+            .font(design::now().heading_font().0)
             .color(pal.text3),
     );
     ui.add_space(8.0);
@@ -96,7 +98,7 @@ fn card(ui: &mut Ui, pal: &theme::Pal, size: egui::Vec2) -> (Rect, egui::Respons
     let hovered = resp.hovered();
     ui.painter().rect(
         r,
-        CornerRadius::same(theme::CARD_RADIUS),
+        CornerRadius::same(theme::card_radius()),
         if hovered { pal.field_hover } else { pal.field },
         egui::Stroke::new(
             1.0,
@@ -154,7 +156,7 @@ impl App {
                 Color32::WHITE,
             );
         } else {
-            icons::drive(ui.painter(), ir, d.kind, d.google_drive);
+            design::now().drive_icon(ui.painter(), ir, d.kind, d.google_drive, pal);
         }
         let x = r.left() + 62.0;
         view::paint_text(
@@ -235,7 +237,7 @@ impl App {
         let (text, used) = self.memory_summary(ui.ctx());
         let (r, resp) = card(ui, pal, vec2(272.0, 76.0));
         let ir = Rect::from_min_size(pos2(r.left() + 18.0, r.center().y - 14.0), vec2(28.0, 28.0));
-        super::vector::draw(ui.painter(), ir, icons::line::MEMORY, pal.accent);
+        design::now().place_icon(ui.painter(), ir, Place::Memory, pal);
         let x = r.left() + 62.0;
         let line = |top: f32, bottom: f32| {
             Rect::from_min_max(
@@ -308,13 +310,14 @@ impl App {
                             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                             for (name, p) in self.user.list() {
                                 let (r, resp) = card(ui, &pal, vec2(176.0, 64.0));
-                                icons::folder(
+                                design::now().place_icon(
                                     ui.painter(),
                                     Rect::from_min_size(
-                                        pos2(r.left() + 14.0, r.center().y - 14.0),
-                                        vec2(28.0, 28.0),
+                                        pos2(r.left() + 14.0, r.center().y - 15.0),
+                                        vec2(30.0, 30.0),
                                     ),
-                                    false,
+                                    super::art::user_folder(name),
+                                    &pal,
                                 );
                                 two_lines(
                                     ui,
@@ -480,21 +483,12 @@ impl App {
                                     pos2(r.left() + 14.0, r.center().y - 13.0),
                                     vec2(26.0, 26.0),
                                 );
-                                if computer || !cfg!(windows) {
-                                    super::vector::draw(
-                                        ui.painter(),
-                                        ir,
-                                        icons::line::PC,
-                                        pal.text2,
-                                    );
+                                let place = if computer || !cfg!(windows) {
+                                    Place::Pc
                                 } else {
-                                    super::vector::draw(
-                                        ui.painter(),
-                                        ir,
-                                        icons::line::NETWORK,
-                                        pal.text2,
-                                    );
-                                }
+                                    Place::Network
+                                };
+                                design::now().place_icon(ui.painter(), ir, place, &pal);
                                 let sub = if computer {
                                     "Computer"
                                 } else if cfg!(windows) {

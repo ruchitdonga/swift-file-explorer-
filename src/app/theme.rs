@@ -13,8 +13,15 @@ use eframe::egui::{
 /// Semibold family for titles and emphasis (falls back to the regular one).
 pub const SEMIBOLD: &str = "semibold";
 
-pub const RADIUS: u8 = 6;
-pub const CARD_RADIUS: u8 = 8;
+/// Corners of buttons and rows, set by the design.
+pub fn radius() -> u8 {
+    super::design::now().radius
+}
+
+/// Corners of cards, menus and windows.
+pub fn card_radius() -> u8 {
+    super::design::now().card
+}
 
 /// Space between panels.
 pub const GAP: i8 = 6;
@@ -199,11 +206,11 @@ fn visuals(p: &Pal) -> Visuals {
     } else {
         Visuals::light()
     };
-    let r = CornerRadius::same(RADIUS);
+    let r = CornerRadius::same(radius());
     v.panel_fill = p.chrome;
     v.window_fill = p.chrome;
     v.window_stroke = Stroke::new(1.0, p.card_stroke);
-    v.window_corner_radius = CornerRadius::same(CARD_RADIUS);
+    v.window_corner_radius = CornerRadius::same(card_radius());
     v.window_shadow = Shadow {
         offset: [0, 8],
         blur: 24,
@@ -216,7 +223,7 @@ fn visuals(p: &Pal) -> Visuals {
         spread: 0,
         color: black(if p.dark { 100 } else { 32 }),
     };
-    v.menu_corner_radius = CornerRadius::same(CARD_RADIUS);
+    v.menu_corner_radius = CornerRadius::same(card_radius());
     v.extreme_bg_color = p.field;
     v.text_edit_bg_color = Some(p.field);
     v.faint_bg_color = p.hover;
@@ -275,7 +282,8 @@ fn visuals(p: &Pal) -> Visuals {
 /// Apply theme, sizes and spacing for both light and dark mode.
 pub fn apply(ctx: &egui::Context, s: &Settings) {
     set_look(s);
-    super::view::set_row_height(s.density.row_height());
+    let d = super::design::set(&s.design);
+    super::view::set_row_height((s.density.row_height() + d.row_more).max(22.0));
     super::view::set_drag_anywhere(s.drag_whole_row);
     super::view::set_icon_px(s.icon_size.px());
     super::view::set_click_options(s.check_boxes, s.single_click);
@@ -431,7 +439,7 @@ pub fn card_edge(p: &Pal) -> Color32 {
 /// darker bottom edge, and an accent underline while focused (it fades).
 pub fn paint_field(ui: &Ui, rect: egui::Rect, hovered: bool, focused: bool, id: egui::Id) {
     let p = pal(ui);
-    let r = CornerRadius::same(8);
+    let r = super::design::now().field_corner(rect.height());
     // A soft translucent pill on the backdrop (works over Mica too), a
     // little brighter on hover, solid while typing.
     // Solid, so text reads clearly on the glass; a touch brighter on hover.
@@ -454,7 +462,7 @@ pub fn paint_field(ui: &Ui, rect: egui::Rect, hovered: bool, focused: bool, id: 
         let w = rect.width() * (0.4 + 0.6 * t);
         let line = egui::Rect::from_center_size(
             egui::pos2(rect.center().x, rect.bottom() - 1.0),
-            egui::vec2(w - 16.0, 2.0),
+            egui::vec2(w - 4.0 - 2.0 * f32::from(r.nw), 2.0),
         );
         ui.painter()
             .rect_filled(line, CornerRadius::same(1), p.accent.gamma_multiply(t));

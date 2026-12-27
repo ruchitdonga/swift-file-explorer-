@@ -2,6 +2,7 @@
 //! visible ones are laid out), plus List and Grid views.
 
 use super::Action;
+use super::design::{self, Select};
 use super::icons;
 use super::pane::Pane;
 use crate::model::{Entry, Row, SortKey, flags};
@@ -277,7 +278,11 @@ fn header(
         ],
         Stroke::new(1.0, pal.divider),
     );
-    let font = super::theme::semibold(11.0);
+    let font = if design::now().caps {
+        super::theme::semibold(11.0)
+    } else {
+        super::theme::semibold(12.0)
+    };
     let text_col = pal.text3;
     for (i, &(col, x0, x1)) in cols.iter().enumerate() {
         let r = Rect::from_min_max(pos2(x0, rect.top()), pos2(x1, rect.bottom()));
@@ -291,7 +296,7 @@ fn header(
         paint_text(
             &p,
             r.shrink2(vec2(8.0, 0.0)),
-            &col_title(col, cx.recycle).to_uppercase(),
+            &design::now().heading(col_title(col, cx.recycle)),
             font.clone(),
             text_col,
             right,
@@ -301,7 +306,7 @@ fn header(
                 // A small chevron right beside the column's name.
                 let tw = p
                     .layout_no_wrap(
-                        col_title(col, cx.recycle).to_uppercase(),
+                        design::now().heading(col_title(col, cx.recycle)),
                         font.clone(),
                         text_col,
                     )
@@ -562,49 +567,6 @@ fn scroll_into_view(pane: &mut Pane, row: usize, row_h: f32) -> Option<f32> {
     }
 }
 
-/// A selected row or cell at strength `t` (0..1, it fades): the accent
-/// tint, and in dark mode a soft orange glow and edge.
-fn paint_selection(
-    p: &egui::Painter,
-    ui: &Ui,
-    r: Rect,
-    corner: CornerRadius,
-    t: f32,
-    hovered: bool,
-    focused: bool,
-) {
-    let pal = super::theme::pal(ui);
-    if pal.dark && focused {
-        p.add(
-            egui::epaint::Shadow {
-                offset: [0, 0],
-                blur: 14,
-                spread: 0,
-                color: pal.accent.gamma_multiply(0.14 * t),
-            }
-            .as_shape(r, corner),
-        );
-    }
-    if let Some(bg) = row_colors(ui, true, hovered, focused) {
-        p.rect_filled(r, corner, bg.gamma_multiply(t));
-    }
-}
-
-fn row_colors(ui: &Ui, selected: bool, hovered: bool, focused_pane: bool) -> Option<Color32> {
-    let p = super::theme::pal(ui);
-    if selected {
-        Some(match (focused_pane, hovered) {
-            (true, true) => p.selected_hover,
-            (true, false) => p.selected,
-            (false, _) => super::theme::mix(p.content, p.accent, 0.3),
-        })
-    } else if hovered {
-        Some(p.hover)
-    } else {
-        None
-    }
-}
-
 /// Colour strip for a file type (folders amber, images green…).
 pub fn type_color(e: &Entry) -> Color32 {
     use crate::model::Kind;
@@ -767,7 +729,9 @@ fn row_body(
     // area select below the last item.
     let n_rows = pane.rows.len();
     // Rows end where their columns end; group headings go all the way.
-    let rows_right = cols.last().map_or(body.right(), |c| c.2 + 4.0);
+    let rows_right = cols.last().map_or(body.right(), |c| {
+        c.2 + 4.0 + f32::from(design::now().radius.saturating_sub(4))
+    });
     let out = sa.show_rows(ui, row_h, n_rows + 3, |ui, range| {
         let range = range.start.min(n_rows)..range.end.min(n_rows);
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -798,11 +762,15 @@ fn row_body(
                 Row::Item(i) => {
                     let selected = pane.sel.contains(i);
                     let pal = super::theme::pal(ui);
-                    // The selection is a soft accent tint, so text keeps its normal colour.
-                    let solid = false;
-                    let _ = focused;
-                    let pill = rect.shrink2(vec2(6.0, 1.5));
-                    let r6 = CornerRadius::same(super::theme::RADIUS);
+                    let d = design::now();
+                    // Filled with the accent: the text needs its colour. Else
+                    // it is a soft tint and text stays as it is.
+                    let solid = selected && focused && d.select == Select::Solid;
+                    let pill = rect.shrink2(d.row_pad);
+                    let r6 = d.corner();
+                    if d.stripes && row % 2 == 1 {
+                        p.rect_filled(rect, 0, pal.text.gamma_multiply(0.025));
+                    }
                     let hov = super::fx::fade(
                         ui.ctx(),
                         ui.scope_id().with(("rowhov", pane.id, i)),
@@ -817,7 +785,7 @@ fn row_body(
                         0.14,
                     );
                     if sel_t > 0.0 {
-                        paint_selection(&p, ui, pill, r6, sel_t, resp.hovered(), focused);
+                        design::selection(&p, pill, r6, d, &pal, sel_t, resp.hovered(), focused);
                     }
                     if !selected && hov > 0.0 {
                         p.rect_filled(pill, r6, pal.hover.gamma_multiply(hov));
@@ -831,8 +799,8 @@ fn row_body(
                         );
                     }
                     let e = &entries[i as usize];
-                    // Selected rows: an accent bar on the left (fades in).
-                    if sel_t > 0.0 {
+                    // An accent bar on the left (fades in).
+                    if sel_t > 0.0 && d.select == Select::Bar {
                         let h = 14.0 * sel_t;
                         p.rect_filled(
                             Rect::from_center_size(
@@ -1383,7 +1351,14 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                 let rect = rect.translate(vec2(0.0, dy));
                 let selected = pane.sel.contains(i);
                 let pal = super::theme::pal(ui);
-                let r8 = CornerRadius::same(12);
+                let d = design::now();
+                // Tiles are never filled: the picture stays the brightest.
+                let tile = if d.select == Select::Solid {
+                    &design::DESIGNS[0]
+                } else {
+                    d
+                };
+                let r8 = CornerRadius::same((d.radius * 2).min(16));
                 let hov = super::fx::fade(
                     ui.ctx(),
                     ui.scope_id().with(("cellhov", pane.id, i)),
@@ -1391,8 +1366,9 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     0.14,
                 );
                 // Hovered cells lift a little, with a soft shadow.
-                let rect = rect.translate(vec2(0.0, -2.5 * hov));
-                if hov > 0.0 && !selected {
+                let lift = !d.flat() && d.select != Select::Glass;
+                let rect = rect.translate(vec2(0.0, if lift { -2.5 * hov } else { 0.0 }));
+                if hov > 0.0 && !selected && lift {
                     p.add(
                         egui::epaint::Shadow {
                             offset: [0, 6],
@@ -1417,14 +1393,17 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     0.14,
                 );
                 if sel_t > 0.0 {
-                    paint_selection(&p, ui, rect, r8, sel_t, resp.hovered(), focused);
+                    design::selection(&p, rect, r8, tile, &pal, sel_t, resp.hovered(), focused);
                     // Grid: an accent ring around the selected tile.
-                    p.rect_stroke(
-                        rect,
-                        r8,
-                        Stroke::new(2.0, pal.accent.gamma_multiply(sel_t)),
-                        StrokeKind::Inside,
-                    );
+                    if d.select != Select::Glass {
+                        let w = if d.flat() { 1.0 } else { 2.0 };
+                        p.rect_stroke(
+                            rect,
+                            r8,
+                            Stroke::new(w, pal.accent.gamma_multiply(sel_t)),
+                            StrokeKind::Inside,
+                        );
+                    }
                 }
                 if !selected && hov > 0.0 {
                     p.rect_filled(rect, r8, pal.hover.gamma_multiply(hov * 0.6));
@@ -1514,7 +1493,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
                     );
                     p.galley(pos2(text_r.center().x, text_r.top()), g, c);
                     // Selected: a short accent bar just under the name.
-                    if selected {
+                    if selected && d.select == Select::Bar {
                         let y = (text_r.top() + text_h + 4.0).min(rect.bottom() - 2.5);
                         p.rect_filled(
                             Rect::from_center_size(

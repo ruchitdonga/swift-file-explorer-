@@ -148,7 +148,7 @@ impl App {
         let pal = super::theme::pal(ui);
         ui.painter().rect_filled(
             rect,
-            CornerRadius::same(super::theme::CARD_RADIUS),
+            CornerRadius::same(super::theme::card_radius()),
             pal.chrome,
         );
         let mut child = ui.new_child(

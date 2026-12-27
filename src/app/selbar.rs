@@ -77,7 +77,7 @@ impl App {
                 ui.multiply_opacity(t);
                 egui::Frame::new()
                     .fill(bg)
-                    .corner_radius(CornerRadius::same(14))
+                    .corner_radius(CornerRadius::same((super::theme::radius() * 2 + 2).min(20)))
                     .inner_margin(egui::Margin::symmetric(6, 5))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 8],

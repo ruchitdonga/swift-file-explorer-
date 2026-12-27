@@ -1,5 +1,6 @@
 //! Settings › Appearance: the theme gallery and the user's own themes.
 
+use super::design::{self, DESIGNS};
 use super::pane::Location;
 use super::settings_ui::card;
 use super::themes::{self, BUILTIN, Look, OWN, Own};
@@ -29,6 +30,63 @@ pub fn choose(s: &mut Settings, id: String, look: &Look, dark_now: bool) {
         Some(false) if dark_now => s.theme = Theme::Light,
         _ => {}
     }
+}
+
+/// The designs as little windows, in the colours in use. True if another
+/// one was chosen.
+pub fn designs(ui: &mut Ui, s: &mut Settings) -> bool {
+    let pal = theme::pal(ui);
+    ui.add_space(2.0);
+    ui.label("Design");
+    let gap = 12.0;
+    let w = ui.available_width();
+    let n = ((w + gap) / (165.0 + gap)).floor().max(1.0) as usize;
+    let size = vec2(((w + gap) / n as f32 - gap).floor(), 142.0);
+    let now = design::now().id;
+    let mut changed = false;
+    for line in DESIGNS.chunks(n) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for d in line {
+                let on = d.id == now;
+                let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, d.name)
+                });
+                if ui.is_rect_visible(r) {
+                    let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
+                    let pic = r.with_max_y(r.bottom() - 24.0);
+                    design::preview(&p, pic, d, &pal);
+                    outline(&p, pic, on, resp.hovered(), &pal);
+                    let foot = Rect::from_min_max(pos2(r.left() + 2.0, pic.bottom()), r.max);
+                    let (font, c) = if on {
+                        (theme::semibold(13.0), pal.text)
+                    } else {
+                        (egui::FontId::proportional(13.0), pal.text2)
+                    };
+                    super::view::paint_text(&p, foot, d.name, font, c, false);
+                }
+                if resp.on_hover_text(d.about).clicked() && !on {
+                    s.design = d.id.to_string();
+                    changed = true;
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+    changed
+}
+
+/// The line around a card's picture.
+fn outline(p: &egui::Painter, pic: Rect, on: bool, hovered: bool, pal: &theme::Pal) {
+    let line = if on {
+        Stroke::new(2.0, pal.accent)
+    } else if hovered {
+        Stroke::new(1.0, pal.text3)
+    } else {
+        Stroke::new(1.0, pal.card_stroke)
+    };
+    p.rect_stroke(pic, CornerRadius::same(8), line, StrokeKind::Inside);
 }
 
 /// The built-in themes as little windows. True if another one was chosen.
@@ -140,14 +198,7 @@ fn theme_card(
             );
         }
     }
-    let line = if on {
-        Stroke::new(2.0, pal.accent)
-    } else if resp.hovered() && look.is_ok() {
-        Stroke::new(1.0, pal.text3)
-    } else {
-        Stroke::new(1.0, pal.card_stroke)
-    };
-    p.rect_stroke(pic, round(8), line, StrokeKind::Inside);
+    outline(&p, pic, on, resp.hovered() && look.is_ok(), &pal);
     let foot = Rect::from_min_max(pos2(r.left() + 2.0, pic.bottom()), r.max);
     let (font, c) = if on {
         (theme::semibold(12.5), pal.text)

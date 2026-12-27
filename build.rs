@@ -5,7 +5,13 @@
 
 use std::io::Write;
 
-include!("src/icon_art.rs");
+use icon_art::icon_rgba;
+
+#[path = "src/icon_art.rs"]
+mod icon_art;
+#[allow(dead_code)]
+#[path = "src/raster.rs"]
+mod raster;
 
 const SIZES: [u32; 5] = [16, 24, 32, 48, 256];
 
@@ -53,6 +59,7 @@ fn dib(size: u32) -> Vec<u8> {
 
 fn main() {
     println!("cargo:rerun-if-changed=src/icon_art.rs");
+    println!("cargo:rerun-if-changed=src/raster.rs");
     println!("cargo:rerun-if-changed=build.rs");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();

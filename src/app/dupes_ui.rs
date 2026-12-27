@@ -133,7 +133,7 @@ fn set_ui(
                         let ir = ui
                             .allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover())
                             .0;
-                        super::icons::folder(ui.painter(), ir, false);
+                        super::icons::folder(ui.painter(), ir);
                     }
                     let r = ui
                         .add(

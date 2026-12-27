@@ -1,42 +1,26 @@
 //! Navigation sidebar: Home, Gallery, Quick Access, user folders, drives
 //! (with capacity bars), Recycle Bin.
 
+use super::art::Place;
+use super::design::{self, Select};
 use super::pane::Location;
-use super::{Action, App, icons};
+use super::{Action, App};
 use crate::platform::DriveInfo;
 use crate::util;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
 use std::path::PathBuf;
 
 pub enum SideIcon {
-    /// A line icon on a tile tinted with its hue (J's coloured tiles).
-    Line(&'static [super::vector::El], egui::Color32),
+    Place(Place),
     Tag(u8),
 }
 
-/// A tile hue from 0xRRGGBB.
-fn hue(v: u32) -> egui::Color32 {
-    egui::Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
-}
-
+/// The icon in the middle of `r`, in the design's style.
 fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
     match icon {
-        SideIcon::Line(els, hue) => {
-            let pal = super::theme::pal(ui);
-            let tile = r.expand(5.0);
-            let (bg, ink) = if pal.dark {
-                (
-                    super::theme::mix(pal.chrome, *hue, 0.2),
-                    super::theme::mix(*hue, egui::Color32::WHITE, 0.25),
-                )
-            } else {
-                (
-                    super::theme::mix(pal.chrome, *hue, 0.16),
-                    super::theme::mix(*hue, egui::Color32::BLACK, 0.2),
-                )
-            };
-            p.rect_filled(tile, CornerRadius::same(7), bg);
-            super::vector::draw(p, r.shrink(1.5), els, ink);
+        SideIcon::Place(w) => {
+            let r = Rect::from_center_size(r.center(), vec2(SIDE_ICON, SIDE_ICON));
+            design::now().place_icon(p, r, *w, &super::theme::pal(ui));
         }
         SideIcon::Tag(t) => {
             p.circle_filled(r.center(), 5.0, crate::tags::color(*t));
@@ -44,10 +28,15 @@ fn paint_side_icon(p: &egui::Painter, r: Rect, icon: &SideIcon, ui: &Ui) {
     }
 }
 
+const SIDE_ICON: f32 = 20.0;
+
 /// One clickable sidebar row: rounded hover, and an accent pill when
 /// selected (Windows 11 navigation style).
 fn item(ui: &mut Ui, icon: SideIcon, label: &str, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width(), design::now().side_row),
+        Sense::click(),
+    );
     let p = ui.painter_at(rect);
     row_bg(&p, ui, rect, selected, &resp);
     let ir = Rect::from_min_size(
@@ -83,8 +72,9 @@ pub(super) fn row_bg(
     resp: &egui::Response,
 ) {
     let pal = super::theme::pal(ui);
-    let pill = rect.shrink2(vec2(6.0, 1.0));
-    let r = CornerRadius::same(super::theme::RADIUS);
+    let d = design::now();
+    let pill = rect.shrink2(vec2(d.row_pad.x, d.row_pad.y.min(1.0)));
+    let r = d.corner();
     // Keyed by the row, not its position, so scrolling keeps the fade.
     let hov = super::fx::fade(ui.ctx(), resp.id.with("sidehov"), resp.hovered(), 0.12);
     if selected {
@@ -123,6 +113,7 @@ fn paint_marker(ui: &Ui, view: Rect) {
             target.center().y - origin,
             0.18,
         );
+    let d = design::now();
     let m = Rect::from_center_size(pos2(target.left() + 3.0, y), vec2(3.0, 16.0));
     if let Some(idx) = ui
         .ctx()
@@ -130,20 +121,10 @@ fn paint_marker(ui: &Ui, view: Rect) {
         && view.contains(m.center())
     {
         let r = Rect::from_center_size(pos2(target.center().x, y), target.size());
-        ui.painter().set(
-            idx,
-            egui::epaint::RectShape::filled(
-                r,
-                CornerRadius::same(super::theme::RADIUS),
-                if pal.dark {
-                    pal.button
-                } else {
-                    super::theme::mix(pal.chrome, pal.text, 0.07)
-                },
-            ),
-        );
+        let pill = design::side_pill(r, d.corner(), d, &pal);
+        ui.painter().set(idx, pill);
     }
-    if view.contains(m.center()) {
+    if matches!(d.select, Select::Bar | Select::Tint) && view.contains(m.center()) {
         ui.painter_at(view)
             .rect_filled(m, CornerRadius::same(2), pal.accent);
     }
@@ -156,13 +137,14 @@ fn section(ui: &mut Ui, title: &str) {
 
 fn section_label(ui: &mut Ui, title: &str) -> egui::Response {
     let pal = super::theme::pal(ui);
+    let (font, space) = design::now().heading_font();
     ui.horizontal(|ui| {
         ui.add_space(14.0);
         ui.add(
             egui::Label::new(
-                egui::RichText::new(title.to_uppercase())
-                    .font(super::theme::semibold(10.5))
-                    .extra_letter_spacing(0.6)
+                egui::RichText::new(design::now().heading(title))
+                    .font(font)
+                    .extra_letter_spacing(space)
                     .color(pal.text3),
             )
             .sense(egui::Sense::click()),
@@ -199,7 +181,7 @@ impl App {
                 self.shelf_ui(ui);
                 if item(
                     ui,
-                    SideIcon::Line(icons::line::HOME, hue(0xF07A0C)),
+                    SideIcon::Place(Place::Home),
                     "Home",
                     cur == Location::Home,
                 )
@@ -209,7 +191,7 @@ impl App {
                 }
                 if item(
                     ui,
-                    SideIcon::Line(icons::line::IMAGE, hue(0x3DA86B)),
+                    SideIcon::Place(Place::Gallery),
                     "Gallery",
                     cur == Location::Gallery,
                 )
@@ -222,12 +204,7 @@ impl App {
                 for (k, p) in self.settings.pinned.clone().into_iter().enumerate() {
                     let label = Location::Folder(p.clone()).title();
                     let sel = cur.path() == Some(p.as_path());
-                    let r = item(
-                        ui,
-                        SideIcon::Line(icons::line::FOLDER, hue(0xE0A400)),
-                        &label,
-                        sel,
-                    );
+                    let r = item(ui, SideIcon::Place(Place::Folder), &label, sel);
                     self.side_drop_row(ui, r.rect, &p);
                     if r.clicked() {
                         nav = Some(Location::Folder(p.clone()));
@@ -247,27 +224,17 @@ impl App {
                 }
                 let u = self.user.clone();
                 let folders = [
-                    ("Desktop", u.desktop, icons::line::DESKTOP, hue(0x7B6CF0)),
-                    (
-                        "Downloads",
-                        u.downloads,
-                        icons::line::DOWNLOAD,
-                        hue(0x3B82F6),
-                    ),
-                    (
-                        "Documents",
-                        u.documents,
-                        icons::line::DOCUMENT,
-                        hue(0x3B82F6),
-                    ),
-                    ("Pictures", u.pictures, icons::line::IMAGE, hue(0x3DA86B)),
-                    ("Music", u.music, icons::line::MUSIC, hue(0xA06CD5)),
-                    ("Videos", u.videos, icons::line::VIDEO, hue(0xD94F70)),
+                    ("Desktop", u.desktop, Place::Desktop),
+                    ("Downloads", u.downloads, Place::Downloads),
+                    ("Documents", u.documents, Place::Documents),
+                    ("Pictures", u.pictures, Place::Pictures),
+                    ("Music", u.music, Place::Music),
+                    ("Videos", u.videos, Place::Videos),
                 ];
-                for (name, path, line, h) in folders {
+                for (name, path, place) in folders {
                     let Some(path) = path else { continue };
                     let sel = cur.path() == Some(path.as_path());
-                    let r = item(ui, SideIcon::Line(line, h), name, sel);
+                    let r = item(ui, SideIcon::Place(place), name, sel);
                     self.side_drop_row(ui, r.rect, &path);
                     if r.clicked() {
                         nav = Some(Location::Folder(path.clone()));
@@ -289,12 +256,7 @@ impl App {
                 if !self.settings.saved_searches.is_empty() {
                     section(ui, "Saved searches");
                     for (i, s) in self.settings.saved_searches.clone().into_iter().enumerate() {
-                        let r = item(
-                            ui,
-                            SideIcon::Line(icons::line::SEARCH, hue(0x14B8A6)),
-                            &s.name,
-                            false,
-                        );
+                        let r = item(ui, SideIcon::Place(Place::Search), &s.name, false);
                         if r.clicked() {
                             run_saved = Some(i);
                         }
@@ -314,7 +276,7 @@ impl App {
                 ui.add_space(10.0);
                 let r = item(
                     ui,
-                    SideIcon::Line(icons::line::PC, hue(0x3B82F6)),
+                    SideIcon::Place(Place::Pc),
                     "This PC",
                     cur == Location::ThisPc,
                 );
@@ -345,7 +307,7 @@ impl App {
                 self.gdrive_sidebar_row(ui);
                 if item(
                     ui,
-                    SideIcon::Line(icons::line::NETWORK, hue(0x14B8A6)),
+                    SideIcon::Place(Place::Network),
                     "Network",
                     cur == Location::Network,
                 )
@@ -356,7 +318,7 @@ impl App {
                 if self.settings.downloads
                     && item(
                         ui,
-                        SideIcon::Line(icons::line::DOWNLOAD, hue(0xF07A0C)),
+                        SideIcon::Place(Place::Manager),
                         "Download manager",
                         cur == Location::Downloads,
                     )
@@ -368,7 +330,7 @@ impl App {
                 ui.add_space(6.0);
                 if item(
                     ui,
-                    SideIcon::Line(icons::line::TRASH, hue(0x8F9093)),
+                    SideIcon::Place(Place::Trash),
                     "Recycle Bin",
                     cur == Location::RecycleBin,
                 )
@@ -435,7 +397,7 @@ impl App {
             let over = pos.is_some_and(|q| b.contains(q));
             p.rect(
                 b,
-                CornerRadius::same(super::theme::RADIUS),
+                CornerRadius::same(super::theme::radius()),
                 if over { pal.hover } else { pal.chrome },
                 egui::Stroke::new(1.0, if over { pal.accent } else { pal.text3 }),
                 egui::StrokeKind::Inside,
@@ -487,7 +449,8 @@ impl App {
         };
         let sel = cur.path() == Some(d.root.as_path());
         let bar_row = d.has_capacity && d.total > 0;
-        let h = if bar_row { 52.0 } else { 34.0 };
+        let row = design::now().side_row;
+        let h = if bar_row { row + 16.0 } else { row - 2.0 };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
         let p = ui.painter_at(rect);
         let v = ui.visuals().clone();
@@ -496,7 +459,7 @@ impl App {
         // Same left edge for the icon as the other sidebar rows; the expand
         // arrow sits between it and the selection marker.
         let line_y = if bar_row {
-            rect.top() + 16.0
+            rect.top() + (row / 2.0 - 2.0).min(16.0)
         } else {
             rect.center().y
         };
@@ -517,7 +480,9 @@ impl App {
                 Color32::WHITE,
             );
         } else {
-            icons::drive(&p, ir, d.kind, d.google_drive);
+            let r = Rect::from_center_size(ir.center(), vec2(SIDE_ICON, SIDE_ICON));
+            let pal = super::theme::pal(ui);
+            design::now().drive_icon(&p, r, d.kind, d.google_drive, &pal);
         }
         if d.google_drive {
             // Status dot on the icon's corner.
@@ -545,8 +510,8 @@ impl App {
         );
         if bar_row {
             let bar = Rect::from_min_max(
-                pos2(text_r.left(), rect.top() + 29.0),
-                pos2(rect.right() - 14.0, rect.top() + 33.0),
+                pos2(text_r.left(), line_y + 13.0),
+                pos2(rect.right() - 14.0, line_y + 17.0),
             );
             // A visible track, so the bar reads as a meter, not an underline.
             p.rect_filled(
@@ -570,7 +535,7 @@ impl App {
                 util::fmt_size(d.total)
             );
             let txt_r = Rect::from_min_max(
-                pos2(text_r.left(), rect.top() + 35.0),
+                pos2(text_r.left(), line_y + 18.0),
                 pos2(rect.right() - 6.0, rect.bottom() - 2.0),
             );
             // Narrow sidebar: "913 GB / 5.00 TB" so the total is never cut off.

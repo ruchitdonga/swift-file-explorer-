@@ -1,0 +1,729 @@
+//! Designs: how Swift is laid out and shaped. A design decides whether
+//! panels float or touch, how tabs, bars, rows and selections look and which
+//! icon style is used; the colours come from the theme (`themes`), so any
+//! design goes with any theme.
+
+use super::art::{self, Place};
+use super::theme::{self, Pal, mix};
+use crate::platform::DriveKind;
+use eframe::egui::{
+    self, Color32, CornerRadius, Mesh, Painter, Rect, Shape, Stroke, StrokeKind, pos2, vec2,
+};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tabs {
+    /// A raised button with an accent line under it.
+    Button,
+    /// Grows out of the bar below, like File Explorer's.
+    Joined,
+    /// Joined, as a pane of glass with a bright edge.
+    Glass,
+    /// Flat and square, with an accent line on top.
+    Line,
+    /// Fully round.
+    Capsule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icons {
+    /// Coloured pictures.
+    Picture,
+    /// Outlines in the accent colour.
+    Outline,
+    /// Outlines in the text's colour.
+    Plain,
+    /// White on coloured tiles.
+    Tile,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Select {
+    /// An accent tint with a bar on the left.
+    Bar,
+    /// A tint alone.
+    Tint,
+    Glass,
+    /// Filled with the accent.
+    Solid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// Only shows on hover.
+    Bare,
+    Boxed,
+    Pill,
+}
+
+#[derive(Debug)]
+pub struct Design {
+    /// Saved in the settings.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub about: &'static str,
+    /// Corners of buttons and rows; of cards and menus; of the panels.
+    pub radius: u8,
+    pub card: u8,
+    pub pane: u8,
+    /// Space around the panels. 0: they touch, with lines between them.
+    pub gap: i8,
+    /// The sidebar is a panel too, not part of the window.
+    pub side_boxed: bool,
+    /// Height of a sidebar row, and what is added to the list's.
+    pub side_row: f32,
+    pub row_more: f32,
+    /// Space left and right of a row's highlight, and above and below it.
+    pub row_pad: egui::Vec2,
+    pub stripes: bool,
+    pub tabs: Tabs,
+    pub icons: Icons,
+    pub select: Select,
+    /// The address bar.
+    pub field: Field,
+    /// Names next to the command icons, and "New" in the accent colour.
+    pub labels: bool,
+    /// Headings in small capitals.
+    pub caps: bool,
+    /// The commands are inside the file panel, not across the window.
+    pub inner_bar: bool,
+}
+
+pub const DESIGNS: [Design; 5] = [
+    Design {
+        id: "",
+        name: "Swift",
+        about: "Floating rounded panels",
+        radius: 6,
+        card: 8,
+        pane: 10,
+        gap: 8,
+        side_boxed: true,
+        side_row: 36.0,
+        row_more: 0.0,
+        row_pad: vec2(6.0, 1.5),
+        stripes: false,
+        tabs: Tabs::Button,
+        icons: Icons::Picture,
+        select: Select::Bar,
+        field: Field::Bare,
+        labels: true,
+        caps: true,
+        inner_bar: false,
+    },
+    Design {
+        id: "explorer",
+        name: "File Explorer",
+        about: "Like Windows 11: edge to edge, tabs joined to the bar",
+        radius: 4,
+        card: 8,
+        pane: 0,
+        gap: 0,
+        side_boxed: false,
+        side_row: 32.0,
+        row_more: -4.0,
+        row_pad: vec2(4.0, 0.5),
+        stripes: false,
+        tabs: Tabs::Joined,
+        icons: Icons::Picture,
+        select: Select::Tint,
+        field: Field::Boxed,
+        labels: false,
+        caps: false,
+        inner_bar: false,
+    },
+    Design {
+        id: "glass",
+        name: "Glass",
+        about: "See-through panels, outline icons, bright edges",
+        radius: 9,
+        card: 12,
+        pane: 10,
+        gap: 8,
+        side_boxed: false,
+        side_row: 34.0,
+        row_more: -2.0,
+        row_pad: vec2(6.0, 1.0),
+        stripes: false,
+        tabs: Tabs::Glass,
+        icons: Icons::Outline,
+        select: Select::Glass,
+        field: Field::Pill,
+        labels: false,
+        caps: false,
+        inner_bar: true,
+    },
+    Design {
+        id: "bubble",
+        name: "Bubble",
+        about: "Big round shapes, tile icons, solid colour",
+        radius: 13,
+        card: 16,
+        pane: 20,
+        gap: 12,
+        side_boxed: true,
+        side_row: 38.0,
+        row_more: 2.0,
+        row_pad: vec2(8.0, 2.0),
+        stripes: false,
+        tabs: Tabs::Capsule,
+        icons: Icons::Tile,
+        select: Select::Solid,
+        field: Field::Pill,
+        labels: true,
+        caps: false,
+        inner_bar: false,
+    },
+    Design {
+        id: "studio",
+        name: "Studio",
+        about: "Square and dense, striped rows, the most files on screen",
+        radius: 1,
+        card: 3,
+        pane: 0,
+        gap: 0,
+        side_boxed: true,
+        side_row: 27.0,
+        row_more: -9.0,
+        row_pad: vec2(0.0, 0.0),
+        stripes: true,
+        tabs: Tabs::Line,
+        icons: Icons::Plain,
+        select: Select::Bar,
+        field: Field::Boxed,
+        labels: false,
+        caps: true,
+        inner_bar: false,
+    },
+];
+
+static NOW: AtomicUsize = AtomicUsize::new(0);
+
+/// The design in use.
+pub fn now() -> &'static Design {
+    &DESIGNS[NOW.load(Ordering::Relaxed).min(DESIGNS.len() - 1)]
+}
+
+/// Use design `id` (Swift's own if there is none like it).
+pub fn set(id: &str) -> &'static Design {
+    let i = DESIGNS.iter().position(|d| d.id == id).unwrap_or(0);
+    NOW.store(i, Ordering::Relaxed);
+    now()
+}
+
+impl Design {
+    /// Panels touch, with lines between them.
+    pub fn flat(&self) -> bool {
+        self.gap == 0
+    }
+
+    /// A small heading over a group or column.
+    pub fn heading(&self, text: &str) -> String {
+        if self.caps {
+            text.to_uppercase()
+        } else {
+            text.to_string()
+        }
+    }
+
+    /// Its size and the space between its letters.
+    pub fn heading_font(&self) -> (egui::FontId, f32) {
+        if self.caps {
+            (theme::semibold(10.5), 0.6)
+        } else {
+            (theme::semibold(12.0), 0.0)
+        }
+    }
+
+    pub fn corner(&self) -> CornerRadius {
+        CornerRadius::same(self.radius)
+    }
+
+    /// Corners of an address or search field this high.
+    pub fn field_corner(&self, height: f32) -> CornerRadius {
+        CornerRadius::same(match self.field {
+            Field::Pill => (height / 2.0) as u8,
+            _ => (self.radius + 2).min(8),
+        })
+    }
+
+    /// Behind the bars at the top. With joined tabs they are one surface
+    /// with the tab.
+    pub fn bar_fill(&self, p: &Pal) -> Color32 {
+        match self.tabs {
+            Tabs::Joined | Tabs::Line => p.chrome,
+            Tabs::Glass => Color32::TRANSPARENT,
+            _ => p.gap,
+        }
+    }
+
+    pub fn window_fill(&self, p: &Pal) -> Color32 {
+        if self.tabs == Tabs::Glass {
+            Color32::TRANSPARENT // painted once, by `backdrop`
+        } else {
+            p.gap
+        }
+    }
+
+    pub fn side_fill(&self, p: &Pal) -> Color32 {
+        match self.tabs {
+            Tabs::Glass => Color32::TRANSPARENT,
+            Tabs::Joined => p.content,
+            _ => p.chrome,
+        }
+    }
+
+    pub fn list_fill(&self, p: &Pal) -> Color32 {
+        if self.tabs == Tabs::Glass {
+            p.content.gamma_multiply(if p.dark { 0.55 } else { 0.72 })
+        } else {
+            p.content
+        }
+    }
+
+    /// The line around a panel (between panels when they touch).
+    pub fn pane_line(&self, p: &Pal) -> Stroke {
+        let c = match self.tabs {
+            Tabs::Glass => p.text.gamma_multiply(0.13),
+            _ if self.flat() => p.card_stroke,
+            _ => p.divider,
+        };
+        Stroke::new(1.0, c)
+    }
+
+    /// A place's icon, `r` being the size of a picture.
+    pub fn place_icon(&self, p: &Painter, r: Rect, w: Place, pal: &Pal) {
+        match self.icons {
+            Icons::Picture => art::place(p, r, w),
+            Icons::Tile => art::tile(p, r.expand(r.width() * 0.06), w),
+            _ => self.outline(p, r, w.line(), pal),
+        }
+    }
+
+    pub fn drive_icon(&self, p: &Painter, r: Rect, kind: DriveKind, google: bool, pal: &Pal) {
+        match self.icons {
+            // The Google Drive triangle says more than any outline.
+            _ if google => art::drive(p, r, kind, true),
+            Icons::Picture => art::drive(p, r, kind, false),
+            Icons::Tile => art::drive_tile(p, r.expand(r.width() * 0.06), kind),
+            _ => self.outline(p, r, art::drive_line(kind), pal),
+        }
+    }
+
+    fn outline(&self, p: &Painter, r: Rect, els: &[super::vector::El], pal: &Pal) {
+        let c = if self.icons == Icons::Outline {
+            pal.accent
+        } else {
+            pal.text2
+        };
+        super::vector::draw(p, r.shrink(r.width() * 0.08), els, c);
+    }
+}
+
+/// The window behind everything: only glass has something to show, a soft
+/// light in the accent colour.
+pub fn backdrop(p: &Painter, r: Rect, d: &Design, pal: &Pal) {
+    if d.tabs != Tabs::Glass {
+        return;
+    }
+    let k = if pal.dark { 1.0 } else { 1.5 };
+    let glow = |t: f32| mix(pal.gap, pal.accent, t * k);
+    // Its opposite on the colour wheel, for depth.
+    let [cr, cg, cb, _] = pal.accent.to_array();
+    let cool = Color32::from_rgb(cb, cg.max(cr / 2), cr);
+    let cold = |t: f32| mix(pal.gap, cool, t * k);
+    // A 3 × 3 grid of colours, blended by the graphics card.
+    let grid = [
+        [cold(0.16), pal.gap, glow(0.10)],
+        [glow(0.03), cold(0.07), pal.gap],
+        [glow(0.15), pal.gap, cold(0.13)],
+    ];
+    let mut m = Mesh::default();
+    for (y, row) in grid.iter().enumerate() {
+        for (x, c) in row.iter().enumerate() {
+            let at = r.min + r.size() * vec2(x as f32, y as f32) / 2.0;
+            m.colored_vertex(at, *c);
+        }
+    }
+    for i in [0, 1, 3, 4] {
+        m.add_triangle(i, i + 1, i + 3);
+        m.add_triangle(i + 1, i + 4, i + 3);
+    }
+    p.add(Shape::mesh(m));
+}
+
+/// A piece of glass at strength `t`: light, with a bright top edge.
+pub fn glass(r: Rect, corner: CornerRadius, pal: &Pal, t: f32) -> Shape {
+    let light = if pal.dark {
+        Color32::WHITE
+    } else {
+        mix(pal.accent, Color32::BLACK, 0.25)
+    };
+    let body = egui::epaint::RectShape::new(
+        r,
+        corner,
+        light.gamma_multiply(0.075 * t),
+        Stroke::new(1.0, light.gamma_multiply(0.16 * t)),
+        StrokeKind::Inside,
+    );
+    // The light catches the top edge in the middle.
+    let side = f32::from(corner.nw).max(3.0);
+    let (x0, x1, y) = (r.left() + side, r.right() - side, r.top());
+    let c = light.gamma_multiply(if pal.dark { 0.42 } else { 0.3 } * t);
+    let mut m = Mesh::default();
+    for (x, c) in [
+        (x0, Color32::TRANSPARENT),
+        ((x0 + x1) / 2.0, c),
+        (x1, Color32::TRANSPARENT),
+    ] {
+        m.colored_vertex(pos2(x, y), c);
+        m.colored_vertex(pos2(x, y + 1.0), c);
+    }
+    for i in [0, 2] {
+        m.add_triangle(i, i + 1, i + 2);
+        m.add_triangle(i + 1, i + 3, i + 2);
+    }
+    Shape::Vec(vec![body.into(), Shape::mesh(m)])
+}
+
+/// The active tab's background. `floor`: where the bar below begins.
+pub fn tab_shape(d: &Design, r: Rect, floor: f32, pal: &Pal) -> Shape {
+    let round = |n| CornerRadius::same(n);
+    let fill = |r, c, col| Shape::from(egui::epaint::RectShape::filled(r, c, col));
+    let top = |n| CornerRadius {
+        nw: n,
+        ne: n,
+        sw: 0,
+        se: 0,
+    };
+    match d.tabs {
+        Tabs::Button => {
+            // An accent line along its bottom; both slide to the tab.
+            let line = Rect::from_min_max(
+                pos2(r.left() + 8.0, r.bottom() - 2.0),
+                pos2(r.right() - 8.0, r.bottom()),
+            );
+            let border = if pal.dark {
+                Stroke::NONE
+            } else {
+                Stroke::new(1.0, pal.field_stroke)
+            };
+            Shape::Vec(vec![
+                egui::epaint::RectShape::new(r, round(7), pal.button, border, StrokeKind::Inside)
+                    .into(),
+                fill(line, round(1), pal.accent),
+            ])
+        }
+        Tabs::Joined => {
+            let body = r.with_max_y(floor);
+            let mut v = vec![fill(body, top(8), pal.chrome)];
+            // Its feet curve out into the bar.
+            let f = 7.0;
+            for (x, dir) in [(body.left(), -1.0f32), (body.right(), 1.0)] {
+                let c = pos2(x + dir * f, floor - f);
+                let mut pts = vec![pos2(x, floor)];
+                for i in 0..=8 {
+                    let a = std::f32::consts::FRAC_PI_2 * i as f32 / 8.0;
+                    pts.push(c + vec2(-dir * a.cos(), a.sin()) * f);
+                }
+                let mut m = Mesh::default();
+                for q in &pts {
+                    m.colored_vertex(*q, pal.chrome);
+                }
+                for i in 1..pts.len() as u32 - 1 {
+                    m.add_triangle(0, i, i + 1);
+                }
+                v.push(Shape::mesh(m));
+            }
+            Shape::Vec(v)
+        }
+        Tabs::Glass => {
+            let c = pal.text;
+            let body = r.with_max_y(floor);
+            let mut m = Mesh::default();
+            let inner = body.shrink(1.0);
+            for (y, a) in [(inner.top() + 8.0, 0.07), (inner.bottom(), 0.0)] {
+                m.colored_vertex(pos2(inner.left(), y), c.gamma_multiply(a));
+                m.colored_vertex(pos2(inner.right(), y), c.gamma_multiply(a));
+            }
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(1, 3, 2);
+            Shape::Vec(vec![
+                fill(
+                    Rect::from_min_max(inner.min, pos2(inner.right(), inner.top() + 8.0)),
+                    top(8),
+                    c.gamma_multiply(0.07),
+                ),
+                Shape::mesh(m),
+                egui::epaint::RectShape::stroke(
+                    body.with_max_y(floor + 12.0),
+                    top(9),
+                    Stroke::new(1.0, c.gamma_multiply(0.2)),
+                    StrokeKind::Inside,
+                )
+                .into(),
+            ])
+        }
+        Tabs::Line => {
+            let body = r.with_max_y(floor);
+            let line = Rect::from_min_max(body.min, pos2(body.right(), body.top() + 2.0));
+            Shape::Vec(vec![
+                fill(body, round(0), pal.chrome),
+                fill(line, round(0), pal.accent),
+            ])
+        }
+        Tabs::Capsule => fill(
+            r,
+            round((r.height() / 2.0) as u8),
+            mix(pal.gap, pal.accent, 0.24),
+        ),
+    }
+}
+
+/// Paint `d` as a small window: its real shapes in the theme's colours.
+pub fn preview(p: &Painter, pic: Rect, d: &Design, pal: &Pal) {
+    let k = |n: u8| CornerRadius::same((f32::from(n) * 0.55).ceil() as u8);
+    let g = f32::from(d.gap) * 0.6;
+    let p = &p.with_clip_rect(p.clip_rect().intersect(pic));
+    p.rect_filled(pic, CornerRadius::same(8), pal.gap);
+    backdrop(p, pic.shrink(1.0), d, pal);
+    let bar = |r: Rect, c: Color32| {
+        p.rect_filled(r, CornerRadius::same(2), c);
+    };
+    let floor = pic.top() + 20.0;
+    // The bar under the tabs, down to the panels.
+    let top = floor + if d.inner_bar { 14.0 } else { 25.0 };
+    let bars = Rect::from_min_max(pos2(pic.left(), floor), pos2(pic.right(), top));
+    p.rect_filled(bars, 0, d.bar_fill(pal));
+    let tab = Rect::from_min_max(
+        pos2(pic.left() + 9.0, pic.top() + 6.0),
+        pos2(pic.left() + 66.0, floor - 2.0),
+    );
+    p.add(tab_shape(d, tab, floor, pal));
+    let ic = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), vec2(9.0, 9.0));
+    d.place_icon(p, ic(tab.left() + 9.0, tab.center().y), Place::Folder, pal);
+    let w = |x: f32, y: f32, w: f32| Rect::from_min_size(pos2(x, y - 1.5), vec2(w, 3.0));
+    bar(w(tab.left() + 17.0, tab.center().y, 24.0), pal.text2);
+    // Address and search.
+    let y = floor + 7.5;
+    let addr = Rect::from_min_max(
+        pos2(pic.left() + 26.0, y - 4.5),
+        pos2(pic.right() - 58.0, y + 4.5),
+    );
+    let find = Rect::from_min_max(
+        pos2(pic.right() - 52.0, y - 4.5),
+        pos2(pic.right() - 9.0, y + 4.5),
+    );
+    let fc = CornerRadius::same(if d.field == Field::Pill {
+        5
+    } else {
+        d.radius.min(3)
+    });
+    let edge = Stroke::new(1.0, pal.field_stroke);
+    for (r, on) in [(addr, d.field != Field::Bare), (find, true)] {
+        if on {
+            p.rect(r, fc, pal.field, edge, StrokeKind::Inside);
+        }
+    }
+    for i in 0..2 {
+        p.circle_filled(pos2(pic.left() + 12.0 + 7.0 * i as f32, y), 1.5, pal.text3);
+    }
+    bar(w(addr.left() + 7.0, y, 34.0), pal.text3);
+    let commands = |x: f32, y: f32| {
+        let mut x = x;
+        if d.labels {
+            let b = Rect::from_min_size(pos2(x, y - 4.0), vec2(20.0, 8.0));
+            p.rect_filled(b, k(d.radius), pal.accent);
+            x += 25.0;
+        }
+        for i in 0..5 {
+            let r = if d.labels && i % 2 == 1 {
+                w(x - 2.0, y, 10.0)
+            } else {
+                Rect::from_center_size(pos2(x + 2.0, y), vec2(4.0, 4.0))
+            };
+            bar(r, pal.text3);
+            x += r.width() + 6.0;
+        }
+    };
+    if !d.inner_bar {
+        commands(pic.left() + 12.0, floor + 18.5);
+    }
+    // The panels.
+    let area = Rect::from_min_max(
+        pos2(pic.left() + g, top),
+        pos2(pic.right() - g, pic.bottom() - g),
+    );
+    let edge = area.left() + area.width() * 0.32;
+    let side = area.with_max_x(edge - g / 2.0);
+    let list = area.with_min_x(edge + g / 2.0);
+    let line = d.pane_line(pal);
+    let none = Stroke::NONE;
+    let side_line = if d.side_boxed && !d.flat() {
+        line
+    } else {
+        none
+    };
+    p.rect(
+        side,
+        k(d.pane),
+        d.side_fill(pal),
+        side_line,
+        StrokeKind::Inside,
+    );
+    let list_line = if d.flat() { none } else { line };
+    p.rect(
+        list,
+        k(d.pane),
+        d.list_fill(pal),
+        list_line,
+        StrokeKind::Inside,
+    );
+    if d.flat() {
+        p.vline(list.left(), list.y_range(), line);
+        p.hline(area.x_range(), area.top(), line);
+    }
+    let places = [
+        Place::Home,
+        Place::Pictures,
+        Place::Music,
+        Place::Videos,
+        Place::Folder,
+    ];
+    let step = d.side_row * 0.38;
+    for (i, pl) in places.into_iter().enumerate() {
+        let y = side.top() + 10.0 + i as f32 * step;
+        if y + 6.0 > side.bottom() {
+            break;
+        }
+        let row = Rect::from_min_max(
+            pos2(side.left() + 3.0, y - step / 2.0 + 0.5),
+            pos2(side.right() - 3.0, y + step / 2.0 - 0.5),
+        );
+        if i == 1 {
+            p.add(side_pill(row, k(d.radius), d, pal));
+        }
+        d.place_icon(p, ic(side.left() + 12.0, y), pl, pal);
+        let c = if i == 1 { pal.text } else { pal.text3 };
+        bar(
+            w(side.left() + 20.0, y, [15.0, 20.0, 13.0, 17.0, 15.0][i]),
+            c,
+        );
+    }
+    let mut y = list.top() + 9.0;
+    if d.inner_bar {
+        commands(list.left() + 8.0, y);
+        y += 8.0;
+        p.hline(list.x_range(), y, line);
+        y += 9.0;
+    }
+    let step = (34.0 + d.row_more) * 0.4;
+    let mut i = 0;
+    while y + 4.0 < list.bottom() {
+        let pad = d.row_pad.x * 0.5;
+        let row = Rect::from_min_max(
+            pos2(list.left() + pad + 1.0, y - step / 2.0 + d.row_pad.y * 0.4),
+            pos2(list.right() - pad - 1.0, y + step / 2.0 - d.row_pad.y * 0.4),
+        );
+        let on = i == 1;
+        if on {
+            selection(p, row, k(d.radius), d, pal, 1.0, false, true);
+        } else if d.stripes && i % 2 == 1 {
+            p.rect_filled(row, 0, pal.hover);
+        }
+        art::place(p, ic(list.left() + 12.0, y), Place::Folder);
+        let solid = on && d.select == Select::Solid;
+        let (a, b) = if solid {
+            (pal.on_accent, pal.on_accent)
+        } else {
+            (pal.text2, pal.text3)
+        };
+        bar(w(list.left() + 20.0, y, [32.0, 44.0, 26.0, 38.0][i % 4]), a);
+        bar(w(list.right() - 24.0, y, 15.0), b);
+        y += step;
+        i += 1;
+    }
+}
+
+/// The selected sidebar row's background.
+pub fn side_pill(r: Rect, corner: CornerRadius, d: &Design, pal: &Pal) -> Shape {
+    let c = match d.select {
+        Select::Glass => return glass(r, corner, pal, 1.0),
+        Select::Solid => mix(pal.chrome, pal.accent, 0.24),
+        _ if pal.dark && !d.flat() => pal.button,
+        _ => mix(d.side_fill(pal), pal.text, 0.08),
+    };
+    egui::epaint::RectShape::filled(r, corner, c).into()
+}
+
+/// A selected row or tile at strength `t` (0..1, it fades).
+#[allow(clippy::too_many_arguments)]
+pub fn selection(
+    p: &Painter,
+    r: Rect,
+    corner: CornerRadius,
+    d: &Design,
+    pal: &Pal,
+    t: f32,
+    hovered: bool,
+    focused: bool,
+) {
+    if d.select == Select::Glass {
+        let more = if hovered { 1.35 } else { 1.0 };
+        p.add(glass(
+            r,
+            corner,
+            pal,
+            t * more * if focused { 1.0 } else { 0.6 },
+        ));
+        return;
+    }
+    let solid = d.select == Select::Solid;
+    // Swift's own: in dark mode a soft glow around it.
+    if d.select == Select::Bar && !d.flat() && pal.dark && focused {
+        let glow = egui::epaint::Shadow {
+            offset: [0, 0],
+            blur: 14,
+            spread: 0,
+            color: pal.accent.gamma_multiply(0.14 * t),
+        };
+        p.add(glow.as_shape(r, corner));
+    }
+    let c = match (focused, hovered) {
+        (true, _) if solid => mix(pal.accent, pal.on_accent, if hovered { 0.08 } else { 0.0 }),
+        (true, true) => pal.selected_hover,
+        (true, false) => pal.selected,
+        (false, _) => mix(pal.content, pal.accent, if solid { 0.18 } else { 0.3 }),
+    };
+    p.rect_filled(r, corner, c.gamma_multiply(t));
+}
+
+/// A line between groups of buttons (Swift's own design leaves a space).
+pub fn separator(ui: &mut egui::Ui) {
+    let d = now();
+    let (r, _) = ui.allocate_exact_size(vec2(12.0, 18.0), egui::Sense::hover());
+    if !d.labels {
+        let c = theme::pal(ui).text.gamma_multiply(0.16);
+        ui.painter()
+            .vline(r.center().x, r.y_range(), Stroke::new(1.0, c));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn designs_are_all_different() {
+        for (i, a) in DESIGNS.iter().enumerate() {
+            for b in &DESIGNS[i + 1..] {
+                assert!(
+                    a.id != b.id && a.name != b.name && a.tabs != b.tabs,
+                    "{}",
+                    a.name
+                );
+            }
+        }
+        assert_eq!(DESIGNS[0].id, "", "Swift's own is the default");
+    }
+}

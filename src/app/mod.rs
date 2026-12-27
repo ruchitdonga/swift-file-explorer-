@@ -1,8 +1,10 @@
 //! The egui application: tabs, panes, sidebar, toolbar, status bar.
 //! The UI thread never touches the disk; it only drains worker messages.
 
+mod art;
 mod commander;
 mod compare;
+mod design;
 mod dial_ui;
 mod downloads_ui;
 mod dual;
@@ -1280,7 +1282,8 @@ impl App {
         let a = self.active;
         let n = self.tabs[a].panes.len();
         let mut full = ui.available_rect_before_wrap();
-        let gap = PANE_GAP as f32;
+        let d = design::now();
+        let gap = if d.flat() { 6.0 } else { f32::from(d.gap) };
         if self.opts.pick.is_some() {
             let bar = Rect::from_min_max(
                 egui::pos2(full.left(), full.bottom() - pick_ui::BAR_H),
@@ -1302,19 +1305,33 @@ impl App {
         let focus_rect = rects.get(self.tabs[a].focus).copied();
         for (i, r) in rects.into_iter().enumerate() {
             let focused = self.tabs[a].focus == i;
-            ui.painter().rect(
-                r,
-                CornerRadius::same(PANE_RADIUS),
-                pal.content,
-                egui::Stroke::new(1.0, pal.divider),
-                egui::StrokeKind::Inside,
-            );
+            let mut corner = CornerRadius::same(d.pane);
+            if d.inner_bar && n == 1 {
+                // The command bar above is the panel's top.
+                (corner.nw, corner.ne) = (0, 0);
+            }
+            if d.flat() {
+                // Panels touch: only the lines between them.
+                let line = d.pane_line(&pal);
+                ui.painter().rect_filled(r, corner, d.list_fill(&pal));
+                ui.painter().vline(r.left(), r.y_range(), line);
+                ui.painter().vline(r.right() - 0.5, r.y_range(), line);
+                ui.painter().hline(r.x_range(), r.top(), line);
+            } else {
+                ui.painter().rect(
+                    r,
+                    corner,
+                    d.list_fill(&pal),
+                    d.pane_line(&pal),
+                    egui::StrokeKind::Inside,
+                );
+            }
             // Dual pane: the focused pane's outline fades in.
             let f = fx::fade(ui.ctx(), fx::id(("pane-focus", i)), n > 1 && focused, 0.18);
             if f > 0.0 {
                 ui.painter().rect_stroke(
                     r,
-                    CornerRadius::same(theme::CARD_RADIUS),
+                    corner,
                     egui::Stroke::new(1.5, pal.accent.gamma_multiply(f)),
                     egui::StrokeKind::Inside,
                 );
@@ -1534,7 +1551,7 @@ impl App {
                                 let hovered = resp.hovered();
                                 ui.painter().rect(
                                     r,
-                                    CornerRadius::same(theme::CARD_RADIUS),
+                                    CornerRadius::same(theme::card_radius()),
                                     if hovered { pal.field_hover } else { pal.field },
                                     egui::Stroke::new(
                                         1.0,
@@ -1546,13 +1563,14 @@ impl App {
                                     ),
                                     egui::StrokeKind::Inside,
                                 );
-                                icons::folder(
+                                design::now().place_icon(
                                     ui.painter(),
                                     Rect::from_min_size(
-                                        egui::pos2(r.left() + 14.0, r.center().y - 14.0),
-                                        egui::vec2(28.0, 28.0),
+                                        egui::pos2(r.left() + 14.0, r.center().y - 15.0),
+                                        egui::vec2(30.0, 30.0),
                                     ),
-                                    false,
+                                    art::user_folder(&name),
+                                    &pal,
                                 );
                                 let tx = r.left() + 54.0;
                                 view::paint_text(
@@ -1752,11 +1770,6 @@ fn window_edges(ctx: &egui::Context) {
     }
 }
 
-/// The even space between (and around) the sidebar, files and Inspector.
-const PANE_GAP: i8 = 8;
-/// Their corner radius.
-const PANE_RADIUS: u8 = 10;
-
 /// Thumbnail for image files in Grid view (never for cloud files).
 fn draw_thumb(
     thumbs: &mut crate::thumbs::Thumbs,
@@ -1823,6 +1836,10 @@ fn draw_sysicon(
     let Some(e) = pane.list.entries.get(i as usize) else {
         return false;
     };
+    // Programs and shortcuts keep the icon they come with.
+    if icons.own && !sysicons::unique(e) {
+        return false;
+    }
     let Some(path) = pane.list.path_of(i) else {
         return false;
     };
@@ -1970,7 +1987,7 @@ impl eframe::App for App {
         let g = theme::GAP;
         let card = egui::Frame::new()
             .fill(pal.chrome)
-            .corner_radius(CornerRadius::same(theme::CARD_RADIUS));
+            .corner_radius(CornerRadius::same(theme::card_radius()));
         let m = |l: i8, r: i8, t: i8, b: i8| egui::Margin {
             left: l,
             right: r,
@@ -1978,34 +1995,59 @@ impl eframe::App for App {
             bottom: b,
         };
         // The top bars and status bar sit on the window background; the
-        // sidebar, files and Inspector are rounded panels with an even gap.
-        let pg = PANE_GAP;
-        let (tab_r, tab_t) = if custom_frame() { (0, 0) } else { (pg, 6) };
+        // sidebar, files and Inspector are panels with an even gap (or none,
+        // see `design`).
+        let d = design::now();
+        design::backdrop(ui.painter(), ui.max_rect(), d, &pal);
+        let pg = d.gap;
+        let side = pg.max(6);
+        let joined = matches!(
+            d.tabs,
+            design::Tabs::Joined | design::Tabs::Glass | design::Tabs::Line
+        );
+        let (tab_r, tab_t) = if custom_frame() { (0, 0) } else { (side, 6) };
         egui::Panel::top("tabs")
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.gap)
-                    .inner_margin(m(pg, tab_r, tab_t, 2)),
-            )
+            .frame(egui::Frame::new().fill(d.window_fill(&pal)).inner_margin(m(
+                side,
+                tab_r,
+                tab_t,
+                if joined { 0 } else { 2 },
+            )))
             .show_separator_line(false)
             .show(ui, |ui| self.tab_bar(ui));
         egui::Panel::top("toolbar")
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.gap)
-                    .inner_margin(m(pg + 2, pg + 2, 6, pg)),
-            )
+            .frame(egui::Frame::new().fill(d.bar_fill(&pal)).inner_margin(m(
+                side + 2,
+                side + 2,
+                6,
+                side,
+            )))
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.toolbar(ui);
-                ui.add_space(6.0);
-                self.command_row(ui);
+                if !d.inner_bar {
+                    ui.add_space(6.0);
+                    if d.tabs == design::Tabs::Joined {
+                        // File Explorer's line above the commands.
+                        let r = ui
+                            .max_rect()
+                            .expand2(egui::vec2(f32::from(side) + 2.0, 0.0));
+                        let y = ui.cursor().top();
+                        ui.painter().hline(r.x_range(), y, d.pane_line(&pal));
+                        ui.add_space(5.0);
+                    }
+                    self.command_row(ui);
+                }
             });
         egui::Panel::bottom("status")
             .frame(
                 egui::Frame::new()
-                    .fill(pal.gap)
-                    .inner_margin(m(14, 14, 0, 4)),
+                    .fill(if d.flat() {
+                        d.bar_fill(&pal)
+                    } else {
+                        d.window_fill(&pal)
+                    })
+                    .inner_margin(m(14, 14, if d.flat() { 4 } else { 0 }, 4)),
             )
             .show_separator_line(false)
             .show(ui, |ui| self.status_bar(ui));
@@ -2019,32 +2061,47 @@ impl eframe::App for App {
                 .show(ui, |ui| self.transfers_ui(ui));
         }
         // Both side panels slide in and out.
-        let mut side = self.settings.show_sidebar;
-        let pane_frame = |fill: Color32| {
+        let mut side_open = self.settings.show_sidebar;
+        let pane_frame = |fill: Color32, boxed: bool| {
+            let line = if boxed && !d.flat() {
+                d.pane_line(&pal)
+            } else {
+                egui::Stroke::NONE
+            };
             egui::Frame::new()
                 .fill(fill)
-                .corner_radius(CornerRadius::same(PANE_RADIUS))
-                .stroke(egui::Stroke::new(1.0, pal.divider))
+                .corner_radius(CornerRadius::same(d.pane))
+                .stroke(line)
         };
         egui::Panel::left("sidebar")
             .frame(
-                pane_frame(pal.chrome)
-                    .inner_margin(m(2, 2, 8, 6))
+                pane_frame(d.side_fill(&pal), d.side_boxed)
+                    .inner_margin(m(2, 2, if d.flat() { 4 } else { 8 }, 6))
                     .outer_margin(m(pg, 0, 0, pg)),
             )
             .show_separator_line(false)
             .resizable(true)
             .default_size(self.settings.sidebar_width)
             .size_range(170.0..=480.0)
-            .show_collapsible(ui, &mut side, |ui| self.sidebar(ui));
-        if side != self.settings.show_sidebar {
-            self.settings.show_sidebar = side;
+            .show_collapsible(ui, &mut side_open, |ui| self.sidebar(ui));
+        if side_open != self.settings.show_sidebar {
+            self.settings.show_sidebar = side_open;
             self.settings_dirty = true;
         }
         let mut open = self.settings.preview_open;
         {
             egui::Panel::right("preview")
-                .frame(pane_frame(pal.chrome).outer_margin(m(0, pg, 0, pg)))
+                .frame(
+                    pane_frame(
+                        if d.side_boxed {
+                            pal.chrome
+                        } else {
+                            d.list_fill(&pal)
+                        },
+                        true,
+                    )
+                    .outer_margin(m(0, pg, 0, pg)),
+                )
                 .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
@@ -2075,6 +2132,7 @@ impl eframe::App for App {
         self.meta.pump();
         self.dirsizes.pump();
         self.compare_tick();
+        self.sysicons.own = self.settings.swift_icons;
         self.sysicons.pump(&ctx);
         #[cfg(windows)]
         if self.hwnd == 0 {
@@ -2086,13 +2144,33 @@ impl eframe::App for App {
             self.titlebar_dark = Some(pal.dark);
             platform::windows::titlebar::round_corners(self.hwnd);
         }
+        let one = self.tab().panes.len() == 1;
+        if d.inner_bar {
+            // The commands are the top of the file panel.
+            let mut frame = egui::Frame::new()
+                .outer_margin(m(pg, pg, 0, if one { 0 } else { pg }))
+                .inner_margin(m(8, 6, 4, 4));
+            if one {
+                frame = frame.corner_radius(CornerRadius {
+                    nw: d.pane,
+                    ne: d.pane,
+                    sw: 0,
+                    se: 0,
+                });
+            } else {
+                frame = frame.corner_radius(CornerRadius::same(d.pane));
+            }
+            egui::Panel::top("commands")
+                .frame(frame.fill(d.list_fill(&pal)).stroke(d.pane_line(&pal)))
+                .show_separator_line(false)
+                .show(ui, |ui| self.command_row(ui));
+        }
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(pal.gap).inner_margin(egui::Margin {
-                left: PANE_GAP,
-                right: PANE_GAP,
-                top: 0,
-                bottom: PANE_GAP,
-            }))
+            .frame(
+                egui::Frame::new()
+                    .fill(d.window_fill(&pal))
+                    .inner_margin(m(pg, pg, 0, pg)),
+            )
             .show(ui, |ui| self.central(ui));
         self.properties_ui(&ctx);
         self.settings_window(&ctx);
@@ -2218,14 +2296,14 @@ fn home_row(ui: &mut Ui, pal: &theme::Pal, ext: Option<&str>, name: &str, detail
     );
     if resp.hovered() {
         ui.painter()
-            .rect_filled(r, CornerRadius::same(theme::RADIUS), pal.hover);
+            .rect_filled(r, CornerRadius::same(theme::radius()), pal.hover);
     }
     let ir = Rect::from_min_size(
         egui::pos2(r.left() + 10.0, r.center().y - 9.0),
         egui::vec2(18.0, 18.0),
     );
     match ext {
-        None => icons::folder(ui.painter(), ir, false),
+        None => icons::folder(ui.painter(), ir),
         Some(e) => icons::entry(ui.painter(), ir, crate::model::kind_of_ext(e), e),
     }
     let split = r.left() + 40.0 + (r.width() - 40.0) * 0.38;

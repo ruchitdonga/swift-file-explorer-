@@ -30,6 +30,7 @@ enum Do {
     Theme(Theme),
     /// A built-in colour theme, by its place in the list.
     Colors(usize),
+    Design(usize),
     Tab(usize),
     NewTab,
     Settings,
@@ -269,6 +270,15 @@ impl App {
                 Do::Go(Location::RecycleBin),
             ),
         ];
+        for (i, d) in super::design::DESIGNS.iter().enumerate() {
+            let name = format!("Design: {}", d.name);
+            v.push(e(
+                &name,
+                "theme look layout",
+                Glyph::Settings,
+                Do::Design(i),
+            ));
+        }
         for (i, b) in super::themes::BUILTIN.iter().enumerate() {
             let name = format!("Colours: {}", b.name);
             v.push(e(&name, "theme colors", Glyph::Settings, Do::Colors(i)));
@@ -350,6 +360,11 @@ impl App {
             Do::Animations => {
                 self.settings.animations = !self.settings.animations;
                 self.settings_dirty = true;
+            }
+            Do::Design(i) => {
+                self.settings.design = super::design::DESIGNS[i].id.to_string();
+                self.settings_dirty = true;
+                super::apply_style(&self.ctx, &self.settings);
             }
             Do::Colors(i) => {
                 let b = &super::themes::BUILTIN[i];
@@ -480,11 +495,11 @@ fn palette_row(ui: &mut Ui, pal: &theme::Pal, e: &Entry, selected: bool) -> bool
     if selected {
         p.rect_filled(
             r,
-            CornerRadius::same(theme::RADIUS),
+            CornerRadius::same(theme::radius()),
             theme::mix(pal.chrome, pal.accent, 0.22),
         );
     } else if resp.hovered() {
-        p.rect_filled(r, CornerRadius::same(theme::RADIUS), pal.hover);
+        p.rect_filled(r, CornerRadius::same(theme::radius()), pal.hover);
     }
     super::icons::glyph(
         p,

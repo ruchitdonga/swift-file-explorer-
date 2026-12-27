@@ -686,7 +686,7 @@ impl App {
             egui::pos2(rect.left() + 12.0, rect.top() + 8.0),
             egui::vec2(16.0, 16.0),
         );
-        super::icons::drive(&p, ir, crate::platform::DriveKind::Cloud, true);
+        super::art::drive(&p, ir, crate::platform::DriveKind::Cloud, true);
         super::view::paint_text(
             &p,
             egui::Rect::from_min_max(

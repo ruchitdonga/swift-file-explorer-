@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, CornerRadius, FontId, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use super::App;
 use super::pane::Location;
-use super::{App, icons};
 
 /// Most subfolders listed under one folder.
 const MAX_KIDS: usize = 2000;
@@ -224,8 +224,8 @@ impl App {
         }
         let pal = super::theme::pal(ui);
         ui.painter().with_clip_rect(ui.clip_rect()).rect(
-            rect.shrink2(vec2(6.0, 1.0)),
-            CornerRadius::same(super::theme::RADIUS),
+            rect.shrink2(vec2(super::design::now().row_pad.x, 1.0)),
+            CornerRadius::same(super::theme::radius()),
             pal.hover,
             Stroke::new(1.5, pal.accent),
             egui::StrokeKind::Inside,
@@ -272,14 +272,19 @@ impl App {
         let dual = self.tabs[self.active].panes.len() > 1;
         for k in kids {
             let sel = cur.path() == Some(k.as_path());
-            let (rect, resp) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(
+                vec2(
+                    ui.available_width(),
+                    super::design::now().side_row.min(32.0) - 2.0,
+                ),
+                Sense::click(),
+            );
             let p = ui.painter_at(rect);
             super::sidebar::row_bg(&p, ui, rect, sel, &resp);
             let x = rect.left() + indent(depth);
             let ir = Rect::from_min_size(pos2(x + 14.0, rect.center().y - 7.0), vec2(14.0, 14.0));
             let pal = super::theme::pal(ui);
-            icons::folder(&p, ir, false);
+            super::design::now().place_icon(&p, ir.expand(2.0), super::art::Place::Folder, &pal);
             let name = k
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())

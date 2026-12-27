@@ -14,6 +14,8 @@ const CACHE_BYTES: usize = 10 * 1024 * 1024;
 type Px = (Vec<u8>, [usize; 2]);
 
 pub struct SysIcons {
+    /// Swift's own icons are used, but for programs and shortcuts.
+    pub own: bool,
     cache: Lru<String, egui::TextureHandle>,
     failed: HashSet<String>,
     pending: HashSet<String>,
@@ -24,6 +26,7 @@ pub struct SysIcons {
 impl Default for SysIcons {
     fn default() -> Self {
         Self {
+            own: false,
             cache: Lru::new(CACHE_BYTES),
             failed: HashSet::new(),
             pending: HashSet::new(),
@@ -33,6 +36,12 @@ impl Default for SysIcons {
     }
 }
 
+/// Files with an icon of their own.
+pub fn unique(e: &Entry) -> bool {
+    let ext = e.ext().to_ascii_lowercase();
+    !e.is_dir() && matches!(ext.as_str(), "exe" | "ico" | "lnk" | "url" | "msc" | "cpl")
+}
+
 /// Cache key and whether to look up by extension only.
 fn key_for(e: &Entry, path: &std::path::Path, large: bool) -> (String, bool) {
     let size = if large { "L" } else { "S" };
@@ -40,7 +49,7 @@ fn key_for(e: &Entry, path: &std::path::Path, large: bool) -> (String, bool) {
         return (format!("{size}<dir>"), true);
     }
     let ext = e.ext().to_ascii_lowercase();
-    if matches!(ext.as_str(), "exe" | "ico" | "lnk" | "url" | "msc" | "cpl") {
+    if unique(e) {
         (format!("{size}{}", path.display()), false)
     } else {
         (format!("{size}.{ext}"), true)

@@ -356,8 +356,21 @@ impl App {
                 },
             );
             rule(ui);
+            dirty |= super::themes_ui::designs(ui, s);
+            rule(ui);
             dirty |= super::themes_ui::gallery(ui, s);
             rule(ui);
+            if cfg!(windows) {
+                row(
+                    ui,
+                    "Swift's file icons",
+                    Some(
+                        "Swift's own icons for files and folders instead of Windows' ones. Programs keep theirs.",
+                    ),
+                    |ui| dirty |= switch(ui, &mut s.swift_icons).changed(),
+                );
+                rule(ui);
+            }
             row(ui, "Accent colour", None, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let text = super::theme::pal(ui).text;
@@ -1355,7 +1368,7 @@ impl Page {
     pub fn blurb(self) -> &'static str {
         match self {
             Page::General => "Version, updates and where Swift keeps its settings.",
-            Page::Appearance => "Theme, colours and sizes.",
+            Page::Appearance => "Design, colours and sizes.",
             Page::Files => "How folders show and how files are copied.",
             Page::Dual => "Two folders side by side.",
             Page::Keyboard => "Click a shortcut, then press the new keys. Esc cancels.",
@@ -1428,7 +1441,7 @@ pub(super) fn card(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) 
     egui::Frame::new()
         .fill(pal.content)
         .stroke(egui::Stroke::new(1.0, pal.card_stroke.gamma_multiply(0.7)))
-        .corner_radius(egui::CornerRadius::same(super::theme::CARD_RADIUS))
+        .corner_radius(egui::CornerRadius::same(super::theme::card_radius()))
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());

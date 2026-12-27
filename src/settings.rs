@@ -272,6 +272,10 @@ pub struct Settings {
     /// Colour theme: "" = Swift's own, a built-in one, or "file:" and the
     /// name of one in the themes folder.
     pub colors: String,
+    /// How Swift is laid out and shaped (see `app::design`). "" is Swift's own.
+    pub design: String,
+    /// Windows: Swift's own file and folder icons instead of the system's.
+    pub swift_icons: bool,
     /// Custom accent colour; `None` = the theme's.
     pub accent: Option<[u8; 3]>,
     /// Row height in Details and List views.
@@ -405,6 +409,8 @@ impl Default for Settings {
             check_updates: true,
             dialog_jump: false,
             colors: String::new(),
+            design: String::new(),
+            swift_icons: false,
             accent: None,
             density: Density::Comfortable,
             shortcuts: Default::default(),

@@ -351,7 +351,7 @@ impl App {
             let open = egui::Button::new(egui::RichText::new("Open").strong().color(pal.on_accent))
                 .fill(pal.accent)
                 .stroke(egui::Stroke::NONE)
-                .corner_radius(super::theme::RADIUS)
+                .corner_radius(super::theme::radius())
                 .min_size(vec2(w, 34.0));
             if ui.add(open).clicked() {
                 self.actions
@@ -360,7 +360,7 @@ impl App {
             let copy = egui::Button::new("Copy path")
                 .fill(pal.field)
                 .stroke(egui::Stroke::new(1.0, super::theme::card_edge(&pal)))
-                .corner_radius(super::theme::RADIUS)
+                .corner_radius(super::theme::radius())
                 .min_size(vec2(w, 34.0));
             if ui.add(copy).clicked() {
                 self.actions

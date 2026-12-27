@@ -1,5 +1,7 @@
 //! Tab bar, navigation buttons and the editable path bar.
 
+use super::art::Place;
+use super::design;
 use super::icons::Glyph;
 use super::pane::Location;
 use super::theme;
@@ -18,28 +20,27 @@ enum TabMenu {
 }
 
 /// The icon of an open place, in its tab and in the address bar.
-fn place_icon(p: &egui::Painter, r: Rect, loc: &Location, accent: egui::Color32) {
-    use super::icons::{self, line};
-    let els = match loc {
-        Location::Folder(_) => return icons::folder(p, r, false),
+fn place_icon(p: &egui::Painter, r: Rect, loc: &Location, pal: &theme::Pal) {
+    let place = match loc {
+        Location::Folder(_) => Place::Folder,
         Location::Archive { file, .. } => {
             let ext = file.extension().unwrap_or_default().to_string_lossy();
-            return icons::archive(p, r, &ext);
+            return super::art::archive(p, r, &ext);
         }
         Location::Tagged(t) => {
             p.circle_filled(r.center(), 5.0, crate::tags::color(*t));
             return;
         }
-        Location::Home => return icons::home(p, r, accent),
-        Location::ThisPc | Location::DiskUsage(_) => line::PC,
-        Location::Network => line::NETWORK,
-        Location::Memory => line::MEMORY,
-        Location::Downloads => line::DOWNLOAD,
-        Location::Gallery => line::IMAGE,
-        Location::RecycleBin => line::TRASH,
-        Location::Duplicates(..) => line::SEARCH,
+        Location::Home => Place::Home,
+        Location::ThisPc | Location::DiskUsage(_) => Place::Pc,
+        Location::Network => Place::Network,
+        Location::Memory => Place::Memory,
+        Location::Downloads => Place::Manager,
+        Location::Gallery => Place::Gallery,
+        Location::RecycleBin => Place::Trash,
+        Location::Duplicates(..) => Place::Search,
     };
-    super::vector::draw(p, r, els, accent);
+    design::now().place_icon(p, r, place, pal);
 }
 
 impl App {
@@ -76,6 +77,8 @@ impl App {
             }
             // The active tab's background is part of the content layer below
             // and slides to whichever tab is active (painted under the tabs).
+            let d = design::now();
+            let floor = ui.max_rect().top() + if super::custom_frame() { 42.0 } else { 34.0 };
             let active_bg = ui.painter().add(egui::Shape::Noop);
             for (i, t) in self.tabs.iter().enumerate() {
                 let title = t.pane().loc.title();
@@ -102,7 +105,11 @@ impl App {
                 if !sel && hov > 0.0 {
                     painter.rect_filled(
                         rect.shrink2(vec2(0.0, 3.0)),
-                        CornerRadius::same(7),
+                        if d.tabs == design::Tabs::Capsule {
+                            CornerRadius::same(14)
+                        } else {
+                            CornerRadius::same(d.radius.min(7))
+                        },
                         pal.hover.gamma_multiply(hov),
                     );
                 }
@@ -110,11 +117,11 @@ impl App {
                     sel_rect = Some(rect);
                 }
                 let ir = if t.pinned || narrow {
-                    Rect::from_center_size(rect.center(), vec2(14.0, 14.0))
+                    Rect::from_center_size(rect.center(), vec2(16.0, 16.0))
                 } else {
                     Rect::from_min_size(
-                        egui::pos2(rect.left() + 10.0, rect.center().y - 7.0),
-                        vec2(14.0, 14.0),
+                        egui::pos2(rect.left() + 10.0, rect.center().y - 8.0),
+                        vec2(16.0, 16.0),
                     )
                 };
                 if t.pinned {
@@ -133,7 +140,7 @@ impl App {
                         sel || hovered
                     };
                 if !narrow || !show_close {
-                    place_icon(&painter, ir, &t.pane().loc, pal.accent);
+                    place_icon(&painter, ir, &t.pane().loc, &pal);
                 }
                 let mut closed = false;
                 if !t.pinned && !narrow {
@@ -176,7 +183,11 @@ impl App {
                     let on = cresp.contains_pointer();
                     if show_close || on {
                         if on {
-                            painter.rect_filled(cr, CornerRadius::same(5), pal.hover);
+                            painter.rect_filled(
+                                cr,
+                                CornerRadius::same(theme::radius().min(10)),
+                                pal.hover,
+                            );
                         }
                         super::icons::glyph(
                             &painter,
@@ -239,39 +250,18 @@ impl App {
             if let Some(t) = sel_rect {
                 let x = super::fx::glide(ui.ctx(), super::fx::id("tab-x"), t.left(), 0.22);
                 let w = super::fx::glide(ui.ctx(), super::fx::id("tab-w"), t.width(), 0.22);
-                // A pill with an accent line along its bottom; both slide
-                // to the active tab.
                 let r =
                     Rect::from_min_size(egui::pos2(x, t.top() + 2.0), vec2(w, t.height() - 4.0));
-                let line = Rect::from_min_max(
-                    egui::pos2(r.left() + 8.0, r.bottom() - 2.0),
-                    egui::pos2(r.right() - 8.0, r.bottom()),
-                );
-                let border = if pal.dark {
-                    egui::Stroke::NONE
-                } else {
-                    egui::Stroke::new(1.0, pal.field_stroke)
-                };
-                ui.painter().set(
-                    active_bg,
-                    egui::Shape::Vec(vec![
-                        egui::epaint::RectShape::new(
-                            r,
-                            CornerRadius::same(7),
-                            pal.button,
-                            border,
-                            egui::StrokeKind::Inside,
-                        )
-                        .into(),
-                        egui::epaint::RectShape::filled(line, CornerRadius::same(1), pal.accent)
-                            .into(),
-                    ]),
-                );
+                let shape = design::tab_shape(d, r, floor, &pal);
+                ui.painter().set(active_bg, shape);
             }
             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
             if resp.hovered() {
-                ui.painter()
-                    .rect_filled(r, CornerRadius::same(8), pal.hover);
+                ui.painter().rect_filled(
+                    r,
+                    CornerRadius::same((theme::radius() + 2).min(15)),
+                    pal.hover,
+                );
             }
             super::icons::glyph(
                 ui.painter(),
@@ -285,8 +275,11 @@ impl App {
             // Workspaces: saved sets of tabs.
             let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), egui::Sense::click());
             if resp.hovered() {
-                ui.painter()
-                    .rect_filled(r, CornerRadius::same(8), pal.hover);
+                ui.painter().rect_filled(
+                    r,
+                    CornerRadius::same((theme::radius() + 2).min(15)),
+                    pal.hover,
+                );
             }
             super::icons::glyph(
                 ui.painter(),
@@ -751,25 +744,40 @@ impl App {
             bg.hovered(),
             0.12,
         );
-        if hov > 0.0 {
-            ui.painter().rect_filled(
+        let d = design::now();
+        let corner = d.field_corner(rect.height());
+        if d.field != design::Field::Bare {
+            ui.painter().rect(
                 rect,
-                CornerRadius::same(theme::RADIUS + 1),
-                pal.hover.gamma_multiply(hov),
+                corner,
+                pal.field,
+                egui::Stroke::new(1.0, theme::card_edge(&pal)),
+                egui::StrokeKind::Inside,
             );
+        }
+        if hov > 0.0 {
+            ui.painter()
+                .rect_filled(rect, corner, pal.hover.gamma_multiply(hov));
         }
         let mut inner = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(rect.shrink2(vec2(8.0, 2.0)))
+                .max_rect(rect.shrink2(vec2(
+                    if d.field == design::Field::Pill {
+                        13.0
+                    } else {
+                        9.0
+                    },
+                    2.0,
+                )))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         let ui = &mut inner;
         // Never draw outside the field (long paths used to run into search).
         ui.set_clip_rect(rect.shrink(1.0));
         ui.spacing_mut().item_spacing.x = 0.0;
-        let (ir, _) = ui.allocate_exact_size(vec2(22.0, 14.0), egui::Sense::hover());
-        let icon_rect = Rect::from_min_size(ir.min, vec2(14.0, 14.0));
-        place_icon(ui.painter(), icon_rect, &self.pane().loc, pal.accent);
+        let (ir, _) = ui.allocate_exact_size(vec2(23.0, 16.0), egui::Sense::hover());
+        let icon_rect = Rect::from_min_size(ir.min, vec2(16.0, 16.0));
+        place_icon(ui.painter(), icon_rect, &self.pane().loc, &pal);
         match self.pane().loc.clone() {
             Location::Folder(p) => {
                 let crumbs = crate::fs::paths::breadcrumbs(&p);
@@ -796,11 +804,11 @@ impl App {
                         })
                         .color(if i == last { pal.text } else { pal.text3 });
                     // The current folder is a small pill.
-                    let btn = if i == last {
+                    let btn = if i == last && d.field == design::Field::Bare {
                         egui::Button::new(text)
                             .fill(pal.button)
                             .stroke(egui::Stroke::NONE)
-                            .corner_radius(theme::RADIUS)
+                            .corner_radius(theme::radius())
                     } else {
                         egui::Button::new(text).frame(false)
                     };
@@ -1128,9 +1136,9 @@ fn chevron(ui: &mut Ui, pal: &theme::Pal) {
     );
 }
 
-/// A gap between command groups (space, not a line: calmer).
+/// A gap between command groups, with a line in some designs.
 fn vsep(ui: &mut Ui, _pal: &theme::Pal) {
-    ui.add_space(12.0);
+    design::separator(ui);
 }
 
 /// A boxed group of icon buttons with dividers. Returns the clicked index.
@@ -1168,7 +1176,7 @@ fn flat_icon(
     let hov = super::fx::fade(ui.ctx(), id.with("h"), enabled && resp.hovered(), 0.12);
     let on_t = super::fx::fade(ui.ctx(), id.with("o"), on, 0.16);
     let p = ui.painter();
-    let cr = CornerRadius::same(8);
+    let cr = CornerRadius::same((theme::radius() + 2).min(17));
     if on_t > 0.0 {
         p.rect_filled(r, cr, pal.accent.gamma_multiply(0.14 * on_t));
     }
@@ -1283,7 +1291,7 @@ fn view_switch(ui: &mut Ui, pal: &theme::Pal, items: [(Glyph, bool, &str); 3]) -
     let p = ui.painter().clone();
     p.rect(
         rect,
-        CornerRadius::same(theme::RADIUS + 1),
+        CornerRadius::same(theme::radius() + 1),
         pal.field,
         egui::Stroke::new(1.0, pal.field_stroke),
         egui::StrokeKind::Inside,
@@ -1303,7 +1311,7 @@ fn view_switch(ui: &mut Ui, pal: &theme::Pal, items: [(Glyph, bool, &str); 3]) -
         );
         p.rect_filled(
             Rect::from_min_size(egui::pos2(x, cells[k].top()), cell),
-            CornerRadius::same(theme::RADIUS - 1),
+            CornerRadius::same(theme::radius().saturating_sub(1)),
             if pal.dark { pal.button } else { pal.selected },
         );
     }
@@ -1337,6 +1345,9 @@ fn view_switch(ui: &mut Ui, pal: &theme::Pal, items: [(Glyph, bool, &str); 3]) -
 
 /// The command bar's main button: "+ New", filled with the accent.
 fn new_button(ui: &mut Ui, pal: &theme::Pal, enabled: bool) -> egui::Response {
+    if !design::now().labels {
+        return strip_button(ui, pal, Glyph::Plus, "New", enabled, None, true);
+    }
     let font = theme::semibold(13.0);
     let tw = ui
         .painter()
@@ -1358,7 +1369,7 @@ fn new_button(ui: &mut Ui, pal: &theme::Pal, enabled: bool) -> egui::Response {
         theme::mix(pal.accent, Color32::WHITE, 0.1 * hov)
     };
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(theme::RADIUS), fill);
+    p.rect_filled(r, CornerRadius::same(theme::radius()), fill);
     super::icons::glyph(
         p,
         Rect::from_center_size(egui::pos2(r.left() + 16.0, r.center().y), vec2(12.0, 12.0)),
@@ -1387,7 +1398,7 @@ fn more_button(ui: &mut Ui, pal: &theme::Pal) -> egui::Response {
     if hov > 0.0 {
         ui.painter().rect_filled(
             r,
-            CornerRadius::same(theme::RADIUS),
+            CornerRadius::same(theme::radius()),
             pal.hover.gamma_multiply(hov),
         );
     }
@@ -1412,10 +1423,12 @@ fn strip_button(
 ) -> egui::Response {
     let font = egui::FontId::proportional(13.0);
     // Narrow panes (dual pane) show icons only; the label is the tooltip.
-    let compact = ui.ctx().data(|d| {
-        d.get_temp::<bool>(egui::Id::unique("strip-compact"))
-            .unwrap_or(false)
-    });
+    // Some designs only name the menus.
+    let compact = (!menu && !design::now().labels)
+        || ui.ctx().data(|d| {
+            d.get_temp::<bool>(egui::Id::unique("strip-compact"))
+                .unwrap_or(false)
+        });
     let text = if compact {
         String::new()
     } else {
@@ -1448,7 +1461,7 @@ fn strip_button(
     if hov > 0.0 {
         p.rect_filled(
             r,
-            CornerRadius::same(theme::RADIUS),
+            CornerRadius::same(theme::radius()),
             pal.hover.gamma_multiply(hov),
         );
     }
@@ -1520,7 +1533,7 @@ fn row_item(
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), sense);
     let p = ui.painter();
     if enabled && resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(5), pal.hover);
+        p.rect_filled(rect, CornerRadius::same(theme::radius().min(10)), pal.hover);
     }
     let fg = if enabled { pal.text } else { pal.text3 };
     let mut x = rect.left() + 8.0;

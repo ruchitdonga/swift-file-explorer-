@@ -452,6 +452,15 @@ cargo test
 - **Selection bar**: select files and a floating bar slides up with Copy,
   Cut, Rename, Convert and Delete (to the Recycle Bin). Off in Settings ›
   Appearance.
+- **Designs**: five layouts, with previews, in Settings › Appearance (or
+  Ctrl+K, "design"). They change shapes, not only colours: *Swift* (floating
+  rounded panels), *File Explorer* (edge to edge, tabs joined to the bar, like
+  Windows 11), *Glass* (see-through panels, outline icons, the commands inside
+  the file panel), *Bubble* (big round shapes, tile icons) and *Studio*
+  (square, dense, striped rows). Every design works with every colour theme.
+- **Icons**: Swift's own coloured icons for places, drives and file types,
+  painted for your screen's exact size. On Windows files keep the system's
+  icons unless you turn on "Swift's file icons" in Settings › Appearance.
 - **Themes**: 16 colour themes to choose from, with previews, in Settings ›
   Appearance: Swift, OLED black, Ocean, Nord, Dracula, Catppuccin, Tokyo
   Night, Rosé Pine, Gruvbox, Everforest, Solarized, One, GitHub, Kanagawa,

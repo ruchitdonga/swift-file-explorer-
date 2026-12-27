@@ -21,6 +21,7 @@ mod model;
 mod msg;
 mod picker;
 mod platform;
+mod raster;
 mod settings;
 mod setup;
 mod tags;
