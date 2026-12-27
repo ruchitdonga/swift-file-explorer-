@@ -26,8 +26,8 @@ pub const MAX: usize = 512 * 1024;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-const LOST: &str = "The other PC stopped, or the connection was lost";
-const WRONG: &str = "The other PC sent something unexpected";
+const LOST: &str = "The other device stopped, or the connection was lost";
+const WRONG: &str = "The other device sent something unexpected";
 
 /// Reads exactly `buf`, giving up at `until` (a slow drip of bytes counts
 /// as nothing).
@@ -36,7 +36,7 @@ pub fn read_full(s: &mut TcpStream, buf: &mut [u8], until: Instant) -> Result<()
     while at < buf.len() {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err("The other PC doesn't answer".into());
+            return Err("The other device doesn't answer".into());
         }
         s.set_read_timeout(Some(left.max(Duration::from_millis(1))))
             .map_err(|_| LOST)?;
@@ -182,12 +182,12 @@ impl Session {
         if !sender {
             let promised: [u8; 32] = first[8..].try_into().map_err(|_| WRONG)?;
             if !same(&promised, &commitment(&peer, &peer_nonce)) {
-                return Err("The other PC changed its key: stopped".into());
+                return Err("The other device changed its key: stopped".into());
             }
         }
         let shared = secret
             .agree(&peer)
-            .ok_or("The other PC sent a bad key: stopped")?;
+            .ok_or("The other device sent a bad key: stopped")?;
         let derive = |what: &str| -> [u8; 32] {
             let mut h = blake3::Hasher::new_derive_key(what);
             h.update(&shared).update(said.finalize().as_bytes());

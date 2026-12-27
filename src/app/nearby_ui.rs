@@ -26,6 +26,8 @@ pub struct NearbyUi {
     window: Option<Window>,
     /// Read when the settings page opens.
     known: Option<Vec<store::Known>>,
+    /// This PC's addresses, looked up now and then while they are shown.
+    addresses: Option<(Instant, String)>,
 }
 
 struct Card {
@@ -101,14 +103,18 @@ fn plain_button(ui: &mut Ui, text: &str) -> bool {
         .clicked()
 }
 
-/// A PC in a round field.
-fn pc_badge(ui: &Ui, c: egui::Pos2, r: f32, color: Color32) {
+/// A PC (or a phone) in a round field.
+fn pc_badge(ui: &Ui, c: egui::Pos2, r: f32, color: Color32, phone: bool) {
     let p = ui.painter();
     p.circle_filled(c, r, color.gamma_multiply(0.18));
     draw(
         p,
         Rect::from_center_size(c, vec2(r * 1.05, r * 1.05)),
-        icons::line::PC,
+        if phone {
+            icons::line::PHONE
+        } else {
+            icons::line::PC
+        },
         color,
     );
 }
@@ -324,7 +330,7 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(33));
             }
             if peers.is_empty() {
-                pc_badge(ui, c, 24.0, pal.accent);
+                pc_badge(ui, c, 24.0, pal.accent, false);
                 ui.painter().text(
                     pos2(r.center().x, r.bottom() - 26.0),
                     egui::Align2::CENTER_CENTER,
@@ -441,7 +447,7 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.add_space(4.0);
                 let (r, _) = ui.allocate_exact_size(vec2(60.0, 60.0), Sense::hover());
-                pc_badge(ui, r.center(), 30.0, pal.accent);
+                pc_badge(ui, r.center(), 30.0, pal.accent, v.phone);
                 ui.add_space(6.0);
                 let title = if v.sending {
                     format!("Is this {}?", v.peer)
@@ -469,7 +475,7 @@ impl App {
                         "The same code has to be on {}. Waiting until it is confirmed there…",
                         v.peer
                     ),
-                    _ if v.trusted => format!("You know this PC. The files go to {folder}."),
+                    _ if v.trusted => format!("You remember it. The files go to {folder}."),
                     _ => format!(
                         "Accept only if {} shows the same code. The files go to {folder}.",
                         v.peer
@@ -480,8 +486,10 @@ impl App {
             ui.add_space(8.0);
             let decide = v.sending || v.stage == Stage::Asked;
             if decide && !v.trusted {
-                ui.checkbox(&mut c.remember, "Remember this PC (no code next time)")
-                    .on_hover_text("Has to be ticked on both PCs");
+                let what = if v.phone { "phone" } else { "PC" };
+                let text = format!("Remember this {what} (no code next time)");
+                ui.checkbox(&mut c.remember, text)
+                    .on_hover_text("Has to be ticked on both sides");
                 ui.add_space(4.0);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -576,8 +584,8 @@ impl App {
                 &mut self.settings.nearby_receive,
                 "Receive files",
                 Some(
-                    "Other PCs with Swift in your network can find this one and send it files, while \
-                     Swift is open. You are asked every time. Windows' firewall may ask once: allow \
+                    "Your phone and other PCs in your network can find this one and send it files, \
+                     while Swift is open. You are asked every time. Windows' firewall may ask once: allow \
                      private networks.",
                 ),
             );
@@ -585,7 +593,7 @@ impl App {
             if self.settings.nearby_receive {
                 let (text, color) = match (&self.nearby.error, &self.nearby.receiving) {
                     (Some(e), _) => (e.clone(), pal.danger),
-                    (_, Some(_)) => ("On: other PCs can find this one".into(), pal.accent),
+                    (_, Some(_)) => ("On: others can find this PC".into(), pal.accent),
                     _ => ("Starting…".into(), pal.text2),
                 };
                 ui.horizontal(|ui| {
@@ -595,6 +603,23 @@ impl App {
                         self.nearby.config = None;
                     }
                 });
+                if self.nearby.receiving.is_some() {
+                    let old = &mut self.nearby.addresses;
+                    if old
+                        .as_ref()
+                        .is_none_or(|(t, _)| t.elapsed() > Duration::from_secs(5))
+                    {
+                        let v = crate::nearby::discover::addresses();
+                        let v: Vec<String> = v.iter().map(|a| a.to_string()).collect();
+                        *old = Some((Instant::now(), v.join("  or  ")));
+                    }
+                    if let Some((_, a)) = &self.nearby.addresses
+                        && !a.is_empty()
+                    {
+                        let t = format!("If it isn't found, type its address there: {a}");
+                        ui.label(RichText::new(t).color(pal.text2));
+                    }
+                }
             }
             rule(ui);
             row(ui, "This PC's name", Some("What the others see."), |ui| {
@@ -619,8 +644,8 @@ impl App {
                 ui,
                 &mut dirty,
                 &mut self.settings.nearby_auto,
-                "Accept from remembered PCs without asking",
-                Some("Only PCs where you ticked \"Remember this PC\" on both sides."),
+                "Accept from remembered devices without asking",
+                Some("Only those where you ticked \"Remember\" on both sides."),
             );
         });
         let known = self
@@ -628,11 +653,11 @@ impl App {
             .known
             .get_or_insert_with(|| store::load().known)
             .clone();
-        card(ui, Some("Remembered PCs"), |ui| {
+        card(ui, Some("Remembered PCs and phones"), |ui| {
             let pal = theme::pal(ui);
             if known.is_empty() {
                 ui.label(
-                    RichText::new("None yet. Tick \"Remember this PC\" when you send or receive.")
+                    RichText::new("None yet. Tick \"Remember\" when you send or receive.")
                         .color(pal.text2),
                 );
             }
@@ -647,6 +672,20 @@ impl App {
                     }
                 });
             }
+        });
+        card(ui, Some("From your phone"), |ui| {
+            let pal = theme::pal(ui);
+            ui.label(
+                RichText::new(
+                    "With the Swift app for Android you share photos, videos and files to this PC. \
+                     Download Swift-Phone.apk on the phone and open it; Android asks once whether \
+                     your browser may install apps.",
+                )
+                .color(pal.text2),
+            );
+            let page = format!("https://github.com/{}/releases/latest", crate::update::REPO);
+            ui.hyperlink_to("Get the app: open this page on the phone", &page);
+            ui.label(RichText::new(page).color(pal.text2).small());
         });
         card(ui, Some("How it works"), |ui| {
             let pal = theme::pal(ui);
@@ -676,7 +715,13 @@ fn peer_tile(ui: &mut Ui, p: &Peer, known: bool) -> bool {
         Stroke::new(1.0, pal.accent.gamma_multiply(0.15 + 0.6 * hov)),
         egui::StrokeKind::Inside,
     );
-    pc_badge(ui, pos2(r.left() + 32.0, r.center().y), 19.0, pal.accent);
+    pc_badge(
+        ui,
+        pos2(r.left() + 32.0, r.center().y),
+        19.0,
+        pal.accent,
+        false,
+    );
     let x = r.left() + 60.0;
     let line = |y: f32, h: f32| Rect::from_min_max(pos2(x, y), pos2(r.right() - 8.0, y + h));
     super::view::paint_text(

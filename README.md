@@ -753,7 +753,7 @@ devices apart), type its address (like `192.168.1.20`).
   between. The names of your files are sent only after you say so, and the
   files only after "Accept" on the other PC.
 - **Remember this PC**, ticked on both sides, skips the code next time; the
-  PCs then prove to each other who they are. "Accept from remembered PCs
+  PCs then prove to each other who they are. "Accept from remembered devices
   without asking" is a switch of its own, off by default. *Forget* removes one.
 - Files arrive in **Downloads**, and only when all of them have come. Nothing
   that exists is replaced: a second `a.txt` gets another name. On Windows they
@@ -772,6 +772,26 @@ It uses UDP and TCP port 47821, only while receiving is on (sending opens no
 port for others). Windows' firewall may ask once: allow *private networks*. No
 registry key is touched. The remembered PCs are in `nearby.json` next to the
 settings, encrypted for your Windows account (on Linux readable by you only).
+
+#### From an Android phone
+
+`Swift-Phone.apk` on the [releases page](https://github.com/ruchitdonga/swift-file-explorer-/releases/latest)
+is a small app (Android 8 or newer) that sends to Swift in the same way. Open
+that page on the phone, download the app and open it; Android asks once whether
+your browser may install apps. Then share photos, videos, files or links to
+**Send to PC** from any app, or open Swift and choose them there. It goes on
+with the screen off.
+
+- It only sends. It can read nothing but the files you share or choose, has no
+  ads, tracking or account, and talks only to addresses in your own network.
+- Receiving on the PC must be on, and both must be in the same Wi-Fi (or the PC
+  in the phone's hotspot). Settings › Send over Wi-Fi shows the PC's address in
+  case it isn't found.
+- The remembered PCs' secrets stay in the app's private storage and are left
+  out of backups.
+
+The source is in `android/`: plain Java without libraries, built by
+`android/build.sh` with Android's own tools. Android's own encryption is used.
 
 ### Browser uploads
 

@@ -67,8 +67,40 @@ jobs:
           name: dist-${{ matrix.os }}
           path: dist/*
 
+  phone:
+    # The Android app. Always signed with the same key, which only the
+    # repository's secrets have (base64 of the .p12 file, and its password):
+    # Android refuses updates signed with another. No key, no app.
+    runs-on: ubuntu-latest
+    env:
+      KEY: ${{ secrets.ANDROID_KEY }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::No ANDROID_KEY secret: this release has no phone app"
+            exit 0
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+            perl -0pi -e 's/^version = "[^"]*"/version = "'"$V"'"/m' Cargo.toml
+          fi
+          umask 077
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/key.p12"
+          base64 -d <<<"$KEY" > "$ANDROID_KEYSTORE"
+          mkdir dist
+          android/build.sh dist/Swift-Phone.apk
+          rm "$ANDROID_KEYSTORE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-phone
+          path: dist/*
+          if-no-files-found: ignore
+
   release:
-    needs: build
+    needs: [build, phone]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -84,5 +116,7 @@ jobs:
             **Windows: download `Swift-Setup-….exe` and run it.** It installs Swift for your user (no admin needed) in one place, adds it to the Start menu and Settings › Apps, and replaces an older installed Swift, so you never end up with two copies. If Swift's own update ever fails, run the newest Setup and it updates the installed copy. Windows may warn that the file is from an unknown publisher (it isn't code-signed): click "More info", then "Run anyway".
 
             `swift-windows-x86_64.exe` is the bare program that Swift's built-in updater downloads; you don't need it.
+
+            **Android phone:** open this page on the phone and download `Swift-Phone.apk`, to send photos and files from the phone to Swift on your PC. Android asks once whether your browser may install apps.
 
             **Linux:** `swift-linux-x86_64`. Run it with `--setup` to install it to `~/.local/bin` with an app menu entry.

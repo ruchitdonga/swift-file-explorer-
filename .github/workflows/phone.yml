@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Parts
         run: |
-          curl -sfLo json.jar https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+          curl -sfLo json.jar https://repo1.maven.org/maven2/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar
           cd android && javac -cp ../json.jar -d /tmp/core src/io/github/ruchitdonga/swift/{Blake3,Wire,Search,Transfer}.java test/CoreTest.java
           java -cp /tmp/core:../json.jar io.github.ruchitdonga.swift.CoreTest
       - name: Build

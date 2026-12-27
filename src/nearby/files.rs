@@ -177,7 +177,7 @@ impl Incoming {
             return if folder {
                 Ok(p.clone())
             } else {
-                Err("The other PC sent a file twice".into())
+                Err("The other device sent a file twice".into())
             };
         }
         let (parent, last) = match offered.rsplit_once('/') {
@@ -187,9 +187,9 @@ impl Incoming {
         if !std::fs::symlink_metadata(crate::fs::paths::long_path(&parent))
             .is_ok_and(|m| m.is_dir())
         {
-            return Err("The other PC sent a file inside a file".into());
+            return Err("The other device sent a file inside a file".into());
         }
-        let name = clean_part(last).ok_or("The other PC sent a bad name")?;
+        let name = clean_part(last).ok_or("The other device sent a bad name")?;
         // "a:b" and "a?b" may have become the same name.
         let p = crate::fs::paths::unique_path(&parent, &name);
         if folder {
@@ -208,9 +208,9 @@ impl Incoming {
     }
 
     pub fn begin(&mut self, item: &Item) -> Result<(), String> {
-        let size = item.1.ok_or("The other PC sent a folder as a file")?;
+        let size = item.1.ok_or("The other device sent a folder as a file")?;
         if self.open.is_some() {
-            return Err("The other PC mixed up its files".into());
+            return Err("The other device mixed up its files".into());
         }
         let p = self.place(&item.0, false)?;
         let f = File::options()
@@ -226,10 +226,10 @@ impl Incoming {
         let (f, p, left, _) = self
             .open
             .as_mut()
-            .ok_or("The other PC mixed up its files")?;
+            .ok_or("The other device mixed up its files")?;
         *left = left
             .checked_sub(b.len() as u64)
-            .ok_or("The other PC sent more than it said")?;
+            .ok_or("The other device sent more than it said")?;
         f.write_all(b)
             .map_err(|e| crate::fs::paths::describe_io_error(&e, p))
     }
@@ -237,7 +237,10 @@ impl Incoming {
     /// The file is over; `good` = the sender could read all of it. Returns
     /// whether it was kept.
     pub fn end(&mut self, good: bool) -> Result<bool, String> {
-        let (f, p, left, time) = self.open.take().ok_or("The other PC mixed up its files")?;
+        let (f, p, left, time) = self
+            .open
+            .take()
+            .ok_or("The other device mixed up its files")?;
         let long = crate::fs::paths::long_path(&p);
         if !good {
             drop(f);

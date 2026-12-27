@@ -134,6 +134,14 @@ fn networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     v
 }
 
+/// This PC's addresses, for typing into the other device.
+pub fn addresses() -> Vec<Ipv4Addr> {
+    let mut v: Vec<Ipv4Addr> = networks().into_iter().map(|(ip, _)| ip).collect();
+    v.retain(|ip| !ip.is_link_local());
+    v.dedup();
+    v
+}
+
 fn search(
     own: &str,
     stop: &AtomicBool,

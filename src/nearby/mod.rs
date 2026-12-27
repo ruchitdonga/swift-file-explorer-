@@ -60,6 +60,8 @@ pub struct View {
     pub sending: bool,
     /// The other PC's name.
     pub peer: String,
+    /// It says it's a phone (the app in `android/`).
+    pub phone: bool,
     /// It proved to be the PC we remember.
     pub trusted: bool,
     pub code: String,
@@ -103,6 +105,7 @@ impl Transfer {
             view: Mutex::new(View {
                 sending,
                 peer: peer.to_string(),
+                phone: false,
                 trusted: false,
                 code: String::new(),
                 stage: Stage::Connecting,
@@ -191,6 +194,7 @@ impl Transfer {
 struct Met {
     id: String,
     name: String,
+    phone: bool,
     trusted: bool,
 }
 
@@ -221,6 +225,7 @@ fn meet(s: &mut Session, own: &store::Store, name: &str) -> Result<Met, String> 
     Ok(Met {
         id,
         name: if name.is_empty() { "PC".into() } else { name },
+        phone: v["phone"].as_bool() == Some(true),
         trusted,
     })
 }
@@ -238,7 +243,7 @@ fn ask(q: &Receiver<Answer>, s: &Session, t: &Transfer) -> Result<Option<bool>, 
             return Ok(None);
         }
         if s.rx.gone() {
-            return Err("The other PC stopped".into());
+            return Err("The other device stopped".into());
         }
         if Instant::now() > until {
             return Err("Nobody answered".into());
@@ -328,7 +333,7 @@ fn run_send(
             }
         }
         kind::DECLINE => return Err(said(&b, "They said no")),
-        _ => return Err("The other PC sent something unexpected".into()),
+        _ => return Err("The other device sent something unexpected".into()),
     }
     t.set(|v| {
         v.stage = Stage::Moving;
@@ -342,8 +347,8 @@ fn run_send(
         .spawn(move || {
             let r = match rx.next(Duration::from_secs(7 * 24 * 3600)) {
                 Ok((kind::DONE, _)) => Ok(()),
-                Ok((kind::FAIL, b)) => Err(said(&b, "The other PC stopped")),
-                Ok(_) => Err("The other PC sent something unexpected".into()),
+                Ok((kind::FAIL, b)) => Err(said(&b, "The other device stopped")),
+                Ok(_) => Err("The other device sent something unexpected".into()),
                 Err(e) => Err(e),
             };
             let over = r.is_err();
@@ -360,7 +365,7 @@ fn run_send(
     tx.close();
     match (r, theirs) {
         (Ok(()), Ok(r)) => r,
-        (Ok(()), Err(_)) => Err("The other PC doesn't answer".into()),
+        (Ok(()), Err(_)) => Err("The other device doesn't answer".into()),
         (Err(_), Ok(Err(e))) => Err(e),
         (Err(e), _) => Err(e),
     }
@@ -628,6 +633,7 @@ fn run_receive(
     let quiet = met.trusted && config.auto;
     t.set(|v| {
         v.peer.clone_from(&met.name);
+        v.phone = met.phone;
         v.trusted = met.trusted;
         if !met.trusted {
             v.code.clone_from(&s.code);
@@ -663,7 +669,7 @@ fn run_receive(
                 items.append(&mut part);
             }
             kind::OFFERED => break b.first() == Some(&1),
-            _ => return Err("The other PC sent something unexpected".into()),
+            _ => return Err("The other device sent something unexpected".into()),
         }
     };
     let total = files::check(&items).ok_or("The offer isn't valid")?;
@@ -714,9 +720,9 @@ fn run_receive(
                     .map_or(usize::MAX, |b| u32::from_le_bytes(b) as usize);
                 // Each file once, in the order of the offer.
                 if i < next {
-                    return Err("The other PC mixed up its files".into());
+                    return Err("The other device mixed up its files".into());
                 }
-                let item = items.get(i).ok_or("The other PC mixed up its files")?;
+                let item = items.get(i).ok_or("The other device mixed up its files")?;
                 into.begin(item)?;
                 next = i + 1;
             }
@@ -730,7 +736,7 @@ fn run_receive(
             }
             kind::END => skipped += usize::from(!into.end(b.first() == Some(&1))?),
             kind::ALL => break,
-            _ => return Err("The other PC sent something unexpected".into()),
+            _ => return Err("The other device sent something unexpected".into()),
         }
     }
     let saved = into.finish()?;
