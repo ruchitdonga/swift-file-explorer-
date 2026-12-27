@@ -837,6 +837,8 @@ impl App {
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
             // The same shape as when it isn't being edited.
             let corner = design::now().field_corner(34.0);
+            let fill = design::now().field_fill(&theme::pal(ui), true);
+            ui.visuals_mut().text_edit_bg_color = Some(fill);
             let w = &mut ui.visuals_mut().widgets;
             for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
                 v.corner_radius = corner;
@@ -1469,11 +1471,14 @@ fn view_switch(ui: &mut Ui, pal: &theme::Pal, items: [(Glyph, bool, &str); 3]) -
             cells[k].left(),
             0.18,
         );
-        p.rect_filled(
-            Rect::from_min_size(egui::pos2(x, cells[k].top()), cell),
-            CornerRadius::same(theme::radius().saturating_sub(1)),
-            if pal.dark { pal.button } else { pal.selected },
-        );
+        let thumb = Rect::from_min_size(egui::pos2(x, cells[k].top()), cell);
+        let round = CornerRadius::same(theme::radius().saturating_sub(1));
+        if design::now().tabs == design::Tabs::Glass {
+            p.add(design::pane(thumb, round, pal, 1.6));
+        } else {
+            let fill = if pal.dark { pal.button } else { pal.selected };
+            p.rect_filled(thumb, round, fill);
+        }
     }
     for (k, &i) in order.iter().enumerate() {
         let (g, on, tip) = items[i];
