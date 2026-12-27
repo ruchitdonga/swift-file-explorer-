@@ -69,12 +69,12 @@ jobs:
 
   phone:
     # The Android app. Always signed with the same key, which only the
-    # repository's secrets have (base64 of the .p12 file, and its password):
+    # repository's secrets have (base64 of the .p12 file; the secret is the file, not its password):
     # Android refuses updates signed with another. No key, no app.
     runs-on: ubuntu-latest
     env:
       KEY: ${{ secrets.ANDROID_KEY }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      ANDROID_KEYSTORE_PASSWORD: swift-phone
     steps:
       - uses: actions/checkout@v4
       - name: Build
