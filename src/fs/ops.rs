@@ -1023,6 +1023,37 @@ pub fn run_transfer(
     }
 }
 
+/// Copy every item beside itself ("notes (2).txt"). Undoable.
+pub fn run_duplicate(
+    sources: &[PathBuf],
+    progress: &Progress,
+    cancel: &Cancel,
+    ask: &Asker,
+    trasher: &dyn Trasher,
+) -> OpResult {
+    let mut all = OpResult::default();
+    let mut made = Vec::new();
+    // Search results can come from several folders.
+    for dir in parents(sources) {
+        let here: Vec<PathBuf> = sources
+            .iter()
+            .filter(|s| s.parent() == Some(&dir))
+            .cloned()
+            .collect();
+        let r = run_transfer(OpKind::Copy, &here, &dir, progress, cancel, ask, trasher);
+        made.extend(r.created.iter().cloned());
+        all.errors.extend(r.errors);
+        all.changed.extend(r.changed);
+        all.cancelled |= r.cancelled;
+        if r.cancelled {
+            break;
+        }
+    }
+    all.undo = (!made.is_empty()).then(|| Undo::Copy(made.clone()));
+    all.created = made;
+    all
+}
+
 /// Send to the Recycle Bin. Undoable.
 pub fn run_trash(paths: &[PathBuf], trasher: &dyn Trasher) -> OpResult {
     let at = crate::util::now_secs();

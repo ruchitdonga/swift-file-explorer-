@@ -7,6 +7,7 @@ pub mod dupes;
 pub mod image_ops;
 pub mod list;
 pub mod ops;
+pub mod paste;
 pub mod paths;
 pub mod recycle;
 pub mod search;

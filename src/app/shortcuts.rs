@@ -16,6 +16,7 @@ pub enum Act {
     Search,
     NewTab,
     CloseTab,
+    ReopenTab,
     Refresh,
     DualPane,
     Preview,
@@ -28,6 +29,7 @@ pub enum Act {
     Copy,
     Cut,
     Paste,
+    Duplicate,
     CopyPath,
     Rename,
     Delete,
@@ -37,12 +39,13 @@ pub enum Act {
 }
 
 /// Every rebindable action, in the order shown in Settings.
-pub const ALL: [Act; 23] = [
+pub const ALL: [Act; 25] = [
     Act::Palette,
     Act::AddressBar,
     Act::Search,
     Act::NewTab,
     Act::CloseTab,
+    Act::ReopenTab,
     Act::Refresh,
     Act::DualPane,
     Act::Preview,
@@ -55,6 +58,7 @@ pub const ALL: [Act; 23] = [
     Act::Copy,
     Act::Cut,
     Act::Paste,
+    Act::Duplicate,
     Act::CopyPath,
     Act::Rename,
     Act::Delete,
@@ -72,6 +76,7 @@ impl Act {
             Act::Search => "search",
             Act::NewTab => "new_tab",
             Act::CloseTab => "close_tab",
+            Act::ReopenTab => "reopen_tab",
             Act::Refresh => "refresh",
             Act::DualPane => "dual_pane",
             Act::Preview => "preview",
@@ -84,6 +89,7 @@ impl Act {
             Act::Copy => "copy",
             Act::Cut => "cut",
             Act::Paste => "paste",
+            Act::Duplicate => "duplicate",
             Act::CopyPath => "copy_path",
             Act::Rename => "rename",
             Act::Delete => "delete",
@@ -100,6 +106,7 @@ impl Act {
             Act::Search => "Search",
             Act::NewTab => "New tab",
             Act::CloseTab => "Close tab",
+            Act::ReopenTab => "Reopen closed tab",
             Act::Refresh => "Refresh",
             Act::DualPane => "Dual pane",
             Act::Preview => "Inspector panel",
@@ -112,6 +119,7 @@ impl Act {
             Act::Copy => "Copy",
             Act::Cut => "Cut",
             Act::Paste => "Paste",
+            Act::Duplicate => "Duplicate",
             Act::CopyPath => "Copy as path",
             Act::Rename => "Rename",
             Act::Delete => "Delete (Recycle Bin)",
@@ -130,6 +138,10 @@ impl Act {
             Act::Search => c(Key::F),
             Act::NewTab => c(Key::T),
             Act::CloseTab => c(Key::W),
+            Act::ReopenTab => Binding {
+                shift: true,
+                ..c(Key::T)
+            },
             Act::Refresh => Binding::plain(Key::F5),
             Act::DualPane => Binding::plain(Key::F3),
             Act::Preview => Binding {
@@ -157,6 +169,7 @@ impl Act {
             Act::Copy => c(Key::C),
             Act::Cut => c(Key::X),
             Act::Paste => c(Key::V),
+            Act::Duplicate => c(Key::D),
             Act::CopyPath => Binding {
                 shift: true,
                 ..c(Key::C)
@@ -181,6 +194,7 @@ impl Act {
                 | Act::Search
                 | Act::NewTab
                 | Act::CloseTab
+                | Act::ReopenTab
                 | Act::Refresh
                 | Act::DualPane
                 | Act::Preview
@@ -339,6 +353,7 @@ impl App {
                 let i = self.active;
                 self.close_tab(i);
             }
+            Act::ReopenTab => self.reopen_tab(),
             Act::Refresh => self.refresh(),
             Act::DualPane => self.toggle_dual(),
             Act::Preview => self.toggle_preview(),
@@ -351,6 +366,7 @@ impl App {
             Act::Copy => self.run_cmd(ctx, Cmd::Copy),
             Act::Cut => self.run_cmd(ctx, Cmd::Cut),
             Act::Paste => self.run_cmd(ctx, Cmd::Paste),
+            Act::Duplicate => self.run_cmd(ctx, Cmd::Duplicate),
             Act::CopyPath => self.run_cmd(ctx, Cmd::CopyPath),
             Act::Rename => self.run_cmd(ctx, Cmd::Rename),
             Act::Delete => self.run_cmd(ctx, Cmd::Trash),

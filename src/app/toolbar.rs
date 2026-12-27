@@ -17,6 +17,8 @@ enum TabMenu {
     Duplicate,
     Close,
     CloseOthers,
+    Reopen,
+    NewWindow,
 }
 
 /// The icon of an open place, in its tab and in the address bar.
@@ -43,6 +45,40 @@ fn place_icon(p: &egui::Painter, r: Rect, loc: &Location, pal: &theme::Pal) {
     design::now().place_icon(p, r, place, pal);
 }
 
+/// The tab under the pointer while it is being pulled out of the window.
+fn tab_ghost(ctx: &egui::Context, at: egui::Pos2, title: &str, loc: &Location, pal: &theme::Pal) {
+    let p = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("tab-ghost"),
+    ));
+    let r = Rect::from_min_size(at + vec2(-24.0, -16.0), vec2(210.0, 54.0));
+    let round = CornerRadius::same(theme::radius().min(10));
+    p.rect(
+        r,
+        round,
+        pal.chrome,
+        egui::Stroke::new(1.0, pal.accent),
+        egui::StrokeKind::Inside,
+    );
+    let icon = Rect::from_min_size(r.min + vec2(10.0, 9.0), vec2(16.0, 16.0));
+    place_icon(&p, icon, loc, pal);
+    let line = |y: f32| {
+        Rect::from_min_max(
+            egui::pos2(r.left() + 34.0, r.top() + y),
+            egui::pos2(r.right() - 10.0, r.top() + y + 22.0),
+        )
+    };
+    super::view::paint_text(&p, line(6.0), title, theme::semibold(13.0), pal.text, false);
+    super::view::paint_text(
+        &p,
+        line(26.0),
+        "Let go to open a new window",
+        egui::FontId::proportional(11.5),
+        pal.text3,
+        false,
+    );
+}
+
 impl App {
     pub(super) fn tab_bar(&mut self, ui: &mut Ui) {
         let pal = theme::pal(ui);
@@ -50,6 +86,7 @@ impl App {
         let mut activate = None;
         let mut menu: Option<(usize, TabMenu)> = None;
         let n = self.tabs.len();
+        let can_reopen = !self.closed.is_empty();
         let n_pinned = self.tabs.iter().filter(|t| t.pinned).count();
         // Leave room for +, the workspace button and the update pill.
         let pill = if matches!(
@@ -69,6 +106,7 @@ impl App {
         let mut sel_rect: Option<Rect> = None;
         let mut rects: Vec<Rect> = Vec::with_capacity(n);
         let mut dragging: Option<usize> = None;
+        let mut dropped: Option<usize> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if super::custom_frame() {
@@ -93,6 +131,9 @@ impl App {
                 rects.push(rect);
                 if resp.dragged() && n > 1 {
                     dragging = Some(i);
+                }
+                if resp.drag_stopped() && n > 1 {
+                    dropped = Some(i);
                 }
                 let painter = ui.painter_at(rect);
                 let hovered = resp.contains_pointer(); // also on its ×
@@ -218,6 +259,7 @@ impl App {
                     close = Some(i);
                 }
                 let pinned = t.pinned;
+                let folder = t.pane().path().is_some();
                 resp.on_hover_text(&title).context_menu(|ui| {
                     ui.set_min_width(210.0);
                     ui.set_max_width(210.0);
@@ -228,6 +270,16 @@ impl App {
                     }
                     if menu_row(ui, None, "Duplicate tab", "", true) {
                         menu = Some((i, TabMenu::Duplicate));
+                        ui.close();
+                    }
+                    if menu_row(
+                        ui,
+                        None,
+                        "Move to new window",
+                        "",
+                        !pinned && n > 1 && folder,
+                    ) {
+                        menu = Some((i, TabMenu::NewWindow));
                         ui.close();
                     }
                     ui.separator();
@@ -243,6 +295,10 @@ impl App {
                     }
                     if menu_row(ui, None, "Close other tabs", "", n > 1) {
                         menu = Some((i, TabMenu::CloseOthers));
+                        ui.close();
+                    }
+                    if menu_row(ui, None, "Reopen closed tab", "Ctrl+Shift+T", can_reopen) {
+                        menu = Some((i, TabMenu::Reopen));
                         ui.close();
                     }
                 });
@@ -302,7 +358,24 @@ impl App {
         }
         // Drag to reorder: swap with the neighbour the pointer moved over,
         // staying within the pinned or the unpinned group.
-        if let (Some(i), Some(x)) = (dragging, ui.ctx().pointer_latest_pos().map(|p| p.x)) {
+        // Pulled away from the row: it becomes a window of its own.
+        let at = ui.ctx().pointer_latest_pos();
+        let away = |i: usize, p: egui::Pos2| {
+            let tab = &self.tabs[i];
+            let whole = ui.ctx().content_rect();
+            !tab.pinned
+                && tab.pane().path().is_some()
+                && ((p.y - rects[i].center().y).abs() > 60.0
+                    || p.x < whole.left() - 20.0
+                    || p.x > whole.right() + 20.0)
+        };
+        let torn = dropped.zip(at).filter(|&(i, p)| away(i, p));
+        let pulling = dragging.zip(at).filter(|&(i, p)| away(i, p));
+        if let Some((i, p)) = pulling {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            let title = self.tabs[i].pane().loc.title();
+            tab_ghost(ui.ctx(), p, &title, &self.tabs[i].pane().loc, &pal);
+        } else if let (Some(i), Some(x)) = (dragging, at.map(|p| p.x)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             let pinned = self.tabs[i].pinned;
             let j = if i + 1 < n && x > rects[i + 1].center().x {
@@ -323,11 +396,27 @@ impl App {
                 }
             }
         }
+        if let Some((i, p)) = torn {
+            let origin = ui.ctx().input(|i| i.viewport().inner_rect).map(|r| r.min);
+            self.tear_off(i, origin.map(|o| o + p.to_vec2() - vec2(120.0, 20.0)));
+            return;
+        }
         if let Some(i) = close {
             self.close_tab(i);
         }
         if let Some((i, m)) = menu {
             self.tab_menu(i, m);
+        }
+    }
+
+    /// Move a tab into a window of its own.
+    fn tear_off(&mut self, i: usize, at: Option<egui::Pos2>) {
+        let Some(p) = self.tabs.get(i).and_then(|t| t.pane().path()) else {
+            return;
+        };
+        let p = p.to_path_buf();
+        if self.tabs.len() > 1 && self.spawn_window(Some(p), at) {
+            self.close_tab(i);
         }
     }
 
@@ -355,15 +444,21 @@ impl App {
                 self.close_tab(i);
                 return;
             }
+            TabMenu::Reopen => {
+                self.reopen_tab();
+                return;
+            }
+            TabMenu::NewWindow => {
+                self.tear_off(i, None);
+                return;
+            }
             TabMenu::CloseOthers => {
                 let tabs = std::mem::take(&mut self.tabs);
-                for mut t in tabs {
+                for (at, t) in tabs.into_iter().enumerate() {
                     if t.uid == uid || t.pinned {
                         self.tabs.push(t);
                     } else {
-                        for p in &mut t.panes {
-                            p.release();
-                        }
+                        self.retire_tab(t, at);
                     }
                 }
             }

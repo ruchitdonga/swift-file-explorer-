@@ -158,6 +158,10 @@ impl App {
                 self.run_cmd(&ctx2, super::ops_ui::Cmd::NewWindow);
                 return;
             }
+            Key::T if ctrl && m.shift => {
+                self.reopen_tab();
+                return;
+            }
             Key::T if ctrl => {
                 self.new_tab_here();
                 return;

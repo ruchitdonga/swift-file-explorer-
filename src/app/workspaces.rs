@@ -56,13 +56,11 @@ impl App {
             return;
         };
         let tabs = std::mem::take(&mut self.tabs);
-        for mut t in tabs {
+        for (at, t) in tabs.into_iter().enumerate() {
             if t.pinned {
                 self.tabs.push(t);
             } else {
-                for p in &mut t.panes {
-                    p.release();
-                }
+                self.retire_tab(t, at);
             }
         }
         let first = self.tabs.len();

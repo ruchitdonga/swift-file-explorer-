@@ -166,6 +166,27 @@ impl App {
             }
         }
         ui.separator();
+        ui.label(egui::RichText::new("Then by").small().weak())
+            .on_hover_text("Orders items the first sort calls equal. Shift+click on a column header does the same.");
+        for (k, label) in [
+            (None, "(None)"),
+            (Some(SortKey::Name), "Name"),
+            (Some(SortKey::Modified), "Date modified"),
+            (Some(SortKey::Type), "Type"),
+            (Some(SortKey::Size), "Size"),
+        ] {
+            if k == Some(sort.key) {
+                continue;
+            }
+            let on = sort.then == k;
+            if ui.radio(on, label).clicked() {
+                self.actions.push(match k {
+                    Some(k) => super::Action::SortThen(k),
+                    None => super::Action::NoSortThen,
+                });
+            }
+        }
+        ui.separator();
         let mut asc = sort.ascending;
         if ui.radio_value(&mut asc, true, "Ascending").clicked()
             | ui.radio_value(&mut asc, false, "Descending").clicked()
@@ -497,6 +518,16 @@ impl App {
                 "Drag from anywhere on a row",
                 Some(
                     "Off, like File Explorer: drag by the icon or name (or anywhere on a selected item); dragging from blank space draws a selection box.",
+                ),
+            );
+            rule(ui);
+            switch_row(
+                ui,
+                &mut dirty,
+                &mut s.paste_as_file,
+                "Paste copied pictures and text as files",
+                Some(
+                    "Ctrl+V in a folder saves a copied picture as PNG and copied text as a text file.",
                 ),
             );
         });

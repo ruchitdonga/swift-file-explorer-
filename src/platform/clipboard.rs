@@ -15,8 +15,19 @@ enum Cmd {
     SetText(String),
     GetFiles(Sender<Result<(Vec<PathBuf>, bool), String>>),
     GetText(Sender<Option<String>>),
+    GetLoose(Sender<Option<Loose>>),
     /// Empty the clipboard if it still holds these files.
     Forget(Vec<PathBuf>),
+}
+
+/// Something copied that isn't a file, ready to be saved as one.
+pub enum Loose {
+    Text(String),
+    Image {
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
 }
 
 #[derive(Clone)]
@@ -45,6 +56,9 @@ impl Clip {
                                 let _ = r.send(Err("The clipboard is not available".into()));
                             }
                             Cmd::GetText(r) => {
+                                let _ = r.send(None);
+                            }
+                            Cmd::GetLoose(r) => {
                                 let _ = r.send(None);
                             }
                             _ => on_error("The clipboard is not available".into()),
@@ -83,6 +97,19 @@ impl Clip {
                         Cmd::GetText(r) => {
                             let _ = r.send(c.get_text().ok());
                         }
+                        Cmd::GetLoose(r) => {
+                            // Text first: a copied table comes with a
+                            // picture of itself.
+                            let text = c.get_text().ok().filter(|t| !t.trim().is_empty());
+                            let _ = r.send(text.map(Loose::Text).or_else(|| {
+                                let i = c.get_image().ok()?;
+                                Some(Loose::Image {
+                                    width: u32::try_from(i.width).ok()?,
+                                    height: u32::try_from(i.height).ok()?,
+                                    rgba: i.bytes.into_owned(),
+                                })
+                            }));
+                        }
                         Cmd::Forget(files) => {
                             if c.get().file_list().is_ok_and(|f| f == files) {
                                 let _ = c.clear();
@@ -115,6 +142,13 @@ impl Clip {
         let _ = self.tx.send(Cmd::GetFiles(tx));
         rx.recv_timeout(Duration::from_secs(5))
             .unwrap_or_else(|_| Err("The clipboard did not answer".into()))
+    }
+
+    /// Copied text or picture. Blocking: call from a worker thread.
+    pub fn get_loose(&self) -> Option<Loose> {
+        let (tx, rx) = bounded(1);
+        let _ = self.tx.send(Cmd::GetLoose(tx));
+        rx.recv_timeout(Duration::from_secs(10)).ok().flatten()
     }
 
     /// Short wait (text fields' Ctrl+V); gives up after 250 ms.

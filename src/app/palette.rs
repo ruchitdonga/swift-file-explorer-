@@ -33,6 +33,7 @@ enum Do {
     Design(usize),
     Tab(usize),
     NewTab,
+    ReopenTab,
     Settings,
     CheckUpdates,
     Workspace(usize),
@@ -212,6 +213,18 @@ impl App {
             ),
             e("New tab", "Ctrl+T", Glyph::Plus, Do::NewTab),
             e(
+                "Reopen closed tab",
+                "Ctrl+Shift+T",
+                Glyph::Back,
+                Do::ReopenTab,
+            ),
+            e(
+                "Duplicate",
+                "Ctrl+D copy",
+                Glyph::Copy,
+                Do::Cmd(Cmd::Duplicate),
+            ),
+            e(
                 "Compare folders (dual pane)",
                 "",
                 Glyph::Dual,
@@ -332,6 +345,7 @@ impl App {
                 Cmd::Copy
                 | Cmd::Cut
                 | Cmd::CopyPath
+                | Cmd::Duplicate
                 | Cmd::Rename
                 | Cmd::Trash
                 | Cmd::Compress
@@ -385,6 +399,7 @@ impl App {
                 }
             }
             Do::NewTab => self.new_tab_here(),
+            Do::ReopenTab => self.reopen_tab(),
             Do::Settings => self.settings_ui.open = true,
             Do::CheckUpdates => self.check_for_updates(true),
             Do::CleanMemory => self.clean_memory(),

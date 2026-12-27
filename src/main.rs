@@ -252,6 +252,14 @@ fn run_ui(
     // title bar; SWIFT_CUSTOM_FRAME=1 tries it elsewhere).
     let custom_frame = pick.is_none()
         && (cfg!(windows) || std::env::var("SWIFT_CUSTOM_FRAME").is_ok_and(|v| v == "1"));
+    // A tab pulled out of another window: open where it was let go.
+    let at = std::env::args().find_map(|a| {
+        let (x, y) = a.strip_prefix("--at=")?.split_once(',')?;
+        Some([x.parse::<f32>().ok()?, y.parse::<f32>().ok()?])
+    });
+    if let Some(at) = at.filter(|p| p.iter().all(|v| v.is_finite())) {
+        viewport = viewport.with_position(at);
+    }
     if custom_frame {
         viewport = viewport.with_decorations(false);
         app::set_custom_frame(true);

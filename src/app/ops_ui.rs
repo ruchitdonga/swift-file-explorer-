@@ -105,6 +105,8 @@ pub enum Cmd {
     Copy,
     Paste,
     PasteInto,
+    /// A copy beside each selected item.
+    Duplicate,
     CopyPath,
     Rename,
     Trash,
@@ -516,6 +518,7 @@ impl App {
             Key::C if ctrl => Cmd::Copy,
             Key::X if ctrl => Cmd::Cut,
             Key::V if ctrl => Cmd::Paste,
+            Key::D if ctrl && !m.shift => Cmd::Duplicate,
             Key::Insert if ctrl => Cmd::Copy,
             Key::Insert if m.shift => Cmd::Paste,
             Key::Z if ctrl && m.shift => Cmd::Redo,
@@ -607,6 +610,7 @@ impl App {
                 let title = format!("Pasting into {}", file_name(&dest));
                 // Onto a cloud drive: the fast direct upload, like dropping.
                 let upload = self.upload_route(&dest);
+                let as_file = self.settings.paste_as_file;
                 self.spawn_op(
                     title,
                     JMode::Record,
@@ -625,6 +629,14 @@ impl App {
                             }
                             r
                         }
+                        // No files: a copied picture or text becomes one.
+                        Err(e) if as_file => match clip.get_loose() {
+                            Some(l) => crate::fs::paste::save(l, &dest),
+                            None => OpResult {
+                                errors: vec![e],
+                                ..Default::default()
+                            },
+                        },
                         Err(e) => OpResult {
                             errors: vec![e],
                             ..Default::default()
@@ -714,20 +726,15 @@ impl App {
                     .find(|p| p.is_dir())
                     .cloned()
                     .or_else(|| self.pane().path().map(Path::to_path_buf));
-                let mut c = match std::env::current_exe() {
-                    Ok(exe) => std::process::Command::new(exe),
-                    Err(e) => {
-                        self.toast(ToastKind::Error, format!("Could not open a window: {e}"));
-                        return;
-                    }
-                };
-                if let Some(t) = target {
-                    c.arg(t);
-                }
-                if let Err(e) = c.spawn() {
-                    self.toast(ToastKind::Error, format!("Could not open a window: {e}"));
-                }
+                self.spawn_window(target, None);
             }
+            Cmd::Duplicate if !sel.is_empty() => {
+                let title = format!("Duplicating {}", plural(sel.len()));
+                self.spawn_op(title, JMode::Record, After::Select, move |p, c, ask| {
+                    ops::run_duplicate(&sel, p, c, ask, &OsTrash)
+                });
+            }
+            Cmd::Duplicate => {}
             Cmd::CreateShortcut => {
                 let mut made = 0;
                 for p in &sel {
@@ -1978,6 +1985,7 @@ impl App {
                         if single_dir {
                             item(ui, "Paste into folder", "", Cmd::PasteInto, true);
                         }
+                        item(ui, "Duplicate", "Ctrl+D", Cmd::Duplicate, true);
                         item(ui, "Copy as path", "Ctrl+Shift+C", Cmd::CopyPath, true);
                         if single_archive {
                             item(ui, "Open as folder", "", Cmd::BrowseArchive, true);

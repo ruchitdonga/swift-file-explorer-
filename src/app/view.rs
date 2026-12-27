@@ -302,7 +302,8 @@ fn header(
             right,
         );
         if let Some(k) = sort_key_for(col) {
-            if pane.sort.key == k {
+            if pane.sort.uses(k) {
+                let first = pane.sort.key == k;
                 // A small chevron right beside the column's name.
                 let tw = p
                     .layout_no_wrap(
@@ -320,16 +321,25 @@ fn header(
                 super::icons::glyph(
                     &p,
                     Rect::from_center_size(pos2(x, rect.center().y), vec2(10.0, 10.0)),
-                    if pane.sort.ascending {
+                    if if first {
+                        pane.sort.ascending
+                    } else {
+                        pane.sort.then_ascending
+                    } {
                         super::icons::Glyph::ChevronUp
                     } else {
                         super::icons::Glyph::ChevronDown
                     },
-                    pal.accent,
+                    if first { pal.accent } else { pal.text3 },
                 );
             }
             if cresp.clicked() {
-                actions.push(Action::SortBy(k));
+                // Shift+click: the second sort.
+                actions.push(if ui.input(|i| i.modifiers.shift) {
+                    Action::SortThen(k)
+                } else {
+                    Action::SortBy(k)
+                });
             }
         }
         if header_hovered {

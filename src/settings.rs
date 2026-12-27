@@ -310,6 +310,8 @@ pub struct Settings {
     /// Drag unselected files from anywhere on their row. Off (default) is
     /// Explorer's way: blank space on a row starts a selection box.
     pub drag_whole_row: bool,
+    /// Pasting a copied picture or text into a folder saves it as a file.
+    pub paste_as_file: bool,
     /// Off (default): one view, sort and grouping for every folder.
     /// On: each folder remembers its own, like Explorer's per-folder views.
     pub per_folder_view: bool,
@@ -427,6 +429,7 @@ impl Default for Settings {
             dual_at_start: false,
             sync_nav: false,
             drag_whole_row: false,
+            paste_as_file: true,
             per_folder_view: false,
             default_sort: SortSpec::default(),
             default_group: GroupBy::None,
@@ -529,10 +532,7 @@ impl Settings {
             Some(v) => (v.view, v.sort, v.group),
             None if is_downloads => (
                 ViewMode::Details,
-                SortSpec {
-                    key: SortKey::Modified,
-                    ascending: false,
-                },
+                SortSpec::by(SortKey::Modified, false),
                 GroupBy::Modified,
             ),
             None => (self.default_view, self.default_sort, self.default_group),

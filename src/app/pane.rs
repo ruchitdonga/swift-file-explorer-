@@ -533,10 +533,7 @@ impl Pane {
             let mut q = Query::new("");
             q.kind = search::KindFilter::Image;
             self.start_search(q, root, false, out);
-            self.sort = SortSpec {
-                key: SortKey::Modified,
-                ascending: false,
-            };
+            self.sort = SortSpec::by(SortKey::Modified, false);
             return;
         }
         if self.loc == Location::RecycleBin {
@@ -870,7 +867,7 @@ impl Pane {
     /// Sort the listing with the current spec (inline when small).
     pub fn resort(&mut self, out: &Outbox<Msg>) {
         let n = self.list.len();
-        if n <= INLINE_SORT_MAX && self.sort.key != SortKey::Created {
+        if n <= INLINE_SORT_MAX && !self.sort.uses(SortKey::Created) {
             let cx = SortCtx {
                 dirs: &self.list.dirs,
                 scores: self.list.scores.as_deref().map(|v| v.as_slice()),
@@ -1114,10 +1111,7 @@ impl Pane {
         self.loading = false;
         self.rows_dirty = true;
         if query.fuzzy {
-            self.sort = SortSpec {
-                key: SortKey::Relevance,
-                ascending: true,
-            };
+            self.sort = SortSpec::by(SortKey::Relevance, true);
         } else if self.sort.key == SortKey::Relevance {
             self.sort = SortSpec::default();
         }

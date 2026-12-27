@@ -225,14 +225,62 @@ impl GroupBy {
 pub struct SortSpec {
     pub key: SortKey,
     pub ascending: bool,
+    /// Sorts items the first key calls equal (Shift+click on a header).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<SortKey>,
+    #[serde(default)]
+    pub then_ascending: bool,
+}
+
+impl SortSpec {
+    pub fn by(key: SortKey, ascending: bool) -> Self {
+        Self {
+            key,
+            ascending,
+            then: None,
+            then_ascending: false,
+        }
+    }
+
+    /// The direction a column starts with: newest and biggest first.
+    fn starts_ascending(key: SortKey) -> bool {
+        !matches!(key, SortKey::Modified | SortKey::Size | SortKey::Created)
+    }
+
+    /// Clicked a column: sort by it, or turn it round.
+    pub fn click(&mut self, key: SortKey) {
+        if self.key == key {
+            self.ascending = !self.ascending;
+        } else {
+            *self = Self::by(key, Self::starts_ascending(key));
+        }
+    }
+
+    /// Shift+clicked a column: sort by it second, turn it round, or (the
+    /// third time) stop sorting by it.
+    pub fn click_then(&mut self, key: SortKey) {
+        let first = Self::starts_ascending(key);
+        if self.key == key {
+            self.ascending = !self.ascending;
+        } else if self.then != Some(key) {
+            self.then = Some(key);
+            self.then_ascending = first;
+        } else if self.then_ascending == first {
+            self.then_ascending = !first;
+        } else {
+            self.then = None;
+            self.then_ascending = false;
+        }
+    }
+
+    pub fn uses(&self, key: SortKey) -> bool {
+        self.key == key || self.then == Some(key)
+    }
 }
 
 impl Default for SortSpec {
     fn default() -> Self {
-        Self {
-            key: SortKey::Name,
-            ascending: true,
-        }
+        Self::by(SortKey::Name, true)
     }
 }
 
@@ -246,7 +294,7 @@ pub struct SortCtx<'a> {
 /// For `Created` this stats every file, so call it on a worker thread.
 pub fn sort_order(entries: &[Entry], spec: SortSpec, cx: &SortCtx) -> Vec<u32> {
     let mut order: Vec<u32> = (0..entries.len() as u32).collect();
-    let created: Option<Vec<i64>> = (spec.key == SortKey::Created).then(|| {
+    let created: Option<Vec<i64>> = spec.uses(SortKey::Created).then(|| {
         entries
             .iter()
             .map(|e| {
@@ -260,7 +308,7 @@ pub fn sort_order(entries: &[Entry], spec: SortSpec, cx: &SortCtx) -> Vec<u32> {
             })
             .collect()
     });
-    let type_names: Option<Vec<String>> = (spec.key == SortKey::Type).then(|| {
+    let type_names: Option<Vec<String>> = spec.uses(SortKey::Type).then(|| {
         entries
             .iter()
             .map(|e| type_name(&e.name, e.is_dir()))
@@ -276,30 +324,37 @@ pub fn sort_order(entries: &[Entry], spec: SortSpec, cx: &SortCtx) -> Vec<u32> {
                 return d;
             }
         }
-        let o = match spec.key {
-            SortKey::Name => natural_cmp(&ea.name, &eb.name),
-            SortKey::Size => ea.size.cmp(&eb.size),
-            SortKey::Modified => ea.mtime.cmp(&eb.mtime),
-            SortKey::Created => {
-                let c = created.as_deref().unwrap_or(&[]);
-                c.get(*a as usize).cmp(&c.get(*b as usize))
-            }
-            SortKey::Type => {
-                let t = type_names.as_deref().unwrap_or(&[]);
-                match (t.get(*a as usize), t.get(*b as usize)) {
-                    (Some(x), Some(y)) => x.cmp(y),
-                    _ => Ordering::Equal,
+        let by = |key: SortKey, ascending: bool| -> Ordering {
+            let o = match key {
+                SortKey::Name => natural_cmp(&ea.name, &eb.name),
+                SortKey::Size => ea.size.cmp(&eb.size),
+                SortKey::Modified => ea.mtime.cmp(&eb.mtime),
+                SortKey::Created => {
+                    let c = created.as_deref().unwrap_or(&[]);
+                    c.get(*a as usize).cmp(&c.get(*b as usize))
                 }
-            }
-            SortKey::Path => natural_cmp(&cx.dirs[ea.dir as usize], &cx.dirs[eb.dir as usize]),
-            SortKey::Relevance => {
-                let s = cx.scores.unwrap_or(&[]);
-                // Higher score is better: "ascending" shows best first.
-                s.get(*b as usize).cmp(&s.get(*a as usize))
-            }
+                SortKey::Type => {
+                    let t = type_names.as_deref().unwrap_or(&[]);
+                    match (t.get(*a as usize), t.get(*b as usize)) {
+                        (Some(x), Some(y)) => x.cmp(y),
+                        _ => Ordering::Equal,
+                    }
+                }
+                SortKey::Path => natural_cmp(&cx.dirs[ea.dir as usize], &cx.dirs[eb.dir as usize]),
+                SortKey::Relevance => {
+                    let s = cx.scores.unwrap_or(&[]);
+                    // Higher score is better: "ascending" shows best first.
+                    s.get(*b as usize).cmp(&s.get(*a as usize))
+                }
+            };
+            if ascending { o } else { o.reverse() }
         };
-        let o = if spec.ascending { o } else { o.reverse() };
-        o.then_with(|| natural_cmp(&ea.name, &eb.name))
+        by(spec.key, spec.ascending)
+            .then_with(|| match spec.then {
+                Some(k) => by(k, spec.then_ascending),
+                None => Ordering::Equal,
+            })
+            .then_with(|| natural_cmp(&ea.name, &eb.name))
     };
     par_sort(&mut order, &cmp);
     order
@@ -673,14 +728,7 @@ mod tests {
             names(&v, &o),
             ["alpha", "Zeta", "a2.txt", "a10.txt", "b.txt"]
         );
-        let o = sort_order(
-            &v,
-            SortSpec {
-                key: SortKey::Name,
-                ascending: false,
-            },
-            &cx(),
-        );
+        let o = sort_order(&v, SortSpec::by(SortKey::Name, false), &cx());
         assert_eq!(
             names(&v, &o),
             ["Zeta", "alpha", "b.txt", "a10.txt", "a2.txt"]
@@ -695,18 +743,12 @@ mod tests {
             e("mid", false, 20, 2),
             e("dir", true, 0, 0),
         ];
-        let spec = SortSpec {
-            key: SortKey::Size,
-            ascending: false,
-        };
+        let spec = SortSpec::by(SortKey::Size, false);
         assert_eq!(
             names(&v, &sort_order(&v, spec, &cx())),
             ["dir", "big", "mid", "small"]
         );
-        let spec = SortSpec {
-            key: SortKey::Modified,
-            ascending: true,
-        };
+        let spec = SortSpec::by(SortKey::Modified, true);
         assert_eq!(
             names(&v, &sort_order(&v, spec, &cx())),
             ["dir", "small", "mid", "big"]
@@ -720,10 +762,7 @@ mod tests {
             e("a.txt", false, 1, 0),
             e("m.png", false, 1, 0),
         ];
-        let spec = SortSpec {
-            key: SortKey::Type,
-            ascending: true,
-        };
+        let spec = SortSpec::by(SortKey::Type, true);
         assert_eq!(
             names(&v, &sort_order(&v, spec, &cx())),
             ["m.png", "z.png", "a.txt"]
@@ -733,14 +772,38 @@ mod tests {
             dirs: &[],
             scores: Some(&scores),
         };
-        let spec = SortSpec {
-            key: SortKey::Relevance,
-            ascending: true,
-        };
+        let spec = SortSpec::by(SortKey::Relevance, true);
         assert_eq!(
             names(&v, &sort_order(&v, spec, &c)),
             ["a.txt", "z.png", "m.png"]
         );
+    }
+
+    #[test]
+    fn sort_by_two_columns() {
+        let v = vec![
+            e("b.png", false, 10, 5),
+            e("a.png", false, 30, 5),
+            e("c.txt", false, 20, 9),
+            e("d.png", false, 20, 1),
+        ];
+        let mut spec = SortSpec::by(SortKey::Type, true);
+        spec.click_then(SortKey::Size);
+        assert_eq!(
+            names(&v, &sort_order(&v, spec, &cx())),
+            ["a.png", "d.png", "b.png", "c.txt"]
+        );
+        spec.click_then(SortKey::Size);
+        assert_eq!(
+            names(&v, &sort_order(&v, spec, &cx())),
+            ["b.png", "d.png", "a.png", "c.txt"]
+        );
+        // The third click ends it; a plain click starts afresh.
+        spec.click_then(SortKey::Size);
+        assert_eq!(spec, SortSpec::by(SortKey::Type, true));
+        spec.click_then(SortKey::Name);
+        spec.click(SortKey::Modified);
+        assert_eq!(spec, SortSpec::by(SortKey::Modified, false));
     }
 
     #[test]

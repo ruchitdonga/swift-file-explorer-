@@ -150,6 +150,9 @@ pub enum Msg {
 /// Things views ask the app to do after drawing.
 pub enum Action {
     SortBy(crate::model::SortKey),
+    /// Sort by this second (Shift+click), or no longer by a second one.
+    SortThen(crate::model::SortKey),
+    NoSortThen,
     /// Show a folder in the other pane (turns dual pane on if needed).
     OpenOther(Location),
     OpenEntry {
@@ -234,6 +237,13 @@ pub struct Options {
     pub pick: Option<crate::picker::PickRequest>,
 }
 
+/// A closed tab: where it was in the row, and what its panes showed.
+struct ClosedTab {
+    at: usize,
+    focus: usize,
+    panes: Vec<Location>,
+}
+
 pub struct App {
     ctx: egui::Context,
     settings: Settings,
@@ -245,6 +255,8 @@ pub struct App {
     rx: Receiver<Msg>,
     tabs: Vec<Tab>,
     active: usize,
+    /// Tabs closed in this window, for "Reopen closed tab".
+    closed: Vec<ClosedTab>,
     next_pane_id: u64,
     drives: Vec<DriveInfo>,
     user: UserFolders,
@@ -325,6 +337,7 @@ impl App {
             rx,
             tabs: Vec::new(),
             active: 0,
+            closed: Vec::new(),
             next_pane_id: 1,
             drives: Vec::new(),
             user: UserFolders::default(),
@@ -451,13 +464,68 @@ impl App {
         if self.tabs.len() <= 1 || i >= self.tabs.len() || self.tabs[i].pinned {
             return;
         }
-        let mut t = self.tabs.remove(i);
-        for p in &mut t.panes {
-            p.release();
-        }
+        let t = self.tabs.remove(i);
+        self.retire_tab(t, i);
         if self.active >= self.tabs.len() || self.active > i {
             self.active = self.active.saturating_sub(1);
         }
+    }
+
+    /// A tab leaves the row: remember it, then free what it holds.
+    fn retire_tab(&mut self, mut t: Tab, at: usize) {
+        const KEEP: usize = 25;
+        self.closed.push(ClosedTab {
+            at,
+            focus: t.focus,
+            panes: t.panes.iter().map(|p| p.loc.clone()).collect(),
+        });
+        if self.closed.len() > KEEP {
+            self.closed.remove(0);
+        }
+        for p in &mut t.panes {
+            p.release();
+        }
+    }
+
+    /// Ctrl+Shift+T: the tab closed last comes back where it was.
+    fn reopen_tab(&mut self) {
+        let Some(c) = self.closed.pop() else {
+            self.toast(ToastKind::Info, "No closed tab to reopen");
+            return;
+        };
+        let mut locs = c.panes.into_iter();
+        let Some(first) = locs.next() else { return };
+        self.open_tab(first, true);
+        for l in locs {
+            let p = self.new_pane(l);
+            self.tabs[self.active].panes.push(p);
+        }
+        if let Some(mut t) = self.tabs.pop() {
+            t.focus = c.focus.min(t.panes.len() - 1);
+            let pinned = self.tabs.iter().filter(|t| t.pinned).count();
+            let at = c.at.clamp(pinned, self.tabs.len());
+            self.tabs.insert(at, t);
+            self.active = at;
+        }
+        self.pathbar.editing = false;
+    }
+
+    /// Another Swift window showing `target` (at this place on the screen).
+    fn spawn_window(&mut self, target: Option<PathBuf>, at: Option<egui::Pos2>) -> bool {
+        let started = std::env::current_exe().and_then(|exe| {
+            let mut c = std::process::Command::new(exe);
+            if let Some(p) = at {
+                c.arg(format!("--at={},{}", p.x.round(), p.y.round()));
+            }
+            if let Some(t) = target {
+                c.arg(t);
+            }
+            c.spawn()
+        });
+        if let Err(e) = &started {
+            self.toast(ToastKind::Error, format!("Could not open a window: {e}"));
+        }
+        started.is_ok()
     }
 
     fn tab(&self) -> &Tab {
@@ -796,17 +864,21 @@ impl App {
                 Action::SortBy(k) => {
                     let out = self.out.clone();
                     let p = self.pane_mut();
-                    if p.sort.key == k {
-                        p.sort.ascending = !p.sort.ascending;
-                    } else {
-                        p.sort.key = k;
-                        p.sort.ascending = !matches!(
-                            k,
-                            crate::model::SortKey::Modified
-                                | crate::model::SortKey::Size
-                                | crate::model::SortKey::Created
-                        );
-                    }
+                    p.sort.click(k);
+                    p.resort(&out);
+                    self.remember_view();
+                }
+                Action::SortThen(k) => {
+                    let out = self.out.clone();
+                    let p = self.pane_mut();
+                    p.sort.click_then(k);
+                    p.resort(&out);
+                    self.remember_view();
+                }
+                Action::NoSortThen => {
+                    let out = self.out.clone();
+                    let p = self.pane_mut();
+                    p.sort = crate::model::SortSpec::by(p.sort.key, p.sort.ascending);
                     p.resort(&out);
                     self.remember_view();
                 }
