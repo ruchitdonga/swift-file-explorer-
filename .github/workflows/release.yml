@@ -20,7 +20,8 @@ jobs:
           - os: windows-latest
             bin: target/release/swift.exe
             asset: swift-windows-x86_64.exe
-          - os: ubuntu-latest
+          # An old Ubuntu on purpose: the program then runs on that one and all newer ones.
+          - os: ubuntu-22.04
             bin: target/release/swift
             asset: swift-linux-x86_64
     runs-on: ${{ matrix.os }}
@@ -33,6 +34,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}
       - name: Version from the tag
         # The exe reports the version you tagged (v0.6.0 -> 0.6.0), so the
         # Update button never offers the release it is already running.
