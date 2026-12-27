@@ -287,7 +287,7 @@ pub struct Settings {
     pub density: Density,
     /// Rebound keys: action id -> "Ctrl+Shift+N" ("" = no key).
     pub shortcuts: std::collections::BTreeMap<String, String>,
-    /// Before 0.15; now in workspaces.toml (see `app::workspaces`).
+    /// Before 0.13; now in workspaces.toml (see `app::workspaces`).
     pub workspaces: Vec<Workspace>,
     pub saved_searches: Vec<SavedSearch>,
     /// Double Commander keys: F3 view … F8 delete, Tab switches panes.

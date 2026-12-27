@@ -187,7 +187,7 @@ impl Snapshot {
 }
 
 impl Spaces {
-    /// At the start. `old`: workspaces kept in the settings (before 0.15).
+    /// At the start. `old`: workspaces kept in the settings (before 0.13).
     pub fn load(old: &[crate::settings::Workspace], main: bool) -> Self {
         let book = file()
             .and_then(|p| read(&p).ok().flatten())
