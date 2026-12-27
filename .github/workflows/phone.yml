@@ -1,0 +1,66 @@
+# Builds the phone app and tries it: an emulated Android phone sends files to
+# a real Swift, with taps and screenshots. Started by hand, or by pushing to
+# the phone-checks branch.
+name: Phone checks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [phone-checks]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parts
+        run: |
+          curl -sfLo json.jar https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+          cd android && javac -cp ../json.jar -d /tmp/core src/io/github/ruchitdonga/swift/{Blake3,Wire,Search,Transfer}.java test/CoreTest.java
+          java -cp /tmp/core:../json.jar io.github.ruchitdonga.swift.CoreTest
+      - name: Build
+        run: android/build.sh swift.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: swift.apk
+      - name: The app in the log
+        run: base64 -w 3000 swift.apk | sed 's/^/APK:/'
+  phone:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 35]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
+            xvfb xdotool imagemagick libgl1-mesa-dri libxkbcommon-x11-0 >/dev/null
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: Swatinem/rust-cache@v2
+      - name: Android system
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator 'system-images;android-${{ matrix.api }};google_apis;x86_64' | tail -2
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -d pixel_5 -k 'system-images;android-${{ matrix.api }};google_apis;x86_64'
+      - name: Build
+        run: |
+          cargo build --locked &
+          android/build.sh swift.apk
+          wait %1
+      - name: Checks
+        run: bash android/test/phone.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.api }}
+          path: shots/*
