@@ -1110,7 +1110,7 @@ fn tool_fields(ui: &mut Ui, w: &mut ToolWin) {
 }
 
 /// Extract any archive Swift can read into a new folder beside it.
-fn extract_any(
+pub(super) fn extract_any(
     archive: &std::path::Path,
     p: &crate::fs::ops::Progress,
     c: &crate::jobs::Cancel,
@@ -1123,7 +1123,7 @@ fn extract_any(
         return crate::fs::archive::extract(archive, p, c);
     }
     let mut res = crate::fs::ops::OpResult::default();
-    let items = match crate::fs::archive_view::read_items(archive) {
+    let items = match crate::fs::archive_view::read_items_until(archive, c) {
         Ok(i) => i,
         Err(e) => {
             res.errors.push(e);

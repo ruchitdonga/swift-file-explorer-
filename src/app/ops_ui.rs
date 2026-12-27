@@ -471,7 +471,7 @@ impl App {
             After::Select => {
                 for t in &mut self.tabs {
                     for p in &mut t.panes {
-                        let dir = p.path().map(Path::to_path_buf);
+                        let dir = p.dir();
                         if dir.is_none() && !matches!(p.loc, Location::Tagged(_)) {
                             continue;
                         }
@@ -776,13 +776,13 @@ impl App {
             }
             Cmd::Properties => self.show_properties(),
             Cmd::Extract => {
-                for z in sel.into_iter().filter(|p| {
-                    p.file_name()
-                        .is_some_and(|n| crate::fs::archive::is_zip(&n.to_string_lossy()))
-                }) {
+                for z in sel
+                    .into_iter()
+                    .filter(|p| crate::fs::archive_view::kind_of(p).is_some() && !p.is_dir())
+                {
                     let title = format!("Extracting {}", file_name(&z));
                     self.spawn_op(title, JMode::Record, After::Select, move |p, c, _| {
-                        crate::fs::archive::extract(&z, p, c)
+                        super::dial_ui::extract_any(&z, p, c)
                     });
                 }
             }
@@ -986,7 +986,7 @@ impl App {
             .or_else(|| file.parent().map(Path::to_path_buf))
     }
 
-    /// Commands while browsing inside an archive (read-only).
+    /// Commands while browsing inside an archive. Only ZIPs can change.
     fn archive_cmd(&mut self, cmd: Cmd, file: PathBuf, inner: String) {
         let p = self.pane();
         let names: Vec<String> = p
@@ -1014,10 +1014,55 @@ impl App {
                 });
             }
             Cmd::Undo | Cmd::Redo => self.undo_redo(cmd == Cmd::Undo),
-            Cmd::Copy => {}
+            Cmd::Copy | Cmd::ExtractSelected | Cmd::Extract => {}
+            Cmd::CopyPath => {
+                let at: Vec<String> = names
+                    .iter()
+                    .map(|n| crate::fs::paths::display(&file.join(&inner).join(n)))
+                    .collect();
+                self.clip().set_text(at.join("\n"));
+            }
+            _ if self.pane().zip().is_none() => self.toast(
+                ToastKind::Info,
+                "Only ZIP files can be changed in here. Extract the files to change them.",
+            ),
+            Cmd::Paste => {
+                self.ops.cut.clear();
+                let clip = self.clip();
+                let title = format!("Adding to {}", file_name(&file));
+                self.spawn_op(
+                    title,
+                    JMode::Record,
+                    After::Select,
+                    move |p, c, _| match clip.get_files() {
+                        Ok((files, _)) => crate::fs::zip_edit::add(&file, &inner, &files, p, c),
+                        Err(e) => OpResult {
+                            errors: vec![e],
+                            ..Default::default()
+                        },
+                    },
+                );
+            }
+            Cmd::Rename if names.len() > 1 => {
+                self.toast(ToastKind::Info, "Inside a ZIP, rename one item at a time")
+            }
+            Cmd::Rename => self.begin_rename(),
+            Cmd::Trash | Cmd::DeletePermanent if !names.is_empty() => {
+                let title = format!("Deleting {} from {}", plural(names.len()), file_name(&file));
+                self.spawn_op(title, JMode::Record, After::Nothing, move |p, c, _| {
+                    crate::fs::zip_edit::remove(&file, &inner, &names, p, c, &OsTrash)
+                });
+            }
+            Cmd::Trash | Cmd::DeletePermanent => {}
+            Cmd::NewFolder | Cmd::NewFile => {
+                let after = After::Rename(self.pane().id);
+                self.spawn_op("Creating".into(), JMode::Record, after, move |p, c, _| {
+                    crate::fs::zip_edit::create(&file, &inner, cmd == Cmd::NewFolder, p, c)
+                });
+            }
             _ => self.toast(
                 ToastKind::Info,
-                "Archives open read-only here. Extract files to change them.",
+                "That doesn't work inside a ZIP. Extract the files first.",
             ),
         }
     }
@@ -1183,8 +1228,19 @@ impl App {
 
     /// Does dropping move the items (true) or copy them? Without a key
     /// held: move within a drive, copy to another one, like Explorer.
+    /// The open ZIP and the folder in it that `dest` ("a.zip/docs") means.
+    fn zip_at(&self, dest: &Path) -> Option<(PathBuf, String)> {
+        self.tabs.iter().flat_map(|t| &t.panes).find_map(|p| {
+            let (file, _) = p.zip()?;
+            let inner = dest.strip_prefix(file).ok()?;
+            let inner = inner.to_string_lossy().replace('\\', "/");
+            Some((file.to_path_buf(), inner))
+        })
+    }
+
     fn drop_moves(&self, mode: DropMode, paths: &[PathBuf], dest: &Path) -> bool {
         match mode {
+            _ if self.zip_at(dest).is_some() => false,
             DropMode::Copy => false,
             DropMode::Move => true,
             DropMode::Auto => paths.iter().take(8).all(|p| ops::same_volume(p, dest)),
@@ -1194,6 +1250,14 @@ impl App {
     /// Copy or move `paths` into `dest` (drag and drop, OS drops).
     pub(super) fn transfer(&mut self, paths: Vec<PathBuf>, dest: PathBuf, mode: DropMode) {
         if paths.is_empty() {
+            return;
+        }
+        // Always a copy: the files on the disk stay.
+        if let Some((file, inner)) = self.zip_at(&dest) {
+            let title = format!("Adding {} to {}", plural(paths.len()), file_name(&file));
+            self.spawn_op(title, JMode::Record, After::Select, move |p, c, _| {
+                crate::fs::zip_edit::add(&file, &inner, &paths, p, c)
+            });
             return;
         }
         let verb = if self.drop_moves(mode, &paths, &dest) {
@@ -1288,7 +1352,7 @@ impl App {
             self.ops.pending_rename = None;
             return;
         };
-        if p.loading || p.path().and_then(|d| path.parent().map(|pp| pp != d)) != Some(false) {
+        if p.loading || p.dir().as_deref() != path.parent() {
             return;
         }
         if let Some(i) = p.list.entries.iter().position(|e| *e.name == *name) {
@@ -1387,6 +1451,18 @@ impl App {
         };
         if let Err(e) = ops::validate_name(&text) {
             self.toast(ToastKind::Error, e);
+            return;
+        }
+        let zip = self
+            .pane_by_id(r.pane)
+            .and_then(|p| p.zip().map(|(f, i)| (f.to_path_buf(), i.to_string())));
+        if let Some((file, inner)) = zip {
+            self.spawn_op(
+                "Renaming".into(),
+                JMode::Record,
+                After::Select,
+                move |p, c, _| crate::fs::zip_edit::rename(&file, &inner, &r.name, &text, p, c),
+            );
             return;
         }
         self.spawn_op(
@@ -1527,8 +1603,11 @@ impl App {
                 .flat_map(|t| &t.panes)
                 .find(|p| p.id == *pane)?;
             let dir = match idx {
-                Some(_) if matches!(p.loc, Location::Archive { .. }) => return None,
+                Some(_) if matches!(p.loc, Location::Archive { .. }) && p.zip().is_none() => {
+                    return None;
+                }
                 Some(i) => p.list.path_of(*i)?,
+                None if p.zip().is_some() => p.dir()?,
                 None => match &p.loc {
                     Location::Folder(d) if p.search.is_none() => d.clone(),
                     _ => return None,
@@ -1582,7 +1661,8 @@ impl App {
             let at: Option<egui::Pos2> = None;
             let target = at
                 .and_then(|p| self.drop_target(p, &[]))
-                .or_else(|| self.target_dir());
+                .or_else(|| self.target_dir())
+                .or_else(|| self.pane().zip().and_then(|_| self.pane().dir()));
             // Another app's files are copied, as the pointer says, unless
             // Shift asks for a move. Swift's own drag that went out and came
             // back acts like any drag inside the window.
@@ -1886,10 +1966,9 @@ impl App {
             .iter()
             .any(|i| p.list.entries.get(*i as usize).is_some_and(|e| e.is_dir()));
         let any_zip = sel.iter().any(|i| {
-            p.list
-                .entries
-                .get(*i as usize)
-                .is_some_and(|e| crate::fs::archive::is_zip(&e.name))
+            p.list.entries.get(*i as usize).is_some_and(|e| {
+                !e.is_dir() && crate::fs::archive_view::kind_of(Path::new(&*e.name)).is_some()
+            })
         });
         let ent = |i: &u32| p.list.entries.get(*i as usize);
         let local_file = |e: &crate::model::Entry| {
@@ -1907,6 +1986,7 @@ impl App {
         let in_folder = self.target_dir().is_some();
         let recycle = p.loc == Location::RecycleBin;
         let in_archive = matches!(p.loc, Location::Archive { .. });
+        let zip = p.zip().is_some();
         let single_archive = n == 1
             && p.list.path_of(sel[0]).is_some_and(|x| {
                 crate::fs::archive_view::kind_of(&x).is_some()
@@ -1959,6 +2039,14 @@ impl App {
                             Cmd::ExtractSelected,
                             n > 0 && extract_dest.is_some(),
                         );
+                        item(ui, "Copy", "Ctrl+C", Cmd::Copy, n > 0);
+                        if zip {
+                            item(ui, "Paste", "Ctrl+V", Cmd::Paste, true);
+                            item(ui, "Rename", "F2", Cmd::Rename, n == 1);
+                            item(ui, "Delete", "Del", Cmd::Trash, n > 0);
+                            ui.separator();
+                            item(ui, "New folder", "Ctrl+Shift+N", Cmd::NewFolder, true);
+                        }
                         ui.separator();
                         item(ui, "Select all", "Ctrl+A", Cmd::SelectAll, true);
                     } else if recycle {

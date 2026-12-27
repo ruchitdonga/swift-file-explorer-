@@ -1,5 +1,6 @@
 //! Browse inside archives like folders: .zip (zip crate), .7z
-//! (sevenz-rust) and .rar (unrar, optional `rar` feature). Listing reads
+//! (sevenz-rust), .tar and .tar.gz, and .rar (unrar, optional `rar`
+//! feature). ZIP files can also be changed (`zip_edit`). Listing reads
 //! only the archive's directory; files are extracted on demand, to a
 //! temporary folder to open them or to a chosen folder to keep them.
 
@@ -15,6 +16,8 @@ pub enum Kind {
     Zip,
     SevenZ,
     Rar,
+    /// Also gzipped.
+    Tar,
 }
 
 /// Archive type of `path` by extension, if Swift can browse it.
@@ -24,6 +27,8 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
         "zip" => Some(Kind::Zip),
         "7z" => Some(Kind::SevenZ),
         "rar" if cfg!(feature = "rar") => Some(Kind::Rar),
+        "tar" => Some(Kind::Tar),
+        "gz" | "tgz" if super::tar::is_gz(&path.file_name()?.to_string_lossy()) => Some(Kind::Tar),
         _ => None,
     }
 }
@@ -42,8 +47,44 @@ fn norm(p: &str) -> String {
     p.replace('\\', "/").trim_matches('/').to_string()
 }
 
+/// A TAR has no list of its files, so finding them means reading all of
+/// it: the last one read is remembered while its folders are opened.
+fn read_tar(file: &Path, cancel: &Cancel) -> Result<Vec<Item>, String> {
+    type Last = (PathBuf, u64, std::time::SystemTime, Vec<Item>);
+    static LAST: std::sync::Mutex<Option<Last>> = std::sync::Mutex::new(None);
+    let last = || LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let md = std::fs::metadata(crate::fs::paths::long_path(file)).map_err(|e| e.to_string())?;
+    let at = md.modified().map_err(|e| e.to_string())?;
+    if let Some((f, len, t, items)) = &*last()
+        && f == file
+        && *len == md.len()
+        && *t == at
+    {
+        return Ok(items.clone());
+    }
+    let mut out = Vec::new();
+    super::tar::walk(file, cancel, &mut |h, _| {
+        if !h.other {
+            out.push(Item {
+                path: h.path.clone(),
+                size: h.size,
+                mtime: h.mtime,
+                dir: h.dir,
+            });
+        }
+        Ok(())
+    })?;
+    *last() = Some((file.to_path_buf(), md.len(), at, out.clone()));
+    Ok(out)
+}
+
 /// Every item in the archive (worker only).
 pub fn read_items(file: &Path) -> Result<Vec<Item>, String> {
+    read_items_until(file, &Cancel::new())
+}
+
+/// The same, given up when `cancel` says so.
+pub fn read_items_until(file: &Path, cancel: &Cancel) -> Result<Vec<Item>, String> {
     let lp = crate::fs::paths::long_path(file);
     match kind_of(file).ok_or("Not an archive Swift can open")? {
         Kind::Zip => {
@@ -90,6 +131,7 @@ pub fn read_items(file: &Path) -> Result<Vec<Item>, String> {
                 .collect())
         }
         Kind::Rar => read_rar(&lp),
+        Kind::Tar => read_tar(file, cancel),
     }
 }
 
@@ -342,6 +384,26 @@ pub fn extract(
             }
         }
         Kind::Rar => extract_rar(file, &wanted, cancel, p),
+        Kind::Tar => {
+            let base = norm(inner);
+            let mut links = 0;
+            let r = super::tar::walk(file, cancel, &mut |h, r| {
+                if h.other {
+                    let rest = h.path.strip_prefix(&base).unwrap_or("");
+                    let top = rest.trim_start_matches('/').split('/').next();
+                    links += usize::from(names.iter().any(|n| Some(n.as_str()) == top));
+                    return Ok(());
+                }
+                write(&h.path, h.dir, r)
+            });
+            if r.is_ok() && links > 0 {
+                return Err(format!(
+                    "Extracted, but without {links} link{} the archive holds",
+                    if links == 1 { "" } else { "s" }
+                ));
+            }
+            r
+        }
     })();
     res.cancelled = cancel.is_cancelled();
     if res.cancelled {

@@ -350,6 +350,28 @@ impl Pane {
         self.loc.path()
     }
 
+    /// The ZIP this pane shows the inside of, and the folder in it. Other
+    /// archives can only be read.
+    pub fn zip(&self) -> Option<(&Path, &str)> {
+        match &self.loc {
+            Location::Archive { file, inner }
+                if crate::fs::archive_view::kind_of(file)
+                    == Some(crate::fs::archive_view::Kind::Zip) =>
+            {
+                Some((file, inner))
+            }
+            _ => None,
+        }
+    }
+
+    /// Where new items go: the open folder, or "file.zip/folder".
+    pub fn dir(&self) -> Option<PathBuf> {
+        match self.zip() {
+            Some((file, inner)) => Some(file.join(inner)),
+            None => self.path().map(Path::to_path_buf),
+        }
+    }
+
     /// Go somewhere. `push` records the current location in history.
     pub fn navigate(
         &mut self,
@@ -722,8 +744,10 @@ impl Pane {
                             });
                         }
                     };
-                    let items =
-                        crate::jobs::guard(|| crate::fs::archive_view::read_items(&file), failed);
+                    let items = crate::jobs::guard(
+                        || crate::fs::archive_view::read_items_until(&file, &cancel),
+                        failed,
+                    );
                     let ev = match items {
                         Ok(items) => {
                             let kids = crate::fs::archive_view::children(&items, &inner);

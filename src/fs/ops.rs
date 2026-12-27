@@ -154,6 +154,11 @@ pub enum Undo {
         paths: Vec<PathBuf>,
         clockwise: bool,
     },
+    /// A change inside a ZIP file.
+    Zip {
+        file: PathBuf,
+        step: super::zip_edit::Step,
+    },
 }
 
 impl Undo {
@@ -173,6 +178,16 @@ impl Undo {
             Undo::Trash { paths, .. } => format!("delete of {}", n(paths.len())),
             Undo::Restore(v) => format!("restore of {}", n(v.len())),
             Undo::Rotate { paths, .. } => format!("rotate of {}", n(paths.len())),
+            Undo::Zip { file, step } => {
+                use super::zip_edit::Step;
+                let what = match step {
+                    Step::Renamed { .. } => "rename".into(),
+                    Step::Added(v) => format!("adding {}", n(v.len())),
+                    Step::Removed { names, .. } => format!("delete of {}", n(names.len())),
+                };
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                format!("{what} in {name}")
+            }
         }
     }
 
@@ -196,6 +211,10 @@ impl Undo {
             }
             Undo::Trash { paths, .. } => paths.iter().for_each(|x| add(x)),
             Undo::New(p) => add(p),
+            Undo::Zip { file, .. } => {
+                add(file);
+                v.push(file.clone());
+            }
         }
         v
     }
@@ -341,6 +360,10 @@ pub fn invert(u: &Undo, trasher: &dyn Trasher) -> Result<Undo, String> {
                 at,
             })
         }
+        Undo::Zip { file, step } => Ok(Undo::Zip {
+            file: file.clone(),
+            step: super::zip_edit::invert(file, step, trasher)?,
+        }),
         Undo::Rotate { paths, clockwise } => {
             for p in paths {
                 crate::fs::image_ops::rotate(p, !clockwise)

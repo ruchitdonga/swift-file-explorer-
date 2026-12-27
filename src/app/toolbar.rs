@@ -582,6 +582,7 @@ impl App {
     pub(super) fn command_bar(&mut self, ui: &mut Ui) {
         use super::ops_ui::Cmd;
         let pal = theme::pal(ui);
+        let zip = self.pane().zip().is_some();
         let in_folder = matches!(self.pane().loc, Location::Folder(_));
         let has_sel = !self.pane().sel.is_empty();
         let recycle = self.pane().loc == Location::RecycleBin;
@@ -600,7 +601,7 @@ impl App {
         let tiny = room < 400.0 + extra * 0.4;
         ui.ctx()
             .data_mut(|d| d.insert_temp(egui::Id::unique("strip-compact"), compact));
-        let new_btn = new_button(ui, &pal, in_folder);
+        let new_btn = new_button(ui, &pal, in_folder || zip);
         egui::Popup::menu(&new_btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
@@ -617,10 +618,28 @@ impl App {
         let on = has_sel && !recycle && !in_archive;
         for (g, label, c, en, col) in [
             (Glyph::Cut, "Cut", Cmd::Cut, on, None),
-            (Glyph::Copy, "Copy", Cmd::Copy, on, None),
-            (Glyph::Paste, "Paste", Cmd::Paste, in_folder, None),
-            (Glyph::Rename, "Rename", Cmd::Rename, on, None),
-            (Glyph::Delete, "Delete", Cmd::Trash, on, None),
+            (
+                Glyph::Copy,
+                "Copy",
+                Cmd::Copy,
+                on || has_sel && in_archive,
+                None,
+            ),
+            (Glyph::Paste, "Paste", Cmd::Paste, in_folder || zip, None),
+            (
+                Glyph::Rename,
+                "Rename",
+                Cmd::Rename,
+                on || has_sel && zip,
+                None,
+            ),
+            (
+                Glyph::Delete,
+                "Delete",
+                Cmd::Trash,
+                on || has_sel && zip,
+                None,
+            ),
         ] {
             if !tiny && strip_button(ui, &pal, g, label, en, col, false).clicked() {
                 cmd = Some(c);

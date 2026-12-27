@@ -44,6 +44,7 @@ mod view;
 mod watch;
 mod workspaces;
 
+use crate::fs::archive_view::Kind as ArchiveKind;
 use crate::fs::list::ListEvent;
 use crate::msg::{self, Outbox};
 use crate::platform::{self, DriveInfo, UserFolders};
@@ -850,7 +851,11 @@ impl App {
         let out = self.out.clone();
         for t in &mut self.tabs {
             for p in &mut t.panes {
-                if let Some(path) = p.path()
+                let open = match &p.loc {
+                    Location::Archive { file, .. } => Some(file.as_path()),
+                    l => l.path(),
+                };
+                if let Some(path) = open
                     && dirs.iter().any(|d| crate::fs::paths::same_path(d, path))
                     && !(keep_search && p.search.is_some())
                 {
@@ -997,7 +1002,10 @@ impl App {
         };
         if is_dir {
             self.navigate(Location::Folder(path));
-        } else if crate::fs::archive::is_zip(&name) {
+        } else if matches!(
+            crate::fs::archive_view::kind_of(&path),
+            Some(ArchiveKind::Zip | ArchiveKind::Tar)
+        ) {
             // Zip files open like folders (as in Explorer).
             self.navigate(Location::Archive {
                 file: path,

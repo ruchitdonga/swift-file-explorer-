@@ -171,7 +171,11 @@ fn zip_time_to_system(t: zip::DateTime) -> Option<std::time::SystemTime> {
 }
 
 fn system_to_zip_time(md: &fs::Metadata) -> Option<zip::DateTime> {
-    let t = crate::util::to_local(crate::fs::list::mtime_of(md));
+    unix_to_zip_time(crate::fs::list::mtime_of(md))
+}
+
+pub(super) fn unix_to_zip_time(secs: i64) -> Option<zip::DateTime> {
+    let t = crate::util::to_local(secs);
     zip::DateTime::from_date_and_time(
         u16::try_from(t.year).ok()?,
         t.month as u8,
@@ -247,14 +251,13 @@ pub fn compress_as(
     res
 }
 
+/// On disk, name in the archive, is it a folder.
+pub(super) type Source = (PathBuf, String, bool);
+
 /// Files and folders under `paths` with archive-relative names ("a/b.txt",
 /// folders end in "/"); adds file sizes to the progress total.
-fn collect(
-    paths: &[PathBuf],
-    p: &Progress,
-    cancel: &Cancel,
-) -> io::Result<Vec<(PathBuf, String, bool)>> {
-    let mut files: Vec<(PathBuf, String, bool)> = Vec::new();
+pub(super) fn collect(paths: &[PathBuf], p: &Progress, cancel: &Cancel) -> io::Result<Vec<Source>> {
+    let mut files: Vec<Source> = Vec::new();
     for top in paths {
         let Some(base) = top.parent() else { continue };
         let mut stack = vec![top.clone()];
@@ -294,6 +297,18 @@ pub fn compress_into(
     let files = collect(paths, p, cancel)?;
     let out = fs::File::create(crate::fs::paths::long_path(dest))?;
     let mut zw = zip::ZipWriter::new(io::BufWriter::new(out));
+    add_sources(&mut zw, files, p, cancel)?;
+    zw.finish().map_err(io::Error::other)?.flush()?;
+    Ok(())
+}
+
+/// Compress `files` into an open archive.
+pub(super) fn add_sources<W: Write + io::Seek>(
+    zw: &mut zip::ZipWriter<W>,
+    files: Vec<Source>,
+    p: &Progress,
+    cancel: &Cancel,
+) -> io::Result<()> {
     let opts = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
         .large_file(true);
@@ -318,10 +333,9 @@ pub fn compress_into(
         }
         zw.start_file(rel, opts).map_err(io::Error::other)?;
         let mut r = fs::File::open(crate::fs::paths::long_path(&path))?;
-        copy_with_progress(&mut r, &mut zw, p, cancel)?;
+        copy_with_progress(&mut r, zw, p, cancel)?;
         p.done_files.fetch_add(1, Ordering::Relaxed);
     }
-    zw.finish().map_err(io::Error::other)?.flush()?;
     Ok(())
 }
 
