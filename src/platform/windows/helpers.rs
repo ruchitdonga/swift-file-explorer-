@@ -18,8 +18,9 @@ use windows::Win32::System::Threading::{
     OpenMutexW, OpenProcess, PROCESS_TERMINATE, SYNCHRONIZATION_SYNCHRONIZE, TerminateProcess,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow,
+    ShowWindowAsync,
 };
 use windows::core::{BOOL, PCWSTR};
 use winreg::RegKey;
@@ -169,7 +170,10 @@ pub(super) fn window_of(pid: u32) -> Option<isize> {
         // SAFETY: plain window queries on a window Windows handed us.
         unsafe {
             GetWindowThreadProcessId(h, Some(&mut pid));
-            if pid == f.pid && IsWindowVisible(h).as_bool() {
+            // The window library keeps a "visible" one without any size.
+            let mut r = windows::Win32::Foundation::RECT::default();
+            let sized = GetWindowRect(h, &mut r).is_ok() && r.right > r.left && r.bottom > r.top;
+            if pid == f.pid && sized && IsWindowVisible(h).as_bool() {
                 f.found = Some(h.0 as isize);
                 return BOOL(0);
             }

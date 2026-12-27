@@ -271,30 +271,21 @@ impl Shape {
             CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, RGN_OR,
             SetWindowRgn,
         };
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         if self.hwnd == 0 {
-            self.hwnd = super::helpers::window_of(std::process::id()).unwrap_or(0);
+            self.hwnd = super::shell::main_window();
             if self.hwnd == 0 {
                 ctx.request_repaint();
                 return;
             }
             super::titlebar::plain(self.hwnd);
-            self.since = Some(std::time::Instant::now());
         }
         let h = HWND(self.hwnd as *mut _);
         if self.state.load(Relaxed) == 1 {
-            // All of it but the outermost pixels: Windows draws a thin edge
-            // there, a square around nothing.
-            let full = ctx.content_rect();
-            let px = |v: f32| (v * scale).round() as i32;
-            let now = [2, 2, px(full.right()) - 2, px(full.bottom()) - 2, 0];
-            if self.last != Some(now) {
-                self.last = Some(now);
-                // SAFETY: Windows owns the region once it is set.
+            if self.last.take().is_some() {
+                // SAFETY: our own window; no region = all of it.
                 unsafe {
-                    let rgn = CreateRectRgn(now[0], now[1], now[2], now[3]);
-                    if SetWindowRgn(h, Some(rgn), true) == 0 {
-                        let _ = DeleteObject(HGDIOBJ(rgn.0));
-                    }
+                    let _ = SetWindowRgn(h, None, true);
                 }
             }
             return;
@@ -302,6 +293,10 @@ impl Shape {
         // Give it time to be on the screen before looking.
         if !self.asked {
             ctx.request_repaint();
+            // SAFETY: a plain query. (Not shown yet on the first frame.)
+            if self.since.is_none() && unsafe { IsWindowVisible(h) }.as_bool() {
+                self.since = Some(std::time::Instant::now());
+            }
             if self.since.is_some_and(|t| t.elapsed().as_millis() > 120) {
                 self.asked = true;
                 let (hwnd, state, ctx) = (self.hwnd, self.state.clone(), ctx.clone());
