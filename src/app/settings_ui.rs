@@ -345,7 +345,7 @@ impl App {
         } else {
             0.0
         };
-        let nav_w = if small { 156.0 } else { 206.0 };
+        let nav_w = if small { 174.0 } else { 206.0 };
         let nav = egui::Rect::from_min_max(
             all.min + egui::vec2(gap, gap),
             egui::pos2(all.left() + gap + nav_w, all.bottom() - gap),
