@@ -344,43 +344,9 @@ impl App {
             if resp.on_hover_text("New tab (Ctrl+T)").clicked() {
                 self.new_tab_here();
             }
-            // Workspaces: sets of tabs. The open one's name is on the button.
-            let (r, resp) = ui.allocate_exact_size(vec2(space_w, 30.0), egui::Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Workspaces"));
-            let round = CornerRadius::same((theme::radius() + 2).min(15));
-            if space_name.is_some() {
-                let fill = pal
-                    .accent
-                    .gamma_multiply(if pal.dark { 0.14 } else { 0.16 });
-                ui.painter().rect_filled(r, round, fill);
-            }
-            if resp.hovered() {
-                ui.painter().rect_filled(r, round, pal.hover);
-            }
-            super::icons::glyph(
-                ui.painter(),
-                Rect::from_center_size(egui::pos2(r.left() + 15.0, r.center().y), vec2(13.0, 13.0)),
-                Glyph::Grid,
-                if space_name.is_some() {
-                    pal.accent
-                } else {
-                    pal.text2
-                },
-            );
-            if let Some(name) = &space_name {
-                let area = Rect::from_min_max(
-                    egui::pos2(r.left() + 28.0, r.top()),
-                    egui::pos2(r.right() - 10.0, r.bottom()),
-                );
-                let font = theme::semibold(12.5);
-                super::view::paint_text(ui.painter(), area, name, font, pal.text, false);
-            }
-            let resp = resp.on_hover_text("Workspaces: sets of tabs to switch between");
-            let shown = egui::Popup::menu(&resp)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| theme::form_popup(ui, |ui| self.workspace_menu(ui)));
-            if shown.is_none() {
-                self.workspace_menu_closed();
+            // Not in Open and Save dialogs.
+            if self.opts.pick.is_none() {
+                self.workspace_button(ui, &pal, space_name.as_deref(), space_w);
             }
             self.update_pill(ui);
             if super::custom_frame() {
@@ -510,6 +476,47 @@ impl App {
     pub(super) fn new_tab_here(&mut self) {
         let loc = self.pane().loc.clone();
         self.open_tab(loc, true);
+    }
+
+    /// Workspaces: sets of tabs. The open one's name is on the button.
+    fn workspace_button(&mut self, ui: &mut Ui, pal: &theme::Pal, name: Option<&str>, w: f32) {
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Workspaces"));
+        let round = CornerRadius::same((theme::radius() + 2).min(15));
+        if name.is_some() {
+            let fill = pal
+                .accent
+                .gamma_multiply(if pal.dark { 0.14 } else { 0.16 });
+            ui.painter().rect_filled(r, round, fill);
+        }
+        if resp.hovered() {
+            ui.painter().rect_filled(r, round, pal.hover);
+        }
+        super::icons::glyph(
+            ui.painter(),
+            Rect::from_center_size(egui::pos2(r.left() + 15.0, r.center().y), vec2(13.0, 13.0)),
+            Glyph::Grid,
+            if name.is_some() {
+                pal.accent
+            } else {
+                pal.text2
+            },
+        );
+        if let Some(name) = name {
+            let area = Rect::from_min_max(
+                egui::pos2(r.left() + 28.0, r.top()),
+                egui::pos2(r.right() - 10.0, r.bottom()),
+            );
+            let font = theme::semibold(12.5);
+            super::view::paint_text(ui.painter(), area, name, font, pal.text, false);
+        }
+        let resp = resp.on_hover_text("Workspaces: sets of tabs to switch between");
+        let shown = egui::Popup::menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| theme::form_popup(ui, |ui| self.workspace_menu(ui)));
+        if shown.is_none() {
+            self.workspace_menu_closed();
+        }
     }
 
     /// Navigation group, address field, search, view switch and toggles.
