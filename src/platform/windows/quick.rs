@@ -244,12 +244,12 @@ pub fn apps() -> Vec<Found> {
 }
 
 /// Keeps the window looking round where the graphics driver can't make it
-/// see-through: what should be clear is black there. Until that is known
-/// the window is cut to the card's shape, plus one pixel in a corner to
-/// look at.
+/// see-through: what should be clear is black there. Then the window is cut
+/// to the card's shape, which costs the shadow.
 #[derive(Default)]
 pub struct Shape {
     hwnd: isize,
+    /// On the screen since.
     since: Option<std::time::Instant>,
     /// 0 = not known, 1 = see-through works, 2 = it doesn't.
     state: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -268,8 +268,7 @@ impl Shape {
     ) {
         use std::sync::atomic::Ordering::Relaxed;
         use windows::Win32::Graphics::Gdi::{
-            CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, RGN_OR,
-            SetWindowRgn,
+            CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn,
         };
         use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         if self.hwnd == 0 {
@@ -278,18 +277,9 @@ impl Shape {
                 ctx.request_repaint();
                 return;
             }
-            super::titlebar::plain(self.hwnd);
         }
+        super::titlebar::plain(self.hwnd);
         let h = HWND(self.hwnd as *mut _);
-        if self.state.load(Relaxed) == 1 {
-            if self.last.take().is_some() {
-                // SAFETY: our own window; no region = all of it.
-                unsafe {
-                    let _ = SetWindowRgn(h, None, true);
-                }
-            }
-            return;
-        }
         // Give it time to be on the screen before looking.
         if !self.asked {
             ctx.request_repaint();
@@ -297,14 +287,20 @@ impl Shape {
             if self.since.is_none() && unsafe { IsWindowVisible(h) }.as_bool() {
                 self.since = Some(std::time::Instant::now());
             }
-            if self.since.is_some_and(|t| t.elapsed().as_millis() > 120) {
+            if self.since.is_some_and(|t| t.elapsed().as_millis() > 100) {
                 self.asked = true;
                 let (hwnd, state, ctx) = (self.hwnd, self.state.clone(), ctx.clone());
                 std::thread::spawn(move || {
-                    state.store(if corner_is_clear(hwnd) { 1 } else { 2 }, Relaxed);
+                    // The variable is for trying the other way.
+                    let clear =
+                        std::env::var_os("SWIFT_NO_GLASS").is_none() && corner_is_clear(hwnd);
+                    state.store(if clear { 1 } else { 2 }, Relaxed);
                     ctx.request_repaint();
                 });
             }
+        }
+        if self.state.load(Relaxed) != 2 {
+            return;
         }
         let px = |v: f32| (v * scale).round() as i32;
         let now = [
@@ -321,9 +317,6 @@ impl Shape {
         // SAFETY: plain region calls; Windows owns the region once it is set.
         unsafe {
             let rgn = CreateRoundRectRgn(now[0], now[1], now[2], now[3], now[4], now[4]);
-            let dot = CreateRectRgn(0, 0, 2, 2);
-            let _ = CombineRgn(Some(rgn), Some(rgn), Some(dot), RGN_OR);
-            let _ = DeleteObject(HGDIOBJ(dot.0));
             if SetWindowRgn(h, Some(rgn), true) == 0 {
                 let _ = DeleteObject(HGDIOBJ(rgn.0));
             }

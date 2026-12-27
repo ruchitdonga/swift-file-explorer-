@@ -125,6 +125,9 @@ Check "and closes the window" (@(Procs "--quick-search").Count -eq 0) "still ope
 $m = @(Procs "--quick-agent")[0]; "quick search helper: $([math]::Round($m.WorkingSetSize/1MB,1)) MB in use, $([math]::Round($m.PrivatePageCount/1MB,1)) MB its own"
 Check "the waiting helper is small" ($m.WorkingSetSize -lt 12MB) "$($m.WorkingSetSize)"
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# The same where see-through windows don't work: cut to its shape.
+$env:SWIFT_NO_GLASS = "1"; Start-Process $swift "--quick-search"; Start-Sleep 4; Keys "calc"; Start-Sleep 3; Shot "quick-cut"; Keys "{ESC}"; Start-Sleep 2
+Remove-Item Env:SWIFT_NO_GLASS; Check "Esc closes quick search" (@(Procs "--quick-search").Count -eq 0) "still open"
 
 Remove-ItemProperty $run SwiftOpenDialogs, SwiftExplorerCatch, SwiftQuickSearch -ErrorAction SilentlyContinue
 Start-Sleep 7

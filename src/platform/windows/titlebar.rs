@@ -24,22 +24,40 @@ pub fn round_corners(hwnd: isize) {
     }
 }
 
-/// No corners, edge or shadow from Windows 11: for a see-through window that
-/// draws its own shape, where Windows' thin edge would show as a square.
+/// No frame at all, for a see-through window that draws its own shape. The
+/// window library keeps the frame's styles and only hides it: Windows 11
+/// still draws a thin edge then, and a window that is cut to a shape gets
+/// the old frame. Showing the window sets the styles again, so call this
+/// often; it does nothing when they are gone.
 pub fn plain(hwnd: isize) {
-    use windows::Win32::Graphics::Dwm::{
-        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
-    let set = |what: DWMWINDOWATTRIBUTE, v: u32| {
-        // SAFETY: a window of this process; the value outlives the call and
-        // both attributes are 4 bytes.
-        unsafe {
-            let _ =
-                DwmSetWindowAttribute(HWND(hwnd as *mut _), what, &v as *const _ as *const _, 4);
+    let frame = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    let h = HWND(hwnd as *mut _);
+    // SAFETY: a window of this process, on its own thread.
+    unsafe {
+        let old = GetWindowLongPtrW(h, GWL_STYLE);
+        if old == 0 || old & frame.0 as isize == 0 {
+            return;
         }
-    };
-    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
-    set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+        SetWindowLongPtrW(
+            h,
+            GWL_STYLE,
+            (old & !(frame.0 as isize)) | WS_POPUP.0 as isize,
+        );
+        let _ = SetWindowPos(
+            h,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        );
+    }
 }
 
 /// Dark or light Windows menus (the native right-click menu, "Show more
