@@ -70,6 +70,43 @@ impl App {
             self.set_view(ViewMode::Content);
             ui.close();
         }
+        for (v, name, tip) in [
+            (
+                ViewMode::Photos,
+                "Photos",
+                "Pictures in their own shapes, filling the width (Ctrl+Shift+9)",
+            ),
+            (
+                ViewMode::Columns,
+                "Columns",
+                "Folders side by side, like Finder. Left and Right move between them (Ctrl+Shift+0)",
+            ),
+        ] {
+            if ui.radio(view == v, name).on_hover_text(tip).clicked() {
+                self.set_view(v);
+                ui.close();
+            }
+        }
+        if view == ViewMode::Photos {
+            ui.horizontal(|ui| {
+                ui.label("Photo size");
+                for (size, name) in crate::settings::IconSize::ALL
+                    .into_iter()
+                    .zip(["XL", "L", "M", "S"])
+                {
+                    let on = self.settings.icon_size == size;
+                    if ui
+                        .selectable_label(on, name)
+                        .on_hover_text(size.label())
+                        .clicked()
+                    {
+                        self.settings.icon_size = size;
+                        self.settings_dirty = true;
+                        super::apply_style(ui.ctx(), &self.settings);
+                    }
+                }
+            });
+        }
         let mut compact = self.settings.density == crate::settings::Density::Compact;
         if ui.checkbox(&mut compact, "Compact view").changed() {
             self.settings.density = if compact {
@@ -490,6 +527,8 @@ impl App {
                         (ViewMode::Grid, "Icons"),
                         (ViewMode::Tiles, "Tiles"),
                         (ViewMode::Content, "Content"),
+                        (ViewMode::Photos, "Photos"),
+                        (ViewMode::Columns, "Columns"),
                     ],
                 );
             });

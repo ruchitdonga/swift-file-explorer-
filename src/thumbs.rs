@@ -291,6 +291,13 @@ impl Thumbs {
         None
     }
 
+    /// Keep at least this many bytes of pictures (big ones in the Photos
+    /// view): with less than a screenful they would load over and over.
+    pub fn set_room(&mut self, bytes: usize) {
+        self.cache
+            .set_limit(bytes.clamp(CACHE_BYTES, 4 * CACHE_BYTES));
+    }
+
     /// Forget queued work (e.g. after navigating away).
     pub fn clear_queue(&mut self) {
         if let Ok(mut q) = self.queue.items.lock() {

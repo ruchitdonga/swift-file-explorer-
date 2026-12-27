@@ -2,6 +2,7 @@
 //! The UI thread never touches the disk; it only drains worker messages.
 
 mod art;
+mod columns;
 mod commander;
 mod compare;
 mod design;
@@ -19,6 +20,7 @@ mod memory_ui;
 mod ops_ui;
 mod palette;
 mod pane;
+mod photos;
 mod pick_ui;
 mod places;
 mod preview;
@@ -57,6 +59,17 @@ use std::time::{Duration, Instant};
 
 /// Messages from workers to the UI thread.
 pub enum Msg {
+    Shapes {
+        pane: u64,
+        generation: u64,
+        found: Vec<photos::Shape>,
+    },
+    Column {
+        pane: u64,
+        generation: u64,
+        dir: PathBuf,
+        items: std::sync::Arc<Vec<crate::model::Entry>>,
+    },
     Git {
         pane: u64,
         generation: u64,
@@ -162,6 +175,11 @@ pub enum Action {
     NoSortThen,
     /// Show a folder in the other pane (turns dual pane on if needed).
     OpenOther(Location),
+    /// Open a folder with this item in it selected.
+    Reveal {
+        dir: PathBuf,
+        name: Option<Box<str>>,
+    },
     OpenEntry {
         pane: u64,
         idx: u32,
@@ -751,6 +769,17 @@ impl App {
                     generation,
                     info,
                 } => self.on_git(pane, generation, info),
+                Msg::Shapes {
+                    pane,
+                    generation,
+                    found,
+                } => self.on_shapes(pane, generation, found),
+                Msg::Column {
+                    pane,
+                    generation,
+                    dir,
+                    items,
+                } => self.on_column(pane, generation, dir, items),
                 Msg::Changed(dirs) => changed.extend(dirs),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::Ipc(r) => self.on_ipc(r),
@@ -851,6 +880,7 @@ impl App {
         let out = self.out.clone();
         for t in &mut self.tabs {
             for p in &mut t.panes {
+                p.columns.changed(dirs);
                 let open = match &p.loc {
                     Location::Archive { file, .. } => Some(file.as_path()),
                     l => l.path(),
@@ -909,6 +939,10 @@ impl App {
                     }
                 }
                 Action::Navigate(loc) => self.navigate(loc),
+                Action::Reveal { dir, name } => {
+                    self.navigate(Location::Folder(dir));
+                    self.pane_mut().pending_select = name.into_iter().collect();
+                }
                 Action::OpenOther(loc) => self.open_in_other_pane(loc),
                 Action::Cmd(c) => self.run_cmd(ctx, c),
                 a @ (Action::ContextMenu { .. }
@@ -1517,10 +1551,16 @@ impl App {
                 };
                 let thumbs = &mut self.thumbs;
                 let sysicons = &mut self.sysicons;
+                // Asked for by the list and by the columns beside it.
+                let sysicons = std::cell::RefCell::new(sysicons);
                 let mut draw_icon =
                     |p: &egui::Painter, r: Rect, pane: &Pane, i: u32, large: bool| {
                         draw_thumb(thumbs, &ctx, p, r, pane, i, large)
-                            || draw_sysicon(sysicons, &ctx, p, r, pane, i, large)
+                            || draw_sysicon(&mut sysicons.borrow_mut(), &ctx, p, r, pane, i, large)
+                    };
+                let mut draw_side =
+                    |p: &egui::Painter, r: Rect, e: &crate::model::Entry, path: &Path| {
+                        draw_sysicon_of(&mut sysicons.borrow_mut(), &ctx, p, r, e, path, false)
                     };
                 let cut = |p: &Pane, i: u32| {
                     !cut_set.is_empty() && p.list.path_of(i).is_some_and(|x| cut_set.contains(&x))
@@ -1561,6 +1601,7 @@ impl App {
                     type_name: &type_name,
                     meta_text: &mut meta_text,
                     draw_icon: &mut draw_icon,
+                    draw_side: &mut draw_side,
                     renaming,
                     cut: &cut,
                 };
@@ -1926,14 +1967,26 @@ fn draw_sysicon(
     let Some(e) = pane.list.entries.get(i as usize) else {
         return false;
     };
-    // Programs and shortcuts keep the icon they come with.
-    if icons.own && !sysicons::unique(e) {
-        return false;
-    }
     let Some(path) = pane.list.path_of(i) else {
         return false;
     };
-    let Some(t) = icons.get(ctx, e, &path, large) else {
+    draw_sysicon_of(icons, ctx, p, r, e, &path, large)
+}
+
+fn draw_sysicon_of(
+    icons: &mut sysicons::SysIcons,
+    ctx: &egui::Context,
+    p: &egui::Painter,
+    r: Rect,
+    e: &crate::model::Entry,
+    path: &Path,
+    large: bool,
+) -> bool {
+    // Programs and shortcuts keep the icon they come with.
+    if !sysicons::SysIcons::ENABLED || icons.own && !sysicons::unique(e) {
+        return false;
+    }
+    let Some(t) = icons.get(ctx, e, path, large) else {
         return false;
     };
     // Small icons at 16 points; big ones up to 72 points (Grid view), but
@@ -2216,7 +2269,12 @@ impl eframe::App for App {
             .iter()
             .flat_map(|t| t.panes.iter())
             .filter(|p| p.search.is_none())
-            .filter_map(|p| p.path().map(Path::to_path_buf))
+            .flat_map(|p| {
+                p.path()
+                    .map(Path::to_path_buf)
+                    .into_iter()
+                    .chain(p.columns.dirs().cloned())
+            })
             .collect();
         self.watch.set(shown);
         self.thumbs.pump(&ctx);
@@ -2224,6 +2282,8 @@ impl eframe::App for App {
         self.dirsizes.pump();
         self.compare_tick();
         self.git_tick(&ctx);
+        self.photos_tick();
+        self.columns_tick();
         self.sysicons.own = self.settings.swift_icons;
         self.sysicons.pump(&ctx);
         #[cfg(windows)]

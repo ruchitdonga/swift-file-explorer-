@@ -71,6 +71,8 @@ pub struct ViewCtx<'a> {
     pub meta_text: &'a mut dyn FnMut(&Pane, u32, Column) -> Option<String>,
     /// Draw an icon (system icon / thumbnail); returns false to fall back.
     pub draw_icon: &'a mut dyn FnMut(&egui::Painter, Rect, &Pane, u32, bool) -> bool,
+    /// The same for a file that isn't in the pane (the Columns view).
+    pub draw_side: &'a mut dyn FnMut(&egui::Painter, Rect, &Entry, &std::path::Path) -> bool,
     pub renaming: Option<u32>,
     pub cut: &'a dyn Fn(&Pane, u32) -> bool,
     /// Folder size for the Size column.
@@ -248,6 +250,12 @@ pub fn show(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Ac
         ViewMode::List => list(ui, pane, cx, actions),
         ViewMode::Grid | ViewMode::Tiles => grid(ui, pane, cx, actions),
         ViewMode::Content => content(ui, pane, cx, actions),
+        ViewMode::Photos => super::photos::show(ui, pane, cx, actions),
+        ViewMode::Columns if super::columns::on(pane) => {
+            super::columns::show(ui, pane, cx, actions)
+        }
+        // An archive or a search has no folders beside it.
+        ViewMode::Columns => list(ui, pane, cx, actions),
     }
 }
 
@@ -411,8 +419,42 @@ fn click_row(pane: &mut Pane, row: usize, mods: egui::Modifiers) {
     }
 }
 
+/// Clicks on empty space clear the selection, drags there start a box, and
+/// files dropped there go to the open folder.
+pub(super) fn background(ui: &Ui, pane: &mut Pane, body: Rect, actions: &mut Vec<Action>) {
+    let bg = ui.interact(
+        body,
+        ui.scope_id().with(("bg", pane.id)),
+        Sense::click_and_drag(),
+    );
+    if bg.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
+        pane.sel.clear();
+    }
+    if bg.secondary_clicked()
+        && let Some(pos) = bg.interact_pointer_pos()
+    {
+        pane.sel.clear();
+        actions.push(Action::ContextMenu {
+            pane: pane.id,
+            pos,
+            on_item: false,
+        });
+    }
+    if bg.drag_started() {
+        let origin = ui
+            .input(|i| i.pointer.press_origin())
+            .unwrap_or(body.center());
+        start_band(pane, origin, ui.input(|i| i.modifiers));
+    }
+    actions.push(Action::DropZone {
+        pane: pane.id,
+        rect: body,
+        idx: None,
+    });
+}
+
 /// Shared row interaction (click, double-click, context menu, drag start).
-fn row_interact(
+pub(super) fn row_interact(
     ui: &Ui,
     pane: &mut Pane,
     row: usize,
@@ -514,7 +556,11 @@ fn start_band(pane: &mut Pane, origin: Pos2, mods: egui::Modifiers) {
 
 /// Update an active rubber band. `rows_in` maps a content-space rect to
 /// the rows it touches.
-fn update_band(ui: &Ui, pane: &mut Pane, rows_in: &dyn Fn(Rect) -> Vec<usize>) -> Option<Rect> {
+pub(super) fn update_band(
+    ui: &Ui,
+    pane: &mut Pane,
+    rows_in: &dyn Fn(Rect) -> Vec<usize>,
+) -> Option<Rect> {
     let (start, flip) = pane.vs.band?;
     let (down, pos) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
     let pos = pos?;
@@ -552,7 +598,7 @@ fn update_band(ui: &Ui, pane: &mut Pane, rows_in: &dyn Fn(Rect) -> Vec<usize>) -
     Some(screen)
 }
 
-fn paint_band(ui: &Ui, r: Rect) {
+pub(super) fn paint_band(ui: &Ui, r: Rect) {
     let c = ui.visuals().selection.bg_fill;
     ui.painter().rect(
         r,
@@ -676,7 +722,7 @@ fn content(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Act
 
 /// Body for Details/List/Content: one row per entry, virtualized with show_rows.
 #[allow(clippy::too_many_arguments)]
-fn row_body(
+pub(super) fn row_body(
     ui: &mut Ui,
     pane: &mut Pane,
     cx: &mut ViewCtx,
@@ -688,36 +734,7 @@ fn row_body(
 ) {
     let body = ui.available_rect_before_wrap();
     pane.vs.body = body;
-    // Background: clicks on empty space clear the selection, drags start a band.
-    let bg = ui.interact(
-        body,
-        ui.scope_id().with(("bg", pane.id)),
-        Sense::click_and_drag(),
-    );
-    if bg.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
-        pane.sel.clear();
-    }
-    if bg.secondary_clicked()
-        && let Some(pos) = bg.interact_pointer_pos()
-    {
-        pane.sel.clear();
-        actions.push(Action::ContextMenu {
-            pane: pane.id,
-            pos,
-            on_item: false,
-        });
-    }
-    if bg.drag_started() {
-        let origin = ui
-            .input(|i| i.pointer.press_origin())
-            .unwrap_or(body.center());
-        start_band(pane, origin, ui.input(|i| i.modifiers));
-    }
-    actions.push(Action::DropZone {
-        pane: pane.id,
-        rect: body,
-        idx: None,
-    });
+    background(ui, pane, body, actions);
 
     let mut sa = egui::ScrollArea::vertical()
         .id_salt(("rows", pane.id))
@@ -1009,7 +1026,7 @@ fn row_body(
     }
 }
 
-fn empty_message(ui: &Ui, pane: &Pane, body: Rect) {
+pub(super) fn empty_message(ui: &Ui, pane: &Pane, body: Rect) {
     let msg = if pane.loading {
         if pane.is_slow() {
             "Still loading… the drive is slow to respond."
@@ -1065,12 +1082,12 @@ pub fn set_click_options(check_boxes: bool, single_click: bool) {
     SINGLE_CLICK.store(single_click, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn check_boxes() -> bool {
+pub(super) fn check_boxes() -> bool {
     CHECK_BOXES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Draw an item check box (ticked = selected).
-fn paint_check(ui: &Ui, p: &egui::Painter, r: Rect, on: bool, solid: bool) {
+pub(super) fn paint_check(ui: &Ui, p: &egui::Painter, r: Rect, on: bool, solid: bool) {
     let pal = super::theme::pal(ui);
     let fill = if on {
         if solid { pal.on_accent } else { pal.accent }
@@ -1112,11 +1129,29 @@ fn icon_px() -> f32 {
 /// pixels (`ppp` = pixels per point: 1.5 at 150 % display scaling), in a
 /// few steps so the cache is shared.
 pub fn thumb_px(ppp: f32) -> u32 {
-    let need = icon_px() * ppp.max(1.0);
-    [96, 128, 192, 256, 384]
+    let own = PICTURE_PX.load(std::sync::atomic::Ordering::Relaxed);
+    let (side, most) = match own {
+        0 => (icon_px(), 384),
+        px => (px as f32, 768),
+    };
+    let need = side * ppp.max(1.0);
+    [96, 128, 192, 256, 384, 512, 768]
         .into_iter()
-        .find(|&b| b as f32 >= need * 0.95)
-        .unwrap_or(384)
+        .find(|&b| b as f32 >= need * 0.95 || b == most)
+        .unwrap_or(most)
+}
+
+/// Longest side of the picture drawn next, where it isn't an icon.
+static PICTURE_PX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(super) fn set_picture_px(side: Option<f32>) {
+    let px = side.map_or(0, |s| s.max(1.0) as u32);
+    PICTURE_PX.store(px, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How high the lines of the Photos view are, from the icon size.
+pub(super) fn photo_h() -> f32 {
+    (icon_px() * 1.6).clamp(96.0, 320.0)
 }
 
 /// A Tiles cell: icon on the left; name, type and size on the right.
@@ -1228,35 +1263,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
     } else {
         grid_cell()
     };
-    let bg = ui.interact(
-        body,
-        ui.scope_id().with(("bg", pane.id)),
-        Sense::click_and_drag(),
-    );
-    if bg.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
-        pane.sel.clear();
-    }
-    if bg.secondary_clicked()
-        && let Some(pos) = bg.interact_pointer_pos()
-    {
-        pane.sel.clear();
-        actions.push(Action::ContextMenu {
-            pane: pane.id,
-            pos,
-            on_item: false,
-        });
-    }
-    if bg.drag_started() {
-        let origin = ui
-            .input(|i| i.pointer.press_origin())
-            .unwrap_or(body.center());
-        start_band(pane, origin, ui.input(|i| i.modifiers));
-    }
-    actions.push(Action::DropZone {
-        pane: pane.id,
-        rect: body,
-        idx: None,
-    });
+    background(ui, pane, body, actions);
     let cols = ((body.width() - 8.0) / cell.x).floor().max(1.0) as usize;
     pane.grid_cols = cols;
     // Lines: group headers take a full line; items wrap within groups.
@@ -1328,15 +1335,7 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
             vis_end = vis_end.max(e);
             let top = origin.y + tops[li];
             if let Row::Header(g) = pane.rows[s] {
-                let rect =
-                    Rect::from_min_size(pos2(origin.x, top + 4.0), vec2(body.width(), row_h()));
-                let resp =
-                    ui.interact(rect, ui.scope_id().with(("gh", pane.id, g)), Sense::click());
-                let p = ui.painter_at(rect);
-                group_header(ui, &p, rect, pane, g, resp.hovered());
-                if resp.clicked() {
-                    pane.toggle_group(g);
-                }
+                grid_header(ui, pane, g, pos2(origin.x, top + 4.0), body.width());
                 continue;
             }
             for (k, row) in (s..e).enumerate() {
@@ -1566,9 +1565,20 @@ fn grid(ui: &mut Ui, pane: &mut Pane, cx: &mut ViewCtx, actions: &mut Vec<Action
     }
 }
 
+/// A group's heading between lines of pictures; a click folds the group.
+pub(super) fn grid_header(ui: &Ui, pane: &mut Pane, g: u16, at: Pos2, width: f32) {
+    let rect = Rect::from_min_size(at, vec2(width, row_h()));
+    let resp = ui.interact(rect, ui.scope_id().with(("gh", pane.id, g)), Sense::click());
+    let p = ui.painter_at(rect);
+    group_header(ui, &p, rect, pane, g, resp.hovered());
+    if resp.clicked() {
+        pane.toggle_group(g);
+    }
+}
+
 /// Strength of the outline around the item the keyboard is on: shown only
 /// while moving with the keys, then it fades. A click hides it at once.
-fn key_ring(ui: &Ui, pane: &mut Pane) -> f32 {
+pub(super) fn key_ring(ui: &Ui, pane: &mut Pane) -> f32 {
     const SHOW: f32 = 1.5;
     const FADE: f32 = 0.25;
     if ui.input(|i| i.pointer.any_pressed()) {

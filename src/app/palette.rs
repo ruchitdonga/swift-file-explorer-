@@ -170,6 +170,18 @@ impl App {
                 Do::View(ViewMode::Tiles),
             ),
             e(
+                "View: Photos",
+                "Ctrl+Shift+9",
+                Glyph::Grid,
+                Do::View(ViewMode::Photos),
+            ),
+            e(
+                "View: Columns",
+                "Ctrl+Shift+0",
+                Glyph::Dual,
+                Do::View(ViewMode::Columns),
+            ),
+            e(
                 "View: Content",
                 "Ctrl+Shift+8",
                 Glyph::Details,

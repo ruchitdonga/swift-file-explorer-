@@ -312,6 +312,17 @@ impl<K: Hash + Eq + Clone, V> Lru<K, V> {
         self.order.insert(self.tick, k.clone());
         self.map.insert(k, (v, cost, self.tick));
         self.cost += cost;
+        self.trim();
+    }
+
+    pub fn set_limit(&mut self, limit: usize) {
+        if self.limit != limit {
+            self.limit = limit;
+            self.trim();
+        }
+    }
+
+    fn trim(&mut self) {
         while self.cost > self.limit && self.map.len() > 1 {
             let Some((&t, _)) = self.order.iter().next() else {
                 break;

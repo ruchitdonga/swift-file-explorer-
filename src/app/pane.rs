@@ -295,6 +295,8 @@ pub struct Pane {
     pub dup_checked: std::collections::HashSet<PathBuf>,
     pub dup_stats: Arc<crate::fs::dupes::DupStats>,
     pub git: super::git_ui::PaneGit,
+    pub photos: super::photos::PanePhotos,
+    pub columns: super::columns::PaneColumns,
 }
 
 impl Pane {
@@ -342,6 +344,8 @@ impl Pane {
             dups: None,
             dup_checked: Default::default(),
             git: Default::default(),
+            photos: Default::default(),
+            columns: Default::default(),
             dup_stats: Default::default(),
         }
     }
@@ -407,8 +411,13 @@ impl Pane {
             return;
         }
         if let Some(p) = self.loc.path() {
+            // Going through columns stays in columns.
+            let columns = self.view == ViewMode::Columns;
             (self.view, self.sort, self.group) =
                 settings.view_of(p, crate::platform::downloads_folder());
+            if columns {
+                self.view = ViewMode::Columns;
+            }
         } else {
             // Recycle Bin, tags, duplicates…: don't inherit the last
             // place's view (e.g. Gallery's grid grouped by month).

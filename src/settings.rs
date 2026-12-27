@@ -28,6 +28,10 @@ pub enum ViewMode {
     Tiles,
     /// Explorer's Content: tall rows with details and date.
     Content,
+    /// Pictures in their own shapes, filling the width.
+    Photos,
+    /// Finder's columns: the folders above, this one, and the selection.
+    Columns,
 }
 
 /// Icon size for the icon (grid) layout, like Explorer's icon views.

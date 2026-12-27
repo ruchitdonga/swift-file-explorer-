@@ -239,13 +239,35 @@ impl App {
             self.pane().view,
             crate::settings::ViewMode::Grid | crate::settings::ViewMode::Tiles
         );
-        let cols = self.pane().grid_cols.max(1) as isize;
+        let photos = self.pane().view == crate::settings::ViewMode::Photos;
+        let columns = super::columns::on(self.pane());
+        if photos && matches!(key, Key::ArrowDown | Key::ArrowUp) {
+            let p = self.pane_mut();
+            if let Some(cur) = p.cursor
+                && let Some(to) = super::photos::up_down(p, cur, key == Key::ArrowDown)
+            {
+                move_cursor(p, to as isize - cur as isize, m);
+                return;
+            }
+        }
+        let grid = grid || photos;
+        let cols = if photos {
+            1
+        } else {
+            self.pane().grid_cols.max(1) as isize
+        };
         let page = ((self.pane().vs.view_h / super::view::row_h()) as isize).max(1);
         match key {
             Key::ArrowDown => move_cursor(self.pane_mut(), if grid { cols } else { 1 }, m),
             Key::ArrowUp => move_cursor(self.pane_mut(), if grid { -cols } else { -1 }, m),
             Key::ArrowRight if grid => move_cursor(self.pane_mut(), 1, m),
             Key::ArrowLeft if grid => move_cursor(self.pane_mut(), -1, m),
+            Key::ArrowRight if columns => self.column_in(),
+            Key::ArrowLeft if columns => {
+                if self.pane().path().is_some_and(|p| p.parent().is_some()) {
+                    self.go_up();
+                }
+            }
             Key::PageDown => move_cursor(self.pane_mut(), page, m),
             Key::PageUp => move_cursor(self.pane_mut(), -page, m),
             Key::Home => move_cursor(self.pane_mut(), -(isize::MAX / 2), m),
@@ -262,6 +284,8 @@ impl App {
             Key::Num4 if ctrl && m.shift => self.set_icon_view(IconSize::Small),
             Key::Num7 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Tiles),
             Key::Num8 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Content),
+            Key::Num9 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Photos),
+            Key::Num0 if ctrl && m.shift => self.set_view(crate::settings::ViewMode::Columns),
             // A space inside a name being typed ("new f") is part of it.
             Key::Space
                 if !m.any()
