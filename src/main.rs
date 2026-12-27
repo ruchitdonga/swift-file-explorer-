@@ -20,6 +20,7 @@ mod memory;
 mod meta;
 mod model;
 mod msg;
+mod nearby;
 mod picker;
 mod platform;
 mod quick;

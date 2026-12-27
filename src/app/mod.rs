@@ -17,6 +17,7 @@ mod git_ui;
 mod icons;
 mod keys;
 mod memory_ui;
+mod nearby_ui;
 mod ops_ui;
 mod palette;
 mod pane;
@@ -278,6 +279,7 @@ pub struct App {
     ctx: egui::Context,
     settings: Settings,
     pick: pick_ui::PickState,
+    nearby: nearby_ui::NearbyUi,
     settings_dirty: bool,
     last_save: Instant,
     /// Hash of the open tabs as last saved (see `tabs_hash`).
@@ -365,6 +367,7 @@ impl App {
             ctx: ctx.clone(),
             settings,
             pick: Default::default(),
+            nearby: Default::default(),
             settings_dirty: false,
             last_save: Instant::now(),
             saved_tabs: None,
@@ -2131,6 +2134,7 @@ impl eframe::App for App {
             ));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+        self.pick_keys(&ctx);
         self.handle_keys(&ctx);
         self.search_tick(&ctx);
         let pal = theme::pal_ctx(&ctx);
@@ -2318,6 +2322,11 @@ impl eframe::App for App {
         #[cfg(windows)]
         if self.hwnd == 0 {
             self.hwnd = platform::windows::shell::main_window();
+            if self.hwnd != 0
+                && let Some(p) = &self.opts.pick
+            {
+                platform::windows::place::over(self.hwnd, p.owner);
+            }
         }
         // Swift draws the title bar: ask Windows 11 for rounded corners.
         #[cfg(windows)]
@@ -2365,6 +2374,8 @@ impl eframe::App for App {
         self.taskbar_tick();
         self.dial_ui(&ctx);
         self.toasts_ui(&ctx);
+        self.nearby_tick(&ctx);
+        self.nearby_ui(&ctx);
         self.handle_actions(&ctx);
         // Remember the open tabs soon after they change, not only on exit:
         // Windows shutting down or a crash would lose them.
@@ -2457,6 +2468,7 @@ impl eframe::App for App {
         self.gdrive.handle = None;
         self.remotes = remotes_ui::Remotes::default();
         self.dl.close();
+        self.nearby_close();
     }
 }
 

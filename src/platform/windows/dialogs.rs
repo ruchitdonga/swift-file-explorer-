@@ -21,7 +21,7 @@ use super::hotkey::{
 use crate::picker::Kind;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -29,11 +29,11 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_CLICK, CB_GETCOUNT, CB_GETCURSEL, CB_GETLBTEXT, CB_GETLBTEXTLEN, CB_SETCURSEL,
-    CBN_SELCHANGE, EVENT_SYSTEM_FOREGROUND, EnumChildWindows, EnumWindows, GA_ROOTOWNER, GW_OWNER,
-    GWL_STYLE, GetAncestor, GetDlgCtrlID, GetDlgItem, GetForegroundWindow, GetParent, GetWindow,
-    GetWindowLongW, IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW,
-    SendMessageTimeoutW, SetForegroundWindow, ShowWindow, WINEVENT_OUTOFCONTEXT, WM_COMMAND,
-    WM_GETTEXT, WS_VISIBLE,
+    CBN_SELCHANGE, CBN_SELENDOK, EVENT_SYSTEM_FOREGROUND, EnumChildWindows, EnumWindows,
+    GA_ROOTOWNER, GW_OWNER, GWL_STYLE, GetAncestor, GetDlgCtrlID, GetDlgItem, GetForegroundWindow,
+    GetParent, GetWindow, GetWindowLongW, IsWindow, IsWindowVisible, PostMessageW,
+    SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
+    WINEVENT_OUTOFCONTEXT, WM_COMMAND, WM_GETTEXT, WS_VISIBLE,
 };
 use windows::core::{BOOL, PCWSTR};
 use winreg::RegKey;
@@ -290,11 +290,14 @@ fn choose_type(combo: HWND, i: usize) {
         return;
     }
     send(combo, CB_SETCURSEL, i, 0);
-    // The dialog only learns of it from this message.
+    // The dialog only learns of it from these messages (the Save dialog
+    // needs both).
     // SAFETY: plain window queries.
     let (parent, id) = unsafe { (GetParent(combo).unwrap_or_default(), GetDlgCtrlID(combo)) };
-    let w = (id as usize & 0xFFFF) | (CBN_SELCHANGE as usize) << 16;
-    send(parent, WM_COMMAND, w, combo.0 as isize);
+    for code in [CBN_SELENDOK, CBN_SELCHANGE] {
+        let w = (id as usize & 0xFFFF) | (code as usize) << 16;
+        send(parent, WM_COMMAND, w, combo.0 as isize);
+    }
 }
 
 /// The folder the dialog shows, from its address bar.
@@ -597,6 +600,30 @@ fn pick(exe: &Path, kind: Kind, a: &Asked, back: HWND) -> Option<crate::picker::
     Some(r)
 }
 
+/// While `f` runs: some programs show their dialog once more after we have
+/// hidden it.
+fn keep_hidden<T>(dlg: HWND, f: impl FnOnce() -> T) -> T {
+    let done = AtomicBool::new(false);
+    let h = dlg.0 as isize;
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let t = Instant::now();
+            while !done.load(SeqCst) {
+                let dlg = HWND(h as *mut _);
+                // SAFETY: plain window query.
+                if unsafe { IsWindowVisible(dlg) }.as_bool() {
+                    hide(dlg, true);
+                }
+                let early = t.elapsed() < Duration::from_secs(3);
+                std::thread::park_timeout(Duration::from_millis(if early { 40 } else { 500 }));
+            }
+        });
+        let r = f();
+        done.store(true, SeqCst);
+        r
+    })
+}
+
 /// Handle one dialog: hide it, run Swift's picker, answer. `before` was in
 /// front before the dialog.
 fn take_over(dlg: HWND, kind: Kind, exe: &Path, before: HWND) {
@@ -613,7 +640,8 @@ fn take_over(dlg: HWND, kind: Kind, exe: &Path, before: HWND) {
     };
     let mut asked = read(dlg, owner, kind);
     loop {
-        let Some(got) = pick(exe, kind, &asked, back) else {
+        let got = keep_hidden(dlg, || pick(exe, kind, &asked, back));
+        let Some(got) = got else {
             return restore(dlg);
         };
         if !alive(dlg) {

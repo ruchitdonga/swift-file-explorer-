@@ -31,8 +31,10 @@ function Go($who, $exe, $mode) {
     # A folder of its own: Windows remembers the last one, and Enter on the
     # folder it already shows does nothing.
     $sub = "$files\sub $label"; New-Item -ItemType Directory -Force $sub | Out-Null; "two" | Set-Content "$sub\two.txt"
-    Keys $sub; Keys "{ENTER}"; if (-not (Test-Path $env:UP_OUT)) { Keys "{ENTER}" } }
-  elseif ($mode -ne "restart") { if ($open -match "^FRONT=[^>]*Swift") { Keys "one" } else { Keys "$files\one.txt" }; Keys "{ENTER}" }
+    if ($open -match "^FRONT=[^>]*Swift") { Keys "^l"; Keys $sub; Keys "{ENTER}"; Keys "^{ENTER}" }
+    else { Keys $sub; Keys "{ENTER}" }
+    if (-not (Test-Path $env:UP_OUT)) { Keys "{ENTER}" } }
+  elseif ($mode -ne "restart") { if ($open -match "^FRONT=[^>]*Swift") { Keys "^l"; Keys $files; Keys "{ENTER}"; Keys "one" } else { Keys "$files\one.txt" }; Keys "{ENTER}" }
   Start-Sleep 3; $script:tops = [W]::Tops()
   $script:got = if (Test-Path $env:UP_OUT) { Get-Content $env:UP_OUT } else { "NO ANSWER" }
   $ev = if (Test-Path "$env:UP_OUT.events") { (Get-Content "$env:UP_OUT.events") -join "," } else { "" }

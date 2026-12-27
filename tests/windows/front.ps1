@@ -20,7 +20,9 @@ function Upload($label, $exe, $mode, $cancel) {
   $out = Join-Path $env:RUNNER_TEMP "front-$label.txt"; Remove-Item $out -ErrorAction SilentlyContinue
   $n = Start-Process node "tests/windows/chrome.mjs `"$out`" hold $mode" -PassThru -WindowStyle Hidden
   Start-Sleep 16; Write-Host "INFO $label open:  $([W]::Tops())"; Shot "front-$label-open"
-  if ($cancel) { Keys "%{F4}" } elseif ($mode -eq "folder") { Keys "$files\sub{ENTER}"; Keys "{ENTER}" } else { Keys "one"; Keys "{ENTER}" }
+  if ($cancel) { Keys "%{F4}" } elseif ($mode -eq "folder") {
+    if ([W]::Tops() -match "^FRONT=[^>]*Swift") { Keys "^l"; Keys "$files\sub{ENTER}"; Keys "^{ENTER}" } else { Keys "$files\sub{ENTER}"; Keys "{ENTER}" } }
+  else { Keys "one"; Keys "{ENTER}" }
   foreach ($i in 1..4) { Start-Sleep -Milliseconds 900; $t = [W]::Tops(); Write-Host "INFO $label after: $t" }
   Shot "front-$label"; $script:got = if (Test-Path $out) { Get-Content $out } else { "" }; $script:tops = $t
 }

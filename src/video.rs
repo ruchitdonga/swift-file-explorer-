@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Largest picture asked for: more would only cost memory in a preview.
-const MAX_W: u32 = 1600;
-const MAX_H: u32 = 900;
+pub const MAX_W: u32 = 1600;
+pub const MAX_H: u32 = 900;
 const FPS: f64 = 30.0;
 const RATE: u32 = 48_000;
 

@@ -319,6 +319,11 @@ pub struct Settings {
     pub git_status: bool,
     /// Keep thumbnails on disk (see `thumbstore`).
     pub save_thumbnails: bool,
+    /// Sending to other PCs: can they find this one, the name they see
+    /// ("" = the computer's), and no question for remembered ones.
+    pub nearby_receive: bool,
+    pub nearby_name: String,
+    pub nearby_auto: bool,
     /// Videos in the Space preview.
     pub video_volume: f32,
     pub video_muted: bool,
@@ -417,6 +422,9 @@ impl Default for Settings {
             cloud_auto_mount: Vec::new(),
             default_file_manager: false,
             animations: true,
+            nearby_receive: false,
+            nearby_name: String::new(),
+            nearby_auto: false,
             video_volume: 0.8,
             video_muted: false,
             selection_bar: true,

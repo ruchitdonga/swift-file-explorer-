@@ -1,27 +1,37 @@
 //! Video for the Space preview through Windows' own player (Media
 //! Foundation's media engine, the one behind the Films & TV app and web
-//! pages). It decodes on the graphics card and draws into a child window.
-//! UI thread only.
+//! pages). It decodes on the graphics card; each picture is scaled there to
+//! the size a preview needs, and then handed to Swift, which draws it like
+//! everything else. UI thread only.
 //!
 //! mfplat.dll is loaded when it is needed: some Windows editions ("N") come
 //! without it, and linking to it would keep Swift from starting there.
 
-use crate::video::{Sound, State};
+use crate::video::{Frame, MAX_H, MAX_W, Sound, State};
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering::AcqRel, Ordering::Relaxed};
-use windows::Win32::Foundation::{E_NOINTERFACE, HWND};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{E_NOINTERFACE, HMODULE, RECT};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
+    ID3D11Multithread, ID3D11Texture2D,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFMediaEngine, IMFMediaEngineClassFactory,
-    IMFMediaEngineEx, IMFMediaEngineNotify, IMFMediaEngineNotify_Vtbl, MF_MEDIA_ENGINE_CALLBACK,
-    MF_MEDIA_ENGINE_PLAYBACK_HWND,
+    CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEngine,
+    IMFMediaEngineClassFactory, IMFMediaEngineNotify, IMFMediaEngineNotify_Vtbl,
+    MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, MoveWindow, SW_HIDE, SW_SHOWNA, ShowWindow, WINDOW_EX_STYLE,
-    WS_CHILD, WS_CLIPSIBLINGS,
-};
 use windows::core::{BSTR, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, s, w};
 
 /// The object the engine tells about its events: written out by hand, as
@@ -89,89 +99,252 @@ fn notify(wake: impl Fn() + Send + Sync + 'static) -> IMFMediaEngineNotify {
     unsafe { IMFMediaEngineNotify::from_raw(Box::into_raw(n).cast()) }
 }
 
-/// `MFStartup` once, and an empty attribute store.
-fn attributes() -> Option<IMFAttributes> {
+/// `MFStartup` once; an empty attribute store and a device manager.
+fn platform() -> Option<(IMFAttributes, IMFDXGIDeviceManager, u32)> {
     type Startup = unsafe extern "system" fn(u32, u32) -> HRESULT;
     type Create = unsafe extern "system" fn(*mut Option<IMFAttributes>, u32) -> HRESULT;
+    type Manager =
+        unsafe extern "system" fn(*mut u32, *mut Option<IMFDXGIDeviceManager>) -> HRESULT;
     const MF_VERSION: u32 = 0x0002_0070;
-    // SAFETY: the two functions have these documented signatures; the
-    // library stays loaded; `out` is valid for the call.
+    // SAFETY: the three functions have these documented signatures; the
+    // library stays loaded; the outputs are valid for the calls.
     unsafe {
         let lib = LoadLibraryW(w!("mfplat.dll")).ok()?;
         let startup: Startup = std::mem::transmute(GetProcAddress(lib, s!("MFStartup"))?);
         let create: Create = std::mem::transmute(GetProcAddress(lib, s!("MFCreateAttributes"))?);
+        let manager: Manager =
+            std::mem::transmute(GetProcAddress(lib, s!("MFCreateDXGIDeviceManager"))?);
         static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*STARTED.get_or_init(|| startup(MF_VERSION, 0).is_ok()) {
             return None;
         }
-        let mut out = None;
-        create(&mut out, 2).ok().ok()?;
-        out
+        let (mut attr, mut man, mut token) = (None, None, 0u32);
+        create(&mut attr, 3).ok().ok()?;
+        manager(&mut token, &mut man).ok().ok()?;
+        Some((attr?, man?, token))
     }
+}
+
+/// The graphics card, or Windows' software one where there is none.
+fn device() -> Option<(ID3D11Device, ID3D11DeviceContext)> {
+    let make = |kind: D3D_DRIVER_TYPE, flags: D3D11_CREATE_DEVICE_FLAG| {
+        let (mut d, mut c) = (None, None);
+        // SAFETY: both outputs are valid for the call.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                kind,
+                HMODULE::default(),
+                flags,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut d),
+                None,
+                Some(&mut c),
+            )
+            .ok()?;
+        }
+        Some((d?, c?))
+    };
+    let bgra = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    let (d, c) = make(
+        D3D_DRIVER_TYPE_HARDWARE,
+        bgra | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    )
+    .or_else(|| make(D3D_DRIVER_TYPE_WARP, bgra))?;
+    // The engine uses it from threads of its own.
+    let m: ID3D11Multithread = d.cast().ok()?;
+    // SAFETY: plain call on our own device.
+    unsafe {
+        let _ = m.SetMultithreadProtected(true);
+    }
+    Some((d, c))
+}
+
+/// Where pictures land: one the engine draws into, one we may read.
+struct Target {
+    size: [u32; 2],
+    draw: ID3D11Texture2D,
+    read: ID3D11Texture2D,
+}
+
+fn target(d: &ID3D11Device, size: [u32; 2]) -> Option<Target> {
+    let make = |read: bool| {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: size[0],
+            Height: size[1],
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: if read {
+                D3D11_USAGE_STAGING
+            } else {
+                D3D11_USAGE_DEFAULT
+            },
+            BindFlags: if read {
+                0
+            } else {
+                (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32
+            },
+            CPUAccessFlags: if read {
+                D3D11_CPU_ACCESS_READ.0 as u32
+            } else {
+                0
+            },
+            MiscFlags: 0,
+        };
+        let mut t = None;
+        // SAFETY: desc and the output are valid for the call.
+        unsafe { d.CreateTexture2D(&desc, None, Some(&mut t)).ok()? };
+        t
+    };
+    Some(Target {
+        size,
+        draw: make(false)?,
+        read: make(true)?,
+    })
 }
 
 pub struct Player {
     engine: IMFMediaEngine,
-    hwnd: HWND,
-    /// Child window: place in the parent (physical pixels), shown?
-    rect: [i32; 4],
-    shown: bool,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    target: Option<Target>,
+    /// Time of the picture last taken.
+    last: i64,
+    /// The last play, jump or opening: its picture comes a moment later.
+    touched: Cell<Instant>,
 }
 
 impl Player {
     pub fn open(
-        parent: isize,
         path: &Path,
         sound: Sound,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Option<Self> {
         super::shell::com_init();
-        let attr = attributes()?;
+        let (attr, manager, token) = platform()?;
+        let (device, context) = device()?;
         let notify = notify(wake);
-        // SAFETY: plain Win32/COM calls on the UI thread; every pointer
-        // passed lives for the duration of its call.
-        unsafe {
+        // SAFETY: plain COM calls on the UI thread; every pointer passed
+        // lives for the duration of its call.
+        let engine = unsafe {
+            manager.ResetDevice(&device, token).ok()?;
             let factory: IMFMediaEngineClassFactory =
                 CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)
                     .ok()?;
-            // A static control lets clicks through to Swift's window.
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                w!(""),
-                WS_CHILD | WS_CLIPSIBLINGS,
-                0,
-                0,
-                16,
-                16,
-                Some(HWND(parent as *mut _)),
-                None,
-                None,
-                None,
+            attr.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify).ok()?;
+            attr.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &manager)
+                .ok()?;
+            attr.SetUINT32(
+                &MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
+                DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32,
             )
             .ok()?;
-            let engine = (|| {
-                attr.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify).ok()?;
-                attr.SetUINT64(&MF_MEDIA_ENGINE_PLAYBACK_HWND, hwnd.0 as u64)
-                    .ok()?;
-                let e = factory.CreateInstance(0, &attr).ok()?;
-                e.SetVolume(f64::from(sound.level())).ok()?;
-                e.SetAutoPlay(true).ok()?;
-                e.SetSource(&BSTR::from(path.to_string_lossy().as_ref()))
-                    .ok()?;
-                Some(e)
-            })();
-            let Some(engine) = engine else {
-                let _ = DestroyWindow(hwnd);
-                return None;
-            };
-            Some(Self {
-                engine,
-                hwnd,
-                rect: [0, 0, 16, 16],
-                shown: false,
-            })
+            factory.CreateInstance(0, &attr).ok()?
+        };
+        let p = Self {
+            engine,
+            device,
+            context,
+            target: None,
+            last: i64::MIN,
+            touched: Cell::new(Instant::now()),
+        };
+        // SAFETY: as above; `p` shuts the engine down if one of them fails.
+        unsafe {
+            p.engine.SetVolume(f64::from(sound.level())).ok()?;
+            p.engine.SetAutoPlay(true).ok()?;
+            p.engine
+                .SetSource(&BSTR::from(path.to_string_lossy().as_ref()))
+                .ok()?;
         }
+        Some(p)
+    }
+
+    /// Size for the picture: its own, or what fits a preview.
+    fn size(&self) -> Option<[u32; 2]> {
+        let (mut w, mut h) = (0u32, 0u32);
+        let (mut ax, mut ay) = (0u32, 0u32);
+        // SAFETY: the outputs are valid for the calls.
+        unsafe {
+            self.engine
+                .GetNativeVideoSize(Some(&mut w), Some(&mut h))
+                .ok()?;
+            let _ = self
+                .engine
+                .GetVideoAspectRatio(Some(&mut ax), Some(&mut ay));
+        }
+        if w == 0 || h == 0 {
+            return None;
+        }
+        // Some videos have pixels that aren't square.
+        let (h, w) = (f64::from(h), f64::from(w));
+        let w = if ax > 0 && ay > 0 {
+            h * f64::from(ax) / f64::from(ay)
+        } else {
+            w
+        };
+        let k = (f64::from(MAX_W) / w).min(f64::from(MAX_H) / h).min(1.0);
+        Some([w, h].map(|v| (v * k).round().max(2.0) as u32))
+    }
+
+    /// The newest picture, once.
+    pub fn frame(&mut self) -> Option<Frame> {
+        // SAFETY: plain calls on our own engine, device and textures; the
+        // mapped memory is `RowPitch * height` bytes and is only read
+        // before Unmap.
+        unsafe {
+            // Also "fine" when there is nothing new: the time tells.
+            let at = self.engine.OnVideoStreamTick().ok()?;
+            if at == self.last {
+                return None;
+            }
+            let size = self.size()?;
+            if self.target.as_ref().is_none_or(|t| t.size != size) {
+                self.target = target(&self.device, size);
+            }
+            let t = self.target.as_ref()?;
+            let [w, h] = size;
+            let all = RECT {
+                left: 0,
+                top: 0,
+                right: w as i32,
+                bottom: h as i32,
+            };
+            self.engine
+                .TransferVideoFrame(&t.draw, None, &all, None)
+                .ok()?;
+            self.last = at;
+            self.context.CopyResource(&t.read, &t.draw);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&t.read, 0, D3D11_MAP_READ, 0, Some(&mut m))
+                .ok()?;
+            let (w, h) = (w as usize, h as usize);
+            let mut rgba = Vec::with_capacity(w * h * 4);
+            for y in 0..h {
+                let row = m.pData.cast::<u8>().add(y * m.RowPitch as usize);
+                let row = std::slice::from_raw_parts(row, w * 4);
+                rgba.extend(
+                    row.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .flat_map(|p| [p[2], p[1], p[0], 255]),
+                );
+            }
+            self.context.Unmap(&t.read, 0);
+            Some(Frame { rgba, size: [w, h] })
+        }
+    }
+
+    /// A picture may come any moment, although nothing plays.
+    pub fn expects(&self) -> bool {
+        self.touched.get().elapsed() < Duration::from_millis(1500)
     }
 
     pub fn state(&self) -> State {
@@ -201,19 +374,8 @@ impl Player {
         }
     }
 
-    /// Width / height of the picture.
-    pub fn aspect(&self) -> Option<f32> {
-        let (mut w, mut h) = (0u32, 0u32);
-        // SAFETY: both outputs are valid for the call.
-        unsafe {
-            self.engine
-                .GetVideoAspectRatio(Some(&mut w), Some(&mut h))
-                .ok()?;
-        }
-        (w > 0 && h > 0).then(|| w as f32 / h as f32)
-    }
-
     pub fn play(&self, on: bool) {
+        self.touched.set(Instant::now());
         // SAFETY: plain calls on our own engine.
         unsafe {
             if on {
@@ -227,6 +389,7 @@ impl Player {
         }
     }
     pub fn seek(&self, to: f64) {
+        self.touched.set(Instant::now());
         // SAFETY: as above.
         unsafe {
             let _ = self.engine.SetCurrentTime(to);
@@ -250,42 +413,13 @@ impl Player {
             let _ = self.engine.SetLoop(on);
         }
     }
-
-    /// Put the picture at `rect` (x, y, w, h in the parent's physical
-    /// pixels), or hide it.
-    pub fn place(&mut self, rect: Option<[i32; 4]>) {
-        // SAFETY: our own child window and engine; r outlives the call.
-        unsafe {
-            if let Some(rect) = rect
-                && rect != self.rect
-            {
-                self.rect = rect;
-                let [x, y, w, h] = rect;
-                let _ = MoveWindow(self.hwnd, x, y, w, h, true);
-                if let Ok(ex) = self.engine.cast::<IMFMediaEngineEx>() {
-                    let r = windows::Win32::Foundation::RECT {
-                        left: 0,
-                        top: 0,
-                        right: w,
-                        bottom: h,
-                    };
-                    let _ = ex.UpdateVideoStream(None, Some(&r), None);
-                }
-            }
-            if rect.is_some() != self.shown {
-                self.shown = rect.is_some();
-                let _ = ShowWindow(self.hwnd, if self.shown { SW_SHOWNA } else { SW_HIDE });
-            }
-        }
-    }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // SAFETY: stop the engine before its window goes.
+        // SAFETY: the engine is ours and not used afterwards.
         unsafe {
             let _ = self.engine.Shutdown();
-            let _ = DestroyWindow(self.hwnd);
         }
     }
 }

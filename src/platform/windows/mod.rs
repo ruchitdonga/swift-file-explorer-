@@ -11,6 +11,7 @@ pub mod hotkey;
 pub mod install;
 pub mod memory;
 pub mod mft;
+pub mod place;
 pub mod preview_host;
 pub mod props;
 pub mod quick;

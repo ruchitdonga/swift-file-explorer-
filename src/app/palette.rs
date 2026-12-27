@@ -264,6 +264,12 @@ impl App {
                 Do::Cmd(Cmd::DiskUsage),
             ),
             e(
+                "Send to another PC…",
+                "over Wi-Fi, like AirDrop",
+                Glyph::Forward,
+                Do::Cmd(Cmd::SendNearby),
+            ),
+            e(
                 "Find duplicate files",
                 "",
                 Glyph::Copy,
@@ -393,6 +399,7 @@ impl App {
                 | Cmd::Checksums
                 | Cmd::WhoLocks
                 | Cmd::AddToShelf
+                | Cmd::SendNearby
                 | Cmd::CreateShortcut,
             ) if self.pane().selected().is_empty() => {
                 self.toast(super::ToastKind::Info, "Select something first");

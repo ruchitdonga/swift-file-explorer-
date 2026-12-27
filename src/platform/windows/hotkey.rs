@@ -18,6 +18,7 @@ use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM,
 };
 use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_CONTROL, MOD_NOREPEAT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
 };
@@ -288,6 +289,20 @@ fn in_save_host(h: HWND) -> bool {
 
 pub(super) fn set_text(edit: HWND, text: &str) {
     let w = super::wide(text);
+    // The Save dialog only learns of typed text: a plain "set" shows the
+    // new name and then saves under the old one.
+    // SAFETY: plain window query.
+    if unsafe { GetDlgCtrlID(edit) } == SAVE_BOX {
+        // SAFETY: both messages are marshalled across processes; w outlives
+        // the calls, and the timeout keeps a hung dialog from blocking us.
+        unsafe {
+            let to = SMTO_ABORTIFHUNG;
+            let _ = SendMessageTimeoutW(edit, EM_SETSEL, WPARAM(0), LPARAM(-1), to, 1000, None);
+            let text = LPARAM(w.as_ptr() as isize);
+            let _ = SendMessageTimeoutW(edit, EM_REPLACESEL, WPARAM(1), text, to, 1000, None);
+        }
+        return;
+    }
     // SAFETY: WM_SETTEXT is marshalled across processes; w outlives the
     // call, and the timeout keeps a hung dialog from blocking us.
     unsafe {

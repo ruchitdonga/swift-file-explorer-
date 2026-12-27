@@ -286,6 +286,19 @@ impl App {
         }
     }
 
+    /// Ctrl+Enter: "Select folder" (Enter alone opens a folder).
+    pub(super) fn pick_keys(&mut self, ctx: &egui::Context) {
+        let Some(req) = self.opts.pick.clone() else {
+            return;
+        };
+        if req.kind == Kind::Folder
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter))
+            && let Some(f) = self.picked_folder()
+        {
+            self.pick_done(&req, vec![f]);
+        }
+    }
+
     fn folder_bar(&mut self, ui: &mut Ui, req: &PickRequest) {
         let pal = super::theme::pal(ui);
         let folder = self.picked_folder();
@@ -299,7 +312,7 @@ impl App {
             }))
             .fill(if ok { pal.accent } else { pal.button })
             .min_size(vec2(120.0, 28.0));
-            if ui.add_enabled(ok, b).clicked()
+            if ui.add_enabled(ok, b).on_hover_text("Ctrl+Enter").clicked()
                 && let Some(f) = &folder
             {
                 self.pick_done(req, vec![f.clone()]);

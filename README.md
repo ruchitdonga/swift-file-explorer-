@@ -480,6 +480,11 @@ cargo test
   asks. Cancel cancels; "Windows' dialog", or holding **Shift** while the
   dialog opens, gets you the usual one. See
   [File dialogs in other apps](#file-dialogs-in-other-apps).
+- **Send to another PC** over Wi-Fi or cable, like AirDrop (right-click ›
+  "Send to another PC…", or Ctrl+K, "send"): PCs with Swift in your network
+  are found by themselves, files go straight there, encrypted, without
+  internet or account. Receiving is off by default (Settings › Send over
+  Wi-Fi). See [Sending to other PCs](#sending-to-other-pcs).
 - **Ctrl+G in file dialogs** (Windows, Settings, off by default): in a
   standard Open or Save dialog, such as a browser's upload picker, Ctrl+G
   goes to the folder open in Swift and types the names of the files
@@ -735,6 +740,38 @@ Integration shows "Running" next to the switch, or a Start button.
 This covers upload buttons in browsers too, since they show the same
 Windows dialog. The browser extension below is only needed on Linux, or if
 you want uploads without the Windows dialog in between.
+
+### Sending to other PCs
+
+Both PCs need Swift and the same network. On the receiving one, switch on
+**Receive files** (Settings › Send over Wi-Fi, off by default); it works while
+Swift is open. On the other, select files or folders, right-click, "Send to
+another PC…" and click the PC. If it isn't found (some guest networks keep
+devices apart), type its address (like `192.168.1.20`).
+
+- Both screens show a **six-digit code**. If it is the same, nobody is in
+  between. The names of your files are sent only after you say so, and the
+  files only after "Accept" on the other PC.
+- **Remember this PC**, ticked on both sides, skips the code next time; the
+  PCs then prove to each other who they are. "Accept from remembered PCs
+  without asking" is a switch of its own, off by default. *Forget* removes one.
+- Files arrive in **Downloads**, and only when all of them have come. Nothing
+  that exists is replaced: a second `a.txt` gets another name. On Windows they
+  are marked as coming from another computer, as a browser does.
+- Links are not followed, and files that can't be read are left out and
+  counted. Up to 100,000 files at once.
+
+How it is protected: a fresh key for each connection (ECDH, P-256), AES-256-GCM
+for everything after it, and the code is fixed before either side can see the
+other's key, so a PC in between has one guess in a million. Windows' own
+encryption is used there, `ring` on Linux. Only addresses of local networks
+are answered. A PC you decline can't ask again for a while. This is Swift's own
+protocol; no one outside has examined it.
+
+It uses UDP and TCP port 47821, only while receiving is on (sending opens no
+port for others). Windows' firewall may ask once: allow *private networks*. No
+registry key is touched. The remembered PCs are in `nearby.json` next to the
+settings, encrypted for your Windows account (on Linux readable by you only).
 
 ### Browser uploads
 

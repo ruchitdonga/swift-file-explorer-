@@ -13,16 +13,14 @@ pub const BAR_H: f32 = 46.0;
 const REST: f64 = 2.5;
 
 enum Engine {
-    Ffmpeg {
-        player: crate::video::Player,
-        tex: Option<egui::TextureHandle>,
-    },
+    Ffmpeg(crate::video::Player),
     #[cfg(windows)]
     Windows(crate::platform::windows::video::Player),
 }
 
 pub struct Video {
     engine: Option<Engine>,
+    tex: Option<egui::TextureHandle>,
     /// Why nothing plays.
     error: Option<String>,
     path: PathBuf,
@@ -35,7 +33,7 @@ pub struct Video {
 macro_rules! each {
     ($self:ident, $p:ident => $e:expr) => {
         match &$self.engine {
-            Some(Engine::Ffmpeg { player: $p, .. }) => Some($e),
+            Some(Engine::Ffmpeg($p)) => Some($e),
             #[cfg(windows)]
             Some(Engine::Windows($p)) => Some($e),
             None => None,
@@ -44,9 +42,10 @@ macro_rules! each {
 }
 
 impl Video {
-    pub fn open(ctx: &egui::Context, hwnd: isize, path: &Path, sound: Sound) -> Self {
+    pub fn open(ctx: &egui::Context, path: &Path, sound: Sound) -> Self {
         let mut v = Self {
             engine: None,
+            tex: None,
             error: None,
             path: path.to_path_buf(),
             speed: 1.0,
@@ -56,13 +55,11 @@ impl Video {
         #[cfg(windows)]
         {
             let wake = ctx.clone();
-            v.engine =
-                crate::platform::windows::video::Player::open(hwnd, path, sound, move || {
-                    wake.request_repaint()
-                })
-                .map(Engine::Windows);
+            v.engine = crate::platform::windows::video::Player::open(path, sound, move || {
+                wake.request_repaint()
+            })
+            .map(Engine::Windows);
         }
-        let _ = hwnd;
         if v.engine.is_none() {
             v.use_ffmpeg(ctx, sound);
         }
@@ -76,7 +73,7 @@ impl Video {
             Some(player) => {
                 player.speed(self.speed);
                 player.repeat(self.repeat);
-                self.engine = Some(Engine::Ffmpeg { player, tex: None });
+                self.engine = Some(Engine::Ffmpeg(player));
             }
             None => {
                 self.error = Some(
@@ -122,15 +119,6 @@ impl Video {
     fn set_repeat(&mut self, on: bool) {
         self.repeat = on;
         each!(self, p => p.repeat(on));
-    }
-
-    /// Windows' player draws in its own window, which egui can't cover:
-    /// take it off the screen (menus, closing).
-    pub fn hide(&mut self) {
-        #[cfg(windows)]
-        if let Some(Engine::Windows(p)) = &mut self.engine {
-            p.place(None);
-        }
     }
 }
 
@@ -228,16 +216,7 @@ impl App {
     }
 
     pub(super) fn open_video(&mut self, path: &Path) -> Content {
-        #[cfg(windows)]
-        let hwnd = self.hwnd;
-        #[cfg(not(windows))]
-        let hwnd = 0;
-        Content::Video(Box::new(Video::open(
-            &self.ctx,
-            hwnd,
-            path,
-            self.video_sound(),
-        )))
+        Content::Video(Box::new(Video::open(&self.ctx, path, self.video_sound())))
     }
 
     /// Keys of the player. True = used.
@@ -284,9 +263,8 @@ impl App {
         bare
     }
 
-    /// The picture in `area` and the bar below it. `settled` once the
-    /// window's opening animation is over.
-    pub(super) fn video_body(&mut self, ui: &mut Ui, body: Rect, bare: bool, settled: bool) {
+    /// The picture in `body` and the bar below it.
+    pub(super) fn video_body(&mut self, ui: &mut Ui, body: Rect, bare: bool) {
         let mut sound = self.video_sound();
         let Content::Video(v) = &mut self.quicklook.content else {
             return;
@@ -307,7 +285,6 @@ impl App {
             Rect::from_min_max(body.min, body.max - vec2(0.0, BAR_H + 6.0))
         };
         if let Some(e) = &st.error {
-            v.hide();
             ui.painter().text(
                 area.center(),
                 egui::Align2::CENTER_CENTER,
@@ -323,46 +300,38 @@ impl App {
         if resp.clicked() || resp.double_clicked() {
             v.toggle();
         }
-        match &mut v.engine {
-            Some(Engine::Ffmpeg { player, tex }) => {
-                if let Some(f) = player.frame() {
-                    let img = egui::ColorImage::from_rgba_unmultiplied(f.size, &f.rgba);
-                    match tex {
-                        Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-                        None => {
-                            *tex =
-                                Some(ctx.load_texture("video", img, egui::TextureOptions::LINEAR))
-                        }
-                    }
-                }
-                if let Some(t) = tex {
-                    let s = t.resolution_vec2();
-                    let r = fit(area, s.x / s.y.max(1.0));
-                    ui.painter().add(
-                        egui::epaint::RectShape::filled(
-                            r,
-                            CornerRadius::same(if bare { 0 } else { 8 }),
-                            Color32::WHITE,
-                        )
-                        .with_texture(t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))),
-                    );
-                }
-            }
+        let frame = match &mut v.engine {
+            Some(Engine::Ffmpeg(p)) => p.frame(),
             #[cfg(windows)]
             Some(Engine::Windows(p)) => {
-                let at = (settled && st.ready).then(|| {
-                    let k = ctx.pixels_per_point();
-                    let r = fit(area, p.aspect().unwrap_or(16.0 / 9.0));
-                    [r.left(), r.top(), r.width(), r.height()].map(|v| (v * k).round() as i32)
-                });
-                p.place(at);
-                if st.playing || !settled {
-                    ctx.request_repaint_after(Duration::from_millis(60));
+                // This one has to be asked for each picture.
+                if st.playing || p.expects() {
+                    ctx.request_repaint_after(Duration::from_millis(15));
                 }
+                p.frame()
             }
-            None => {}
+            None => None,
+        };
+        if let Some(f) = frame {
+            let img = egui::ColorImage::from_rgba_unmultiplied(f.size, &f.rgba);
+            let how = egui::TextureOptions::LINEAR;
+            match &mut v.tex {
+                Some(t) => t.set(img, how),
+                None => v.tex = Some(ctx.load_texture("video", img, how)),
+            }
         }
-        let _ = settled;
+        if let Some(t) = &v.tex {
+            let s = t.resolution_vec2();
+            let r = fit(area, s.x / s.y.max(1.0));
+            ui.painter().add(
+                egui::epaint::RectShape::filled(
+                    r,
+                    CornerRadius::same(if bare { 0 } else { 8 }),
+                    Color32::WHITE,
+                )
+                .with_texture(t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))),
+            );
+        }
         if !st.ready {
             ui.put(
                 Rect::from_center_size(area.center(), vec2(32.0, 32.0)),

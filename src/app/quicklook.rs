@@ -391,7 +391,7 @@ impl App {
                 if bare {
                     // A film in full screen, nothing else.
                     ui.painter().rect_filled(panel, 0.0, Color32::BLACK);
-                    self.video_body(ui, panel, true, true);
+                    self.video_body(ui, panel, true);
                     return;
                 }
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(16.0)));
@@ -441,7 +441,7 @@ impl App {
                     0.2,
                 );
                 if video {
-                    self.video_body(ui, body, false, appear >= 1.0);
+                    self.video_body(ui, body, false);
                 }
                 match &self.quicklook.content {
                     Content::Video(_) => {}

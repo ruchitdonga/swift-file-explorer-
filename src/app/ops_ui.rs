@@ -152,6 +152,8 @@ pub enum Cmd {
     DiskUsage,
     /// Find duplicate files under the selected / current folder.
     FindDuplicates,
+    /// Over Wi-Fi to another PC with Swift.
+    SendNearby,
     /// Set up folder rules.
     FolderRules,
     Checksums,
@@ -884,6 +886,7 @@ impl App {
                 }
             }
             Cmd::FolderRules => self.open_rules(),
+            Cmd::SendNearby => self.open_nearby(sel),
             Cmd::FindDuplicates => {
                 // One folder (or nothing) selected: everything in it.
                 // Otherwise: copies of the selected files and folders,
@@ -2132,6 +2135,7 @@ impl App {
                             item(ui, "Create shortcut", "", Cmd::CreateShortcut, true);
                             item(ui, "What's using this?", "", Cmd::WhoLocks, true);
                             item(ui, "Add to shelf", "", Cmd::AddToShelf, true);
+                            item(ui, "Send to another PC…", "", Cmd::SendNearby, true);
                         }
                         if single_dir {
                             item(ui, "Disk usage map", "", Cmd::DiskUsage, true);

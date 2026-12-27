@@ -377,6 +377,7 @@ impl App {
             Page::Integration => self.integration_page(ui),
             Page::Uploads => card(ui, None, |ui| self.browser_uploads_ui(ui)),
             Page::Downloads => self.downloads_page(ui),
+            Page::Nearby => self.nearby_page(ui),
             Page::Cloud => {
                 card(ui, Some("Google Drive"), |ui| self.gdrive_settings(ui));
                 if self
@@ -1517,11 +1518,12 @@ pub enum Page {
     Integration,
     Uploads,
     Downloads,
+    Nearby,
     Cloud,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::General,
         Page::Appearance,
         Page::Files,
@@ -1530,6 +1532,7 @@ impl Page {
         Page::Integration,
         Page::Uploads,
         Page::Downloads,
+        Page::Nearby,
         Page::Cloud,
     ];
 
@@ -1543,6 +1546,7 @@ impl Page {
             Page::Integration => "Integration",
             Page::Uploads => "Browser uploads",
             Page::Downloads => "Downloads",
+            Page::Nearby => "Send over Wi-Fi",
             Page::Cloud => "Cloud drives",
         }
     }
@@ -1562,6 +1566,7 @@ impl Page {
                 }
             }
             Page::Downloads => "Swift's own download manager, for big files and slow sites.",
+            Page::Nearby => "Files straight from PC to PC, without cable or cloud.",
             Page::Uploads => "Upload buttons on web pages open Swift.",
             Page::Cloud => "Google Drive and other cloud storage through rclone.",
         }

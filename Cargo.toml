@@ -42,11 +42,18 @@ rodio = { version = "0.23", default-features = false, features = ["playback", "s
 librqbit = { version = "9.1", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 
+# Sending to other PCs: this PC's local networks (already compiled in through
+# librqbit).
+network-interface = "2"
+
 [features]
 default = ["rar"]
 rar = ["dep:unrar"]
 
 [target.'cfg(unix)'.dependencies]
+# Key exchange and encryption for sending to other PCs (already compiled in
+# through librqbit; Windows brings its own).
+ring = "0.17"
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -58,6 +65,7 @@ winreg = "0.56"
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_UI_Accessibility",
+    "Win32_Security_Cryptography",
     "Win32_Media_MediaFoundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -80,6 +88,10 @@ windows = { version = "0.101", features = [
     "Win32_System_SystemServices",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Dxgi",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_Controls",
