@@ -22,7 +22,7 @@ pub const GAP: i8 = 6;
 /// "Workbench": a pro-tool look. Square panels separated by 1 px gaps,
 /// each with a labelled header strip; graphite greys with a safety-orange
 /// accent; colour-coded file types.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pal {
     pub dark: bool,
     /// Panels: toolbar, browser, inspector, transfers.
@@ -52,7 +52,7 @@ pub struct Pal {
     pub danger: Color32,
 }
 
-fn rgb(v: u32) -> Color32 {
+pub fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
@@ -70,16 +70,6 @@ pub fn mix(base: Color32, c: Color32, t: f32) -> Color32 {
     Color32::from_rgb(l(base.r(), c.r()), l(base.g(), c.g()), l(base.b(), c.b()))
 }
 
-/// Custom accent: 0 = default, else 0x01RRGGBB.
-static ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-pub fn set_accent(c: Option<[u8; 3]>) {
-    let v = c.map_or(0, |[r, g, b]| {
-        0x0100_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
-    });
-    ACCENT.store(v, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Accent presets offered in Settings (the first is the default).
 pub const ACCENTS: [(&str, [u8; 3]); 8] = [
     ("Orange", [0xFF, 0x8A, 0x1F]),
@@ -92,11 +82,33 @@ pub const ACCENTS: [(&str, [u8; 3]); 8] = [
     ("Red", [0xE5, 0x48, 0x4D]),
 ];
 
+/// The colours in use, dark and light (`None` until settings are applied).
+/// Second: the same without the user's accent.
+static LOOK: std::sync::RwLock<Option<[[Pal; 2]; 2]>> = std::sync::RwLock::new(None);
+
+fn set_look(s: &Settings) {
+    let look = super::themes::look(&s.colors);
+    let own = [true, false].map(|dark| look.pal(dark));
+    let pals = [own.map(|p| with_accent(p, s.accent)), own];
+    *LOOK.write().unwrap_or_else(|e| e.into_inner()) = Some(pals);
+}
+
 pub fn palette(dark: bool) -> Pal {
-    let mut p = base_palette(dark);
-    let v = ACCENT.load(std::sync::atomic::Ordering::Relaxed);
-    if v != 0 {
-        let c = rgb(v & 0xFF_FFFF);
+    let look = LOOK.read().unwrap_or_else(|e| e.into_inner());
+    look.map_or_else(|| base_palette(dark), |l| l[0][usize::from(!dark)])
+}
+
+/// The accent of the theme itself.
+pub fn own_accent(dark: bool) -> Color32 {
+    let look = LOOK.read().unwrap_or_else(|e| e.into_inner());
+    look.map_or_else(|| base_palette(dark), |l| l[1][usize::from(!dark)])
+        .accent
+}
+
+/// The palette with the user's own accent colour.
+pub fn with_accent(mut p: Pal, accent: Option<[u8; 3]>) -> Pal {
+    if let Some([r, g, b]) = accent {
+        let c = Color32::from_rgb(r, g, b);
         let lum = 0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32;
         p.accent = c;
         p.on_accent = if lum > 140.0 {
@@ -105,13 +117,13 @@ pub fn palette(dark: bool) -> Pal {
             rgb(0xFFFFFF)
         };
         // A soft tint of the accent (text stays normal on it).
-        p.selected = mix(p.content, c, if dark { 0.12 } else { 0.16 });
-        p.selected_hover = mix(p.content, c, if dark { 0.17 } else { 0.22 });
+        p.selected = mix(p.content, c, if p.dark { 0.12 } else { 0.16 });
+        p.selected_hover = mix(p.content, c, if p.dark { 0.17 } else { 0.22 });
     }
     p
 }
 
-fn base_palette(dark: bool) -> Pal {
+pub fn base_palette(dark: bool) -> Pal {
     // Dark: "Graphite", a crisp pro-tool look (top bars darkest, sidebar and
     // Inspector a step up, files lightest), 1 px lines, orange for focus.
     // Light: "Clean", Windows 11 whites with warm greys.
@@ -262,7 +274,7 @@ fn visuals(p: &Pal) -> Visuals {
 
 /// Apply theme, sizes and spacing for both light and dark mode.
 pub fn apply(ctx: &egui::Context, s: &Settings) {
-    set_accent(s.accent);
+    set_look(s);
     super::view::set_row_height(s.density.row_height());
     super::view::set_drag_anywhere(s.drag_whole_row);
     super::view::set_icon_px(s.icon_size.px());

@@ -269,7 +269,10 @@ pub struct Settings {
     /// Windows: Ctrl+G in a standard Open/Save dialog jumps to Swift's
     /// folder (and types the selected file names).
     pub dialog_jump: bool,
-    /// Custom accent colour; `None` = Workbench orange.
+    /// Colour theme: "" = Swift's own, a built-in one, or "file:" and the
+    /// name of one in the themes folder.
+    pub colors: String,
+    /// Custom accent colour; `None` = the theme's.
     pub accent: Option<[u8; 3]>,
     /// Row height in Details and List views.
     pub density: Density,
@@ -401,6 +404,7 @@ impl Default for Settings {
             verify_copies: false,
             check_updates: true,
             dialog_jump: false,
+            colors: String::new(),
             accent: None,
             density: Density::Comfortable,
             shortcuts: Default::default(),

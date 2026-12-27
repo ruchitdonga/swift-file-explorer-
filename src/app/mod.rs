@@ -31,6 +31,8 @@ mod sidebar;
 mod sidetree;
 mod sysicons;
 mod theme;
+mod themes;
+mod themes_ui;
 mod toolbar;
 mod tools_ui;
 mod treemap;
@@ -57,6 +59,10 @@ pub enum Msg {
     Download(Option<Box<crate::downloads::Item>>),
     /// Chosen in the window for .torrent files (empty: cancelled).
     TorrentFiles(Vec<PathBuf>),
+    /// The same for theme files.
+    ThemeFiles(Vec<PathBuf>),
+    /// The user's own themes.
+    Themes(Vec<themes::Own>),
     List {
         pane: u64,
         generation: u64,
@@ -263,6 +269,7 @@ pub struct App {
     compare: Option<compare::Compare>,
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
+    themes: themes_ui::ThemesUi,
     update: crate::update::State,
     checksum: Option<tools_ui::ChecksumWin>,
     locks: Option<tools_ui::LocksWin>,
@@ -341,6 +348,7 @@ impl App {
             compare: None,
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
+            themes: themes_ui::ThemesUi::default(),
             update: crate::update::State::Idle,
             checksum: None,
             locks: None,
@@ -616,6 +624,8 @@ impl App {
                 Msg::MemoryCleaned(r) => self.on_memory_cleaned(r),
                 Msg::Download(i) => self.on_download_ended(i),
                 Msg::TorrentFiles(l) => self.add_torrent_files(&l),
+                Msg::ThemeFiles(l) => self.add_theme_files(&l),
+                Msg::Themes(l) => self.on_themes(l),
                 Msg::Toast(k, t) => self.toast(k, t),
                 Msg::Op(m) => self.on_op_msg(m),
                 Msg::DefaultFm(now) => self.on_default_fm(now),

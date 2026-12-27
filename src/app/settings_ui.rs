@@ -335,6 +335,7 @@ impl App {
     }
 
     fn appearance_page(&mut self, ui: &mut Ui) {
+        self.themes_refresh();
         let mut dirty = false;
         card(ui, Some("Look"), |ui| {
             let s = &mut self.settings;
@@ -355,12 +356,24 @@ impl App {
                 },
             );
             rule(ui);
+            dirty |= super::themes_ui::gallery(ui, s);
+            rule(ui);
             row(ui, "Accent colour", None, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let text = super::theme::pal(ui).text;
                 // Right-to-left layout: draw the swatches in reverse.
-                for (i, (name, c)) in super::theme::ACCENTS.iter().enumerate().rev() {
-                    let on = s.accent.map_or(i == 0, |a| a == *c);
+                // The first is the theme's own colour (Swift's is orange).
+                let dark = super::theme::pal(ui).dark;
+                let own = super::theme::own_accent(dark);
+                let mut all = super::theme::ACCENTS.to_vec();
+                let first = ("The theme's own", [own.r(), own.g(), own.b()]);
+                if s.colors.is_empty() {
+                    all[0] = first;
+                } else {
+                    all.insert(0, first);
+                }
+                for (i, (name, c)) in all.iter().enumerate().rev() {
+                    let on = s.accent.map_or(i == 0, |a| i > 0 && a == *c);
                     let (r, resp) =
                         ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
                     let col = egui::Color32::from_rgb(c[0], c[1], c[2]);
@@ -420,6 +433,7 @@ impl App {
                 },
             );
         });
+        dirty |= self.own_themes_ui(ui);
         if dirty {
             self.settings_dirty = true;
             super::apply_style(ui.ctx(), &self.settings);
@@ -1483,9 +1497,9 @@ pub(super) fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let off_fill = if pal.dark {
-        egui::Color32::from_gray(70)
+        super::theme::mix(pal.chrome, pal.text, 0.22)
     } else {
-        egui::Color32::from_gray(190)
+        super::theme::mix(pal.chrome, pal.text, 0.27)
     };
     let fill = off_fill.lerp_to_gamma(pal.accent, t);
     ui.painter().rect_filled(r, 11.0, fill);

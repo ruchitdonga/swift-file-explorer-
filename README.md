@@ -452,6 +452,11 @@ cargo test
 - **Selection bar**: select files and a floating bar slides up with Copy,
   Cut, Rename, Convert and Delete (to the Recycle Bin). Off in Settings ›
   Appearance.
+- **Themes**: 16 colour themes to choose from, with previews, in Settings ›
+  Appearance: Swift, OLED black, Ocean, Nord, Dracula, Catppuccin, Tokyo
+  Night, Rosé Pine, Gruvbox, Everforest, Solarized, One, GitHub, Kanagawa,
+  Monokai and High contrast. All but OLED black and Monokai have a dark and a
+  light side. See [Your own themes](#your-own-themes).
 - 8 accent colours and 3 row densities (Compact, Comfortable, Roomy).
 - Motion: the active tab and the sidebar highlight slide, the Details /
   List / Grid switch slides, grid items lift on hover, selections fade in,
@@ -868,6 +873,39 @@ src/convert/           the convert dial's engines (from Shiftdial)
 src/meta.rs            metadata column reader and LRU
 bench/                 test-data generator and benchmark notes
 ```
+
+## Your own themes
+
+Settings › Appearance › Your themes: "Make my own" copies the current colours
+to a file and opens it in an editor. While that page is open, Swift shows
+what you save. "Add theme file…" copies a `theme.toml` you have into
+the folder `themes` in Swift's settings folder.
+
+The format is the one of
+[RustyFiles](https://github.com/gelenmedya/rustyfiles/blob/main/docs/themes.md),
+so its themes work in Swift:
+
+```toml
+[dark]
+window_bg = "#2E3440"    # behind everything, tabs and toolbar
+sidebar_bg = "#2E3440"   # sidebar, menus and windows
+content_bg = "#3B4252"   # the files
+text = "#ECEFF4"
+accent = "#88C0D0"
+
+[light]
+accent = "#5E81AC"
+```
+
+Also: `address_bar_bg`, `tab_active`, `border`, `divider`, `text_secondary`,
+`text_tertiary`, `accent_text`, `hover`, `pressed`, `selection`, `danger`.
+A colour that is left out follows from the others. Text that would be hard to
+read is made clearer. A theme's fonts, icons and file name colours are not
+used.
+
+The colours of Nord, Dracula, Catppuccin, Tokyo Night, Rosé Pine, Gruvbox,
+Everforest, Solarized, One, GitHub, Kanagawa and Monokai follow the well-known
+themes of those names, adjusted for Swift; they are not made by or connected to their authors.
 
 ## License
 

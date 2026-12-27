@@ -47,21 +47,22 @@ impl App {
         if t <= 0.01 || count == 0 {
             return;
         }
-        let dark = ctx.global_style().visuals.dark_mode;
+        let pal = super::theme::pal_ctx(ctx);
+        let dark = pal.dark;
         let (bg, fg, dim) = if dark {
             (
-                Color32::from_rgb(0x3A, 0x3B, 0x3F),
-                Color32::from_rgb(0xEE, 0xEE, 0xEB),
-                Color32::from_rgb(0xA9, 0xAA, 0xAD),
+                super::theme::mix(pal.chrome, pal.text, 0.13),
+                super::theme::mix(pal.text, Color32::WHITE, 0.3),
+                super::theme::mix(pal.chrome, pal.text, 0.7),
             )
         } else {
             (
-                Color32::from_rgb(0x1E, 0x1F, 0x21),
-                Color32::from_rgb(0xF4, 0xF2, 0xEF),
-                Color32::from_rgb(0xA9, 0xAA, 0xAD),
+                pal.text,
+                pal.chrome,
+                super::theme::mix(pal.text, pal.chrome, 0.7),
             )
         };
-        let accent = super::theme::pal_ctx(ctx).accent;
+        let accent = super::themes::readable(pal.accent, &[bg], 4.5);
         let paths = self.pane().selected_paths();
         let convert = crate::convert::dial_items(&paths, false, &self.settings.dial_usage);
         let mut cmd: Option<Cmd> = None;

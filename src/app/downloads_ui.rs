@@ -248,19 +248,24 @@ impl App {
         Ok(())
     }
 
-    /// Choose .torrent files in a Swift window of its own.
-    fn pick_torrents(&mut self) {
+    /// Choose files in a Swift window of its own; `msg` brings them, or none
+    /// if it was cancelled. False if the window can't be opened.
+    pub(super) fn pick_files(
+        &mut self,
+        title: &'static str,
+        accept: &'static str,
+        msg: fn(Vec<PathBuf>) -> Msg,
+    ) -> bool {
         let Ok(exe) = std::env::current_exe() else {
-            return;
+            return false;
         };
-        self.dl.picking = true;
         let (out, hwnd) = (self.out.clone(), self.hwnd);
-        let ok = std::thread::Builder::new()
-            .name("torrent-pick".into())
+        std::thread::Builder::new()
+            .name("pick-files".into())
             .spawn(move || {
                 let r = std::process::Command::new(exe)
-                    .args(["--pick-dialog", "--title", "Download manager"])
-                    .args(["--accept", ".torrent", "--owner", &hwnd.to_string()])
+                    .args(["--pick-dialog", "--title", title, "--accept", accept])
+                    .args(["--owner", &hwnd.to_string()])
                     .stdin(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .output();
@@ -271,10 +276,9 @@ impl App {
                         .map(PathBuf::from)
                         .collect()
                 });
-                out.send(Msg::TorrentFiles(list.unwrap_or_default()));
+                out.send(msg(list.unwrap_or_default()));
             })
-            .is_ok();
-        self.dl.picking = ok;
+            .is_ok()
     }
 
     /// .torrent files that were chosen, or dropped on the page.
@@ -410,7 +414,7 @@ impl App {
             );
         });
         if pick {
-            self.pick_torrents();
+            self.dl.picking = self.pick_files("Download manager", ".torrent", Msg::TorrentFiles);
         }
         if go {
             let t = self.dl.link.clone();

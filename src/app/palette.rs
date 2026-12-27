@@ -28,6 +28,8 @@ enum Do {
     Extensions,
     Animations,
     Theme(Theme),
+    /// A built-in colour theme, by its place in the list.
+    Colors(usize),
     Tab(usize),
     NewTab,
     Settings,
@@ -267,6 +269,10 @@ impl App {
                 Do::Go(Location::RecycleBin),
             ),
         ];
+        for (i, b) in super::themes::BUILTIN.iter().enumerate() {
+            let name = format!("Colours: {}", b.name);
+            v.push(e(&name, "theme colors", Glyph::Settings, Do::Colors(i)));
+        }
         for (i, t) in self.tabs.iter().enumerate() {
             v.push(e(
                 &format!("Tab: {}", t.pane().loc.title()),
@@ -344,6 +350,14 @@ impl App {
             Do::Animations => {
                 self.settings.animations = !self.settings.animations;
                 self.settings_dirty = true;
+            }
+            Do::Colors(i) => {
+                let b = &super::themes::BUILTIN[i];
+                let dark = theme::pal_ctx(&self.ctx).dark;
+                let id = b.id.to_string();
+                super::themes_ui::choose(&mut self.settings, id, &b.look(), dark);
+                self.settings_dirty = true;
+                super::apply_style(&self.ctx, &self.settings);
             }
             Do::Theme(t) => {
                 self.settings.theme = t;
