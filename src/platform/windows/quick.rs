@@ -282,10 +282,19 @@ impl Shape {
         }
         let h = HWND(self.hwnd as *mut _);
         if self.state.load(Relaxed) == 1 {
-            if self.last.take().is_some() {
-                // SAFETY: our own window; no region = all of it.
+            // All of it but the outermost pixels: Windows draws a thin edge
+            // there, a square around nothing.
+            let full = ctx.content_rect();
+            let px = |v: f32| (v * scale).round() as i32;
+            let now = [2, 2, px(full.right()) - 2, px(full.bottom()) - 2, 0];
+            if self.last != Some(now) {
+                self.last = Some(now);
+                // SAFETY: Windows owns the region once it is set.
                 unsafe {
-                    let _ = SetWindowRgn(h, None, true);
+                    let rgn = CreateRectRgn(now[0], now[1], now[2], now[3]);
+                    if SetWindowRgn(h, Some(rgn), true) == 0 {
+                        let _ = DeleteObject(HGDIOBJ(rgn.0));
+                    }
                 }
             }
             return;
