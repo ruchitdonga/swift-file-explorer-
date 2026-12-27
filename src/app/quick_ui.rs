@@ -530,16 +530,38 @@ fn card(p: &egui::Painter, r: Rect, pal: &theme::Pal, glow: f32, run: (f32, f32)
     if bright < 0.01 {
         return;
     }
-    for i in 0..pts.len() {
-        let behind = (head - i as f32 / pts.len() as f32).rem_euclid(1.0);
+    // One strip, faded across and along, so that it has no seams.
+    let n = pts.len();
+    let tail = (n as f32 * 0.38) as usize;
+    let first = (head * n as f32) as usize + n;
+    let part = (head * n as f32).fract();
+    let mut m = egui::Mesh::default();
+    for k in 0..=tail {
+        let i = first - k;
+        let (a, b) = (pts[(i + n - 1) % n], pts[(i + 1) % n]);
+        let out = (b - a).normalized().rot90();
         // Bright at the head, softly rounded off in front, a long tail.
-        let a = (1.0 - behind / 0.38).max(0.0).powi(2) * (behind / 0.05).min(1.0) * bright;
-        if a > 0.01 {
-            let seg = [pts[i], pts[(i + 1) % pts.len()]];
-            p.line_segment(seg, (7.0, pal.accent.gamma_multiply(a * 0.35)));
-            p.line_segment(seg, (2.2, spark.gamma_multiply(a.sqrt())));
+        let behind = (k as f32 + part) / tail as f32;
+        let a = (1.0 - behind).max(0.0).powi(2) * (behind / 0.12).min(1.0) * bright;
+        let at = pts[i % n];
+        for (d, c) in [
+            (-5.0, egui::Color32::TRANSPARENT),
+            (-1.3, pal.accent.gamma_multiply(a * 0.45)),
+            (0.0, spark.gamma_multiply(a.sqrt())),
+            (1.3, pal.accent.gamma_multiply(a * 0.45)),
+            (5.0, egui::Color32::TRANSPARENT),
+        ] {
+            m.colored_vertex(at + out * d, c);
+        }
+        if k > 0 {
+            let v = 5 * k as u32;
+            for q in 0..4 {
+                m.add_triangle(v + q, v + q + 1, v + q - 5);
+                m.add_triangle(v + q + 1, v + q - 5, v + q - 4);
+            }
         }
     }
+    p.add(m);
 }
 
 impl Drop for Quick {

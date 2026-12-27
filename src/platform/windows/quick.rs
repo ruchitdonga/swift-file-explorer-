@@ -277,6 +277,7 @@ impl Shape {
                 ctx.request_repaint();
                 return;
             }
+            super::titlebar::plain(self.hwnd);
             self.since = Some(std::time::Instant::now());
         }
         let h = HWND(self.hwnd as *mut _);

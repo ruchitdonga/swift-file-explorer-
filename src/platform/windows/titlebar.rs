@@ -24,6 +24,24 @@ pub fn round_corners(hwnd: isize) {
     }
 }
 
+/// No corners, edge or shadow from Windows 11: for a see-through window that
+/// draws its own shape, where Windows' thin edge would show as a square.
+pub fn plain(hwnd: isize) {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
+    };
+    let set = |what: DWMWINDOWATTRIBUTE, v: u32| {
+        // SAFETY: a window of this process; the value outlives the call and
+        // both attributes are 4 bytes.
+        unsafe {
+            let _ =
+                DwmSetWindowAttribute(HWND(hwnd as *mut _), what, &v as *const _ as *const _, 4);
+        }
+    };
+    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
+    set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+}
+
 /// Dark or light Windows menus (the native right-click menu, "Show more
 /// options") to match Swift's theme. Uses the same uxtheme entry points
 /// File Explorer uses (Windows 10 1903+); older Windows keeps light menus.
