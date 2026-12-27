@@ -44,6 +44,7 @@ mod toolbar;
 mod tools_ui;
 mod treemap;
 mod vector;
+mod video_ui;
 mod view;
 mod watch;
 mod workspaces;

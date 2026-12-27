@@ -291,6 +291,16 @@ pub mod line {
         Circle(18.0, 16.0, 3.0),
     ];
     pub const VIDEO: &[El] = &[Rect(2.0, 4.0, 20.0, 16.0, 3.0), Path("M10 9l5 3-5 3z")];
+    pub const VOLUME: &[El] = &[Path(
+        "M11 5 6.5 9H3v6h3.5L11 19z M15 9a4 4 0 0 1 0 6 M18 6.5a8 8 0 0 1 0 11",
+    )];
+    pub const MUTED: &[El] = &[Path("M11 5 6.5 9H3v6h3.5L11 19z M16 9.5l5 5 M21 9.5l-5 5")];
+    pub const REPEAT: &[El] = &[Path(
+        "M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3",
+    )];
+    pub const FULL: &[El] = &[Path(
+        "M8 3H5a2 2 0 0 0-2 2v3 M16 3h3a2 2 0 0 1 2 2v3 M8 21H5a2 2 0 0 1-2-2v-3 M16 21h3a2 2 0 0 0 2-2v-3",
+    )];
     pub const FOLDER: &[El] = &[Path(
         "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
     )];

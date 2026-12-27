@@ -32,7 +32,7 @@ pub fn exe() -> Option<PathBuf> {
     crate::platform::which("ffmpeg", &[])
 }
 
-fn command() -> Result<Command> {
+pub(crate) fn command() -> Result<Command> {
     let exe = exe().ok_or_else(|| {
         Error::Msg("ffmpeg isn't installed. Put ffmpeg.exe next to swift.exe or on PATH.".into())
     })?;

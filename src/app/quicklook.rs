@@ -1,7 +1,7 @@
 //! Quick Look (Space): a large preview over the window. Arrow keys flip
 //! through the folder, Enter opens, Space or Esc closes. Images at full
-//! size, text, PDF/video/Office previews from the Windows shell, an audio
-//! player, and folder contents.
+//! size, videos (see `video_ui`), text, PDF/Office previews from the Windows
+//! shell, an audio player, and folder contents.
 
 use super::pane::Location;
 use super::{App, Msg, theme};
@@ -20,8 +20,9 @@ pub enum QlData {
     Info,
 }
 
-enum Content {
+pub(super) enum Content {
     Loading,
+    Video(Box<super::video_ui::Video>),
     Image(egui::TextureHandle),
     Text(String, bool),
     Folder(Vec<String>, usize),
@@ -68,14 +69,16 @@ fn native_preview(ext: &str) -> bool {
 pub struct QuickLook {
     pub open: bool,
     key: Option<(PathBuf, i64)>,
-    content: Content,
+    pub(super) content: Content,
     job: JobSlot,
     opened_at: Instant,
     loaded_at: Instant,
     /// Image viewer: zoom relative to "fit", pan offset, full screen.
     zoom: f32,
     pan: egui::Vec2,
-    full: bool,
+    pub(super) full: bool,
+    /// When the mouse last moved (hides the video bar in full screen).
+    pub(super) moved: f64,
     #[cfg(windows)]
     native: Option<crate::platform::windows::preview_host::Host>,
     #[cfg(windows)]
@@ -94,6 +97,7 @@ impl Default for QuickLook {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
             full: false,
+            moved: 0.0,
             #[cfg(windows)]
             native: None,
             #[cfg(windows)]
@@ -170,9 +174,7 @@ impl App {
         self.quicklook.content = Content::Loading;
         self.audio.stop();
         if self.quicklook.full {
-            self.quicklook.full = false;
-            self.ctx
-                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.quicklook_full(false);
         }
         #[cfg(windows)]
         {
@@ -180,24 +182,25 @@ impl App {
         }
     }
 
+    pub(super) fn quicklook_full(&mut self, on: bool) {
+        self.quicklook.full = on;
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+    }
+
     /// Keys while Quick Look is open. Returns true when handled.
     pub(super) fn quicklook_key(&mut self, key: Key, m: Modifiers) -> bool {
         if !self.quicklook.open {
             return false;
         }
+        if self.video_key(key, m) {
+            return true;
+        }
         let image = matches!(self.quicklook.content, Content::Image(_));
         match key {
-            Key::Escape if self.quicklook.full => {
-                self.quicklook.full = false;
-                self.ctx
-                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-            }
+            Key::Escape if self.quicklook.full => self.quicklook_full(false),
             Key::Escape | Key::Space => self.close_quicklook(),
-            Key::F if !m.any() => {
-                self.quicklook.full = !self.quicklook.full;
-                self.ctx
-                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.quicklook.full));
-            }
+            Key::F if !m.any() => self.quicklook_full(!self.quicklook.full),
             Key::Plus | Key::Equals if image => {
                 self.quicklook.zoom = (self.quicklook.zoom * 1.25).min(40.0)
             }
@@ -311,6 +314,10 @@ impl App {
                 self.quicklook.job.stop();
                 self.quicklook.content = Content::Audio;
                 self.audio.play(path.clone());
+            } else if !e.is_dir() && super::photos::is_video(e.ext()) {
+                self.quicklook.job.stop();
+                self.quicklook.moved = ctx.input(|i| i.time);
+                self.quicklook.content = self.open_video(&path);
             } else {
                 let (generation, cancel) = self.quicklook.job.start();
                 self.quicklook.content = Content::Loading;
@@ -346,6 +353,8 @@ impl App {
         let mut close = false;
         let mut open = false;
         let mut native_rect: Option<egui::Rect> = None;
+        let bare = self.video_bare(ctx);
+        let video = matches!(self.quicklook.content, Content::Video(_));
         let (mut zoom, mut pan, full) =
             (self.quicklook.zoom, self.quicklook.pan, self.quicklook.full);
         egui::Area::new(egui::Id::unique("quicklook"))
@@ -379,6 +388,12 @@ impl App {
                     egui::Stroke::new(1.0, pal.card_stroke),
                     egui::StrokeKind::Inside,
                 );
+                if bare {
+                    // A film in full screen, nothing else.
+                    ui.painter().rect_filled(panel, 0.0, Color32::BLACK);
+                    self.video_body(ui, panel, true, true);
+                    return;
+                }
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(panel.shrink(16.0)));
                 child.multiply_opacity(appear);
                 let ui = &mut child;
@@ -425,7 +440,11 @@ impl App {
                     0.0,
                     0.2,
                 );
+                if video {
+                    self.video_body(ui, body, false, appear >= 1.0);
+                }
                 match &self.quicklook.content {
+                    Content::Video(_) => {}
                     Content::Loading => {
                         ui.put(
                             egui::Rect::from_center_size(body.center(), vec2(32.0, 32.0)),
@@ -650,6 +669,8 @@ impl App {
                     egui::Align2::CENTER_CENTER,
                     if matches!(self.quicklook.content, Content::Image(_)) {
                         "← →  browse   wheel  zoom   F  full screen   R  rotate   Del  delete   Esc  close"
+                    } else if video {
+                        "P  play   Shift + ← →  5 s   M  mute   F  full screen   ← →  other files   Esc  close"
                     } else {
                         "← →  browse     Enter  open     Space / Esc  close"
                     },

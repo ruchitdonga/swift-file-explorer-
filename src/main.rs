@@ -32,6 +32,7 @@ mod thumbstore;
 mod torrents;
 mod update;
 mod util;
+mod video;
 
 /// Headless benchmarks (no window): `--bench-list DIR`, `--bench-search DIR QUERY [--contents]`.
 fn bench_cli(args: &[String]) -> bool {

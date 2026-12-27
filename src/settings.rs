@@ -319,6 +319,9 @@ pub struct Settings {
     pub git_status: bool,
     /// Keep thumbnails on disk (see `thumbstore`).
     pub save_thumbnails: bool,
+    /// Videos in the Space preview.
+    pub video_volume: f32,
+    pub video_muted: bool,
     /// Pasting a copied picture or text into a folder saves it as a file.
     pub paste_as_file: bool,
     /// Off (default): one view, sort and grouping for every folder.
@@ -414,6 +417,8 @@ impl Default for Settings {
             cloud_auto_mount: Vec::new(),
             default_file_manager: false,
             animations: true,
+            video_volume: 0.8,
+            video_muted: false,
             selection_bar: true,
             instant_search: false,
             queue_transfers: true,

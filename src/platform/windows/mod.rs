@@ -17,6 +17,7 @@ pub mod quick;
 pub mod search_index;
 pub mod shell;
 pub mod titlebar;
+pub mod video;
 
 use super::{DriveInfo, DriveKind};
 use crate::model::flags;
