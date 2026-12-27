@@ -26,6 +26,9 @@ pub struct SettingsUi {
     /// "Use Swift for Open dialogs" (registry state, None = read again).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub open_dialogs: Option<bool>,
+    /// Quick search's hotkey (None = read again; Some(None) = off).
+    #[cfg(windows)]
+    pub quick: Option<Option<crate::platform::windows::quick::Hotkey>>,
     #[cfg(windows)]
     pub extras_error: Option<String>,
     #[cfg(windows)]
@@ -775,6 +778,15 @@ impl App {
                     "To open folders in Swift from other apps, run:\nxdg-mime default swift.desktop inode/directory",
                 );
             });
+            card(ui, Some("Quick search"), |ui| {
+                ui.label(
+                    "Finds apps, files and settings from any program. Add a keyboard shortcut in \
+                     your system's settings (for example Alt+Space) that runs:\nswift --quick-search",
+                );
+                if ui.button("Try it").clicked() {
+                    self.open_quick_search();
+                }
+            });
             return;
         }
         let mut fm_click: Option<bool> = None;
@@ -1171,6 +1183,57 @@ fn helper_state(ui: &mut Ui, flag: &str) {
     }
 }
 
+/// Quick search anywhere: on or off, and its hotkey.
+#[cfg(windows)]
+fn quick_search_ui(ui: &mut Ui, st: &mut SettingsUi) {
+    use crate::platform::windows::quick::{self, Hotkey};
+    let now = *st.quick.get_or_insert_with(quick::wanted);
+    let mut new = now;
+    let desc = match now {
+        None => {
+            "A search box for apps, files and settings that opens over any program with a hotkey."
+                .to_string()
+        }
+        Some(k) if quick::active() => format!("Press {} in any program.", k.label()),
+        Some(k) => format!(
+            "{} isn't Swift's yet. If this stays, another program uses it: choose another one.",
+            k.label()
+        ),
+    };
+    row(ui, "Quick search anywhere", Some(&desc), |ui| {
+        let mut on = now.is_some();
+        if switch(ui, &mut on)
+            .on_hover_text(format!(
+                "Runs a small background helper (started at sign-in while this is on).\n\
+                 Registry: {}",
+                quick::KEYS.join("\n")
+            ))
+            .changed()
+        {
+            new = on.then_some(Hotkey::Alt);
+        }
+        if let Some(k) = now {
+            helper_state(ui, quick::AGENT);
+            egui::ComboBox::from_id_salt("quick-key")
+                .selected_text(k.label())
+                .show_ui(ui, |ui| {
+                    for o in Hotkey::ALL {
+                        if ui.selectable_label(o == k, o.label()).clicked() {
+                            new = Some(o);
+                        }
+                    }
+                });
+        }
+    });
+    if new != now {
+        st.extras_error = std::env::current_exe()
+            .and_then(|exe| quick::set(&exe, new))
+            .err()
+            .map(|e| e.to_string());
+        st.quick = None;
+    }
+}
+
 /// "Open in Swift" menu entry, Win+E and file-dialog jump (Windows; the
 /// registry is written only when a box is clicked). True when
 /// `dialog_jump` changed.
@@ -1287,6 +1350,8 @@ fn windows_extras_ui(ui: &mut Ui, st: &mut SettingsUi, dialog_jump: &mut bool) -
             }
         },
     );
+    rule(ui);
+    quick_search_ui(ui, st);
     rule(ui);
     let mut jump = false;
     row(

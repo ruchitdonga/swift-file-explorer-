@@ -142,6 +142,9 @@ pub fn install(desktop: bool) -> std::io::Result<PathBuf> {
     if fm::explorer_catch_wanted() {
         fm::set_explorer_catch(&exe, true)?;
     }
+    if let Some(key) = super::quick::wanted() {
+        super::quick::set(&exe, Some(key))?;
+    }
     if crate::picker::is_installed() {
         crate::picker::install(&exe)?;
     }
@@ -158,6 +161,7 @@ pub fn uninstall() -> std::io::Result<()> {
     let _ = fm::set_win_e(&exe, false);
     let _ = super::dialogs::set_enabled(&exe, false);
     let _ = fm::set_explorer_catch(&exe, false);
+    let _ = super::quick::set(&exe, None);
     crate::picker::uninstall();
     crate::thumbstore::clear();
     for l in [start_menu_link(), desktop_link()].into_iter().flatten() {

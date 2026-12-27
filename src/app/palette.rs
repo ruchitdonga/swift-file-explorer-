@@ -42,6 +42,7 @@ enum Do {
     SyncNav,
     DualLayout,
     CleanMemory,
+    QuickSearch,
 }
 
 #[derive(Clone)]
@@ -87,6 +88,20 @@ pub fn score(query: &str, text: &str) -> Option<i32> {
 }
 
 impl App {
+    /// The window Alt+Space opens (see quick.rs).
+    pub(super) fn open_quick_search(&mut self) {
+        let r = std::env::current_exe().and_then(|exe| {
+            let mut c = std::process::Command::new(exe);
+            crate::platform::spawn_detached(c.arg(crate::quick::ARG))
+        });
+        if let Err(e) = r {
+            self.toast(
+                super::ToastKind::Error,
+                format!("Quick search didn't open: {e}"),
+            );
+        }
+    }
+
     pub(super) fn open_palette(&mut self) {
         self.palette.open = true;
         self.palette.text.clear();
@@ -287,6 +302,12 @@ impl App {
                 Do::Go(Location::Downloads),
             ),
             e("Clean memory now", "RAM", Glyph::Refresh, Do::CleanMemory),
+            e(
+                "Quick search",
+                "apps, files, settings",
+                Glyph::Search,
+                Do::QuickSearch,
+            ),
             e("Go to Gallery", "", Glyph::Grid, Do::Go(Location::Gallery)),
             e(
                 "Go to Recycle Bin",
@@ -415,6 +436,7 @@ impl App {
             Do::Settings => self.settings_ui.open = true,
             Do::CheckUpdates => self.check_for_updates(true),
             Do::CleanMemory => self.clean_memory(),
+            Do::QuickSearch => self.open_quick_search(),
             Do::Workspace(i) => self.open_workspace(i),
             Do::SwapPanes => self.swap_panes(),
             Do::SameFolder => self.same_folder_other(),

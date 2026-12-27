@@ -39,7 +39,7 @@ const AGENT_MUTEX: &str = r"Local\SwiftWinEAgent";
 const ACTIVE_MUTEX: &str = r"Local\SwiftWinEActive";
 
 /// Wait up to `ms` for this thread's messages; the id of a hotkey that fired.
-fn wait_hotkey(ms: u32) -> Option<i32> {
+pub(super) fn wait_hotkey(ms: u32) -> Option<i32> {
     let mut hit = None;
     // SAFETY: plain message-queue calls on this thread with a valid MSG.
     unsafe {

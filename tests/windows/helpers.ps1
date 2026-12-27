@@ -108,7 +108,23 @@ ShowInFolder "Show in folder" "$files\two two.txt"
 ShowInFolder "again" "$files\pic.png"
 Shot "show-in-folder"; [W]::Dump()
 
-Remove-ItemProperty $run SwiftOpenDialogs, SwiftExplorerCatch -ErrorAction SilentlyContinue
+# Quick search: Alt+Space over another program, twice, then open an app.
+Set-ItemProperty $run SwiftQuickSearch "`"$swift`" --quick-agent --key=alt"
+Start-Process $swift "--quick-agent"; Start-Sleep 3
+function Keys($k) { [System.Windows.Forms.SendKeys]::SendWait($k) }
+Keys "% "; Start-Sleep 4
+Check "Alt+Space opens quick search" (@(Procs "--quick-search").Count -eq 1) "$([W]::Dump()[0])"
+Keys "calc"; Start-Sleep 4; Shot "quick-search"
+Keys "% "; Start-Sleep 2
+Check "Alt+Space again closes it" (@(Procs "--quick-search").Count -eq 0) "still open"
+$pads = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
+Keys "% "; Start-Sleep 4; Keys "notepad"; Start-Sleep 3; Shot "quick-notepad"; Keys "{ENTER}"; Start-Sleep 4
+Check "Enter starts the app" (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $pads) "$([W]::Dump()[0])"
+Check "and closes the window" (@(Procs "--quick-search").Count -eq 0) "still open"
+$m = @(Procs "--quick-agent")[0]; "quick search helper: $([math]::Round($m.WorkingSetSize/1MB,1)) MB"
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+Remove-ItemProperty $run SwiftOpenDialogs, SwiftExplorerCatch, SwiftQuickSearch -ErrorAction SilentlyContinue
 Start-Sleep 7
 Check "helpers quit when switched off" (@(Procs "-agent").Count -eq 0) "$(@(Procs '-agent').Count) left"
 # Uninstalling removes the program folder.

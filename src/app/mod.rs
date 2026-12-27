@@ -24,6 +24,7 @@ mod photos;
 mod pick_ui;
 mod places;
 mod preview;
+pub mod quick_ui;
 mod quicklook;
 mod remotes_ui;
 mod search_ui;
@@ -426,7 +427,15 @@ impl App {
         }
         let pinned_n = app.tabs.len();
         let mut start_tabs: Vec<Location> = Vec::new();
-        if let Some(p) = app.opts.start.clone() {
+        let mut select: Option<Box<str>> = None;
+        if let Some(mut p) = app.opts.start.clone() {
+            // A file: its folder, with the file selected.
+            if p.is_file()
+                && let (Some(d), Some(n)) = (p.parent(), p.file_name())
+            {
+                select = Some(n.to_string_lossy().into());
+                p = d.to_path_buf();
+            }
             start_tabs.push(Location::Folder(p));
         } else if !app.settings.tabs.is_empty() && !picking {
             start_tabs.extend(app.settings.tabs.iter().cloned().map(Location::Folder));
@@ -443,6 +452,9 @@ impl App {
             app.open_tab(loc, false);
         }
         app.active = app.active.min(app.tabs.len() - 1);
+        if select.is_some() {
+            app.pane_mut().pending_select = select.into_iter().collect();
+        }
         if picking {
             // The picker is a plain window: no IPC, update check or mounts.
             return app;

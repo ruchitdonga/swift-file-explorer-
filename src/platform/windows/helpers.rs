@@ -28,7 +28,12 @@ use winreg::enums::HKEY_CURRENT_USER;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// (sign-in value name, command-line flag, "one per session" mutex)
-const HELPERS: [(&str, &str, &str); 3] = [
+const HELPERS: [(&str, &str, &str); 4] = [
+    (
+        super::quick::RUN_VALUE,
+        super::quick::AGENT,
+        super::quick::AGENT_MUTEX,
+    ),
     ("SwiftWinE", "--win-e-agent", r"Local\SwiftWinEAgent"),
     (
         "SwiftOpenDialogs",
@@ -42,7 +47,7 @@ const HELPERS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-fn mutex_exists(name: &str) -> bool {
+pub(super) fn mutex_exists(name: &str) -> bool {
     let w = super::wide(name);
     // SAFETY: w is NUL-terminated; the handle is closed right away.
     unsafe {
@@ -152,7 +157,7 @@ fn has_window(pid: u32) -> bool {
     window_of(pid).is_some()
 }
 
-fn window_of(pid: u32) -> Option<isize> {
+pub(super) fn window_of(pid: u32) -> Option<isize> {
     struct Find {
         pid: u32,
         found: Option<isize>,

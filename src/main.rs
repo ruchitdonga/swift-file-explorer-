@@ -22,6 +22,7 @@ mod model;
 mod msg;
 mod picker;
 mod platform;
+mod quick;
 mod raster;
 mod settings;
 mod setup;
@@ -167,6 +168,16 @@ fn main() {
         let start = settings.last_folder.clone().filter(|p| p.is_dir());
         run_ui(settings, start, false, t0, Some(req.clone()));
         req.print_result();
+        return;
+    }
+    // The window of quick search (see quick.rs).
+    if args.iter().any(|a| a == quick::ARG) {
+        app::quick_ui::run();
+        return;
+    }
+    #[cfg(windows)]
+    if args.iter().any(|a| a == platform::windows::quick::AGENT) {
+        platform::windows::quick::run_agent();
         return;
     }
     #[cfg(windows)]

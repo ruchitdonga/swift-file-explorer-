@@ -13,6 +13,7 @@ pub mod memory;
 pub mod mft;
 pub mod preview_host;
 pub mod props;
+pub mod quick;
 pub mod search_index;
 pub mod shell;
 pub mod titlebar;
