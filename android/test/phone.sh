@@ -37,8 +37,14 @@ accept() { xdotool mousemove "$1" "$2"; sleep .2; xdotool click 1; sleep .4; }
 
 # The phone.
 emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$W/emu.log" 2>&1 &
-timeout 300 adb wait-for-device
-for i in $(seq 150); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
+emu=$!
+for i in $(seq 120); do
+    [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+    [ "$i" = 120 ] || kill -0 $emu 2>/dev/null || { echo "FAIL  the emulator stopped"; tail -30 "$W/emu.log"; exit 1; }
+    [ "$i" = 120 ] && { echo "FAIL  Android didn't start"; tail -30 "$W/emu.log"; exit 1; }
+    sleep 2
+done
+echo "booted after $SECONDS s"
 adb shell getprop ro.build.version.release
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $s 0; done
 adb shell svc power stayon true; adb shell input keyevent 82; adb shell cmd uimode night yes >/dev/null
