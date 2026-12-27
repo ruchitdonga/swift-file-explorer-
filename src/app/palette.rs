@@ -269,6 +269,12 @@ impl App {
                 Glyph::Copy,
                 Do::Cmd(Cmd::FindDuplicates),
             ),
+            e(
+                "Folder rules…",
+                "sort files",
+                Glyph::Group,
+                Do::Cmd(Cmd::FolderRules),
+            ),
             e("Batch rename…", "F2", Glyph::Rename, Do::Cmd(Cmd::Rename)),
             e("Settings", "", Glyph::Settings, Do::Settings),
             e("Check for updates", "", Glyph::Refresh, Do::CheckUpdates),

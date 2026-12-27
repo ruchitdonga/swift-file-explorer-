@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct DlState {
-    mgr: Option<Manager>,
+    pub(super) mgr: Option<Manager>,
     /// Why there is no manager, and when we last tried.
     why: String,
     tried: Option<Instant>,

@@ -94,6 +94,7 @@ impl App {
     pub(super) fn tool_windows(&mut self, ctx: &egui::Context) {
         self.checksum_window(ctx);
         self.locks_window(ctx);
+        self.rules_window(ctx);
         self.diff_window(ctx);
     }
 

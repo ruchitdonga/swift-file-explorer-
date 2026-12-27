@@ -518,6 +518,7 @@ impl App {
         let mut dirty = false;
         let hidden_was = self.settings.show_hidden;
         let out = self.out.clone();
+        let mut rules = false;
         card(ui, Some("Browsing"), |ui| {
             let s = &mut self.settings;
             row(ui, "New folders open in", None, |ui| {
@@ -535,6 +536,13 @@ impl App {
                     ],
                 );
             });
+            rule(ui);
+            row(
+                ui,
+                "Folder rules",
+                Some("Sort new files into folders, rename them or clear out old ones."),
+                |ui| rules = ui.button("Set up…").clicked(),
+            );
             rule(ui);
             switch_row(ui, &mut dirty, &mut s.show_hidden, "Hidden items", None);
             rule(ui);
@@ -700,6 +708,10 @@ impl App {
         });
         if self.settings.show_hidden != hidden_was {
             self.show_hidden_changed();
+        }
+        if rules {
+            self.settings_ui.open = false;
+            self.open_rules();
         }
         if dirty {
             self.settings_dirty = true;

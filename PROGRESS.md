@@ -62,6 +62,11 @@
 - [x] 0.11.1: torrents: a "Torrent file…" button and dropping .torrent files, choosing files and folder before it starts, details, copy link, save .torrent, check again, sharing limit, own download limit, connections, incoming connections (opt-in), extra trackers; rows in Details, List and Content end before the pane does, with empty space beside them to unselect or start a selection box, as in File Explorer; picking also goes back to apps whose dialog names no owner window; Windows exe 22,098,944 bytes
 - [x] 0.12.0: 16 colour themes with a preview gallery (`themes.rs`, `themes_ui.rs`), own themes from `theme.toml` files in the RustyFiles format (all 1,967 in its repo load), Make my own with live preview, unreadable colours corrected
 - [x] 0.12.0: five designs (`design.rs`: Swift, File Explorer, Glass, Bubble, Studio) that change tabs, panels, bars, rows, selection, corners and icon style, with previews drawn from the same shapes; new coloured icons (`art.rs`) and app logo, painted from layered paths by a small software painter (`raster.rs`, no dependencies); "Swift's file icons" for Windows.
+- [x] 0.13.0: reopen closed tab, drag a tab out to a new window, paste a picture or text as a file, sort by a second column, Duplicate (Ctrl+D)
+- [x] 0.13.0: Git status (`git.rs`, reads the index itself), saved thumbnails (`thumbstore.rs`), editing inside ZIPs (`fs/zip_edit.rs`), TAR as folders (`fs/tar.rs`)
+- [x] 0.13.0: Photos view (`app/photos.rs`) and Columns view (`app/columns.rs`)
+- [x] 0.13.0: quick search (`quick.rs`, `app/quick_ui.rs`, `platform/windows/quick.rs`): its own process, opened by a hotkey helper; `swift <file>` now opens the folder with the file selected
+- [x] 0.13.0: folder rules (`fs/rules.rs`, `app/rules_ui.rs`). No new crates in 0.13.0.
 - [x] Releases: GitHub Actions builds swift-windows-x86_64.exe on version tags; the Update button installs them
 
 ## Numbers (M9, Linux container, software GL; details in bench/README.md)

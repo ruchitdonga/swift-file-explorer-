@@ -10,6 +10,7 @@ pub mod ops;
 pub mod paste;
 pub mod paths;
 pub mod recycle;
+pub mod rules;
 pub mod search;
 pub mod tar;
 pub mod zip_edit;

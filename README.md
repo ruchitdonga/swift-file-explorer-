@@ -180,9 +180,46 @@ cargo test
   file, Enter opens it, P plays or pauses audio (mp3, wav, flac, ogg).
 - **Live updates**: the folder refreshes by itself when files change
   outside Swift.
-- **Archives as folders**: open .zip, .7z and .rar like folders, preview
-  files inside them, and extract the selection. Opening a file inside an
-  archive extracts just that file to a temp folder.
+- **Quick search anywhere** (Settings › Integration, off by default): press
+  Alt+Space in any program and type to find apps, files, folders and Windows
+  settings. Enter opens, Ctrl+Enter shows the file in Swift. It looks at file
+  names in your own folders and on your other local drives (up to 400,000,
+  nearest folders first; hidden items, `Windows` and `Program Files` are left
+  out) and never opens a file, so cloud files stay online. The window is a
+  program of its own that ends when it closes; only a small helper that waits
+  for the hotkey stays. Another program may already use Alt+Space (PowerToys
+  Run does): pick Ctrl+Alt+Space or Ctrl+Shift+Space instead. On Linux, add a
+  keyboard shortcut in your desktop's settings that runs `swift --quick-search`.
+  The last 30 things you opened are kept in `quick-recent.txt` in Swift's
+  settings folder, to show them first.
+- **Folder rules** (right-click an empty spot › Folder rules…, or Settings ›
+  Files & folders): "PDFs in Downloads go to Documents". Choose files by type,
+  ending, words in the name, size or age, and move them (also into folders
+  named after `{year}`, `{month}`, `{type}` or `{ext}`), rename them
+  (`{date} {name}`, `{n:3}`) or send them to the Recycle Bin. "See what they
+  would do" lists every file first. Nothing is ever replaced (a taken name gets
+  a number) or deleted for good, and Ctrl+Z undoes it (Recycle Bin and moves are two steps). Unfinished downloads, hidden
+  files, links and online-only files are left alone. Rules can run by
+  themselves while Swift is open; that is off until you switch it on per rule,
+  and a file must be unchanged for 5 seconds first.
+- **Photos view** (View › Photos, Ctrl+Shift+9): pictures keep their own shape
+  and fill the width. **Columns view** (View › Columns, Ctrl+Shift+0): folders
+  side by side like Finder; Left and Right move between them.
+- **Git status** in code folders: changed, new and ignored files are marked and
+  the branch is in the status bar. Swift reads the repository itself and never
+  runs Git. Changes that are already staged count as unchanged.
+- **Paste as a file**: Ctrl+V with a picture or text on the clipboard makes a
+  file of it in the open folder.
+- **Saved thumbnails**: kept in Swift's cache folder (200 MB at most, the
+  oldest go first), so a folder of pictures shows at once the next time. Turn
+  it off or clear them in Settings.
+- **Archives as folders**: open .zip, .7z, .rar, .tar, .tar.gz and .tgz like
+  folders, preview files inside them, and extract the selection. Opening a file
+  inside an archive extracts just that file to a temp folder. **Inside a ZIP**
+  you can also add, rename and delete files and make folders. After a delete
+  the ZIP as it was before is in the Recycle Bin, and Ctrl+Z works. Not for
+  ZIPs with a password. A .tar.gz can't be larger than 4 GB, and links inside a
+  TAR are skipped (Swift says so).
 - **Folder sizes** in the Size column, worked out in the background, with
   a bar showing each item's share.
 - **Disk usage map**: a treemap of what fills a folder. Click a block to go
@@ -489,6 +526,7 @@ cargo test
 | Esc | Stop search, close menu or dialog, clear selection |
 | F5 | Refresh |
 | Ctrl+T / Ctrl+W | New tab / Close tab |
+| Ctrl+Shift+T | Open the last closed tab again |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | F3 | Dual pane on/off |
 | Alt+P | Preview pane on/off |
@@ -496,6 +534,10 @@ cargo test
 | Ctrl+K / Ctrl+Shift+P | Command palette |
 | Space | Quick Look (arrows browse, Enter opens, P plays audio, Esc closes) |
 | Ctrl+Shift+6 / 5 / 2 | Details / List / Grid view |
+| Ctrl+Shift+9 / 0 | Photos / Columns view |
+| Ctrl+D | Duplicate the selection |
+| Shift+click a column header | Sort by a second column |
+| Alt+Space (any program; off by default) | Quick search |
 | Arrows, PgUp, PgDn, Home, End | Move (Shift extends the selection) |
 | Ctrl+A | Select all |
 | Ctrl+Space | Toggle selection of the focused item |
@@ -834,6 +876,14 @@ it off or uninstall:
 
 - `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, value
   `SwiftExplorerCatch` = `"swift.exe" --explorer-agent` (starts the small
+  helper at sign-in).
+
+**Quick search anywhere** (Windows, Settings › Integration, off by default).
+One value, written when you turn it on or choose another hotkey, and removed
+when you turn it off or uninstall:
+
+- `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, value
+  `SwiftQuickSearch` = `"swift.exe" --quick-agent --key=alt` (starts the small
   helper at sign-in).
 
 **Read only, never written** (to fill the sidebar like File Explorer):

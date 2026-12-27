@@ -322,6 +322,22 @@ impl Manager {
         self.shared.limit.rate.store(limit_kb * 1024, Relaxed);
     }
 
+    /// Files Swift still writes to, or shares with others.
+    pub fn busy_files(&self) -> Vec<PathBuf> {
+        let mut v = Vec::new();
+        for i in lock(&self.shared.jobs).iter().map(|j| j.get()) {
+            let sharing = i.torrent.as_ref().is_some_and(|t| t.sharing);
+            if i.state == State::Done && !sharing {
+                continue;
+            }
+            v.push(i.dir.join(&i.name));
+            v.extend(i.file);
+            v.extend(i.part_file);
+            v.extend(i.torrent.and_then(|t| t.path));
+        }
+        v
+    }
+
     pub fn items(&self) -> Vec<Item> {
         lock(&self.shared.jobs).iter().map(|j| j.get()).collect()
     }

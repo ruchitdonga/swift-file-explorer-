@@ -11,7 +11,8 @@ use std::process::Child;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey,
+    UnregisterHotKey,
 };
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
@@ -37,17 +38,17 @@ pub const KEYS: [&str; 1] = [
 pub enum Hotkey {
     Alt,
     CtrlAlt,
-    Ctrl,
+    CtrlShift,
 }
 
 impl Hotkey {
-    pub const ALL: [Hotkey; 3] = [Hotkey::Alt, Hotkey::CtrlAlt, Hotkey::Ctrl];
+    pub const ALL: [Hotkey; 3] = [Hotkey::Alt, Hotkey::CtrlAlt, Hotkey::CtrlShift];
 
     pub fn label(self) -> &'static str {
         match self {
             Hotkey::Alt => "Alt+Space",
             Hotkey::CtrlAlt => "Ctrl+Alt+Space",
-            Hotkey::Ctrl => "Ctrl+Space",
+            Hotkey::CtrlShift => "Ctrl+Shift+Space",
         }
     }
 
@@ -55,7 +56,7 @@ impl Hotkey {
         match self {
             Hotkey::Alt => "--key=alt",
             Hotkey::CtrlAlt => "--key=ctrl-alt",
-            Hotkey::Ctrl => "--key=ctrl",
+            Hotkey::CtrlShift => "--key=ctrl-shift",
         }
     }
 
@@ -64,7 +65,7 @@ impl Hotkey {
             | match self {
                 Hotkey::Alt => MOD_ALT,
                 Hotkey::CtrlAlt => MOD_CONTROL | MOD_ALT,
-                Hotkey::Ctrl => MOD_CONTROL,
+                Hotkey::CtrlShift => MOD_CONTROL | MOD_SHIFT,
             }
     }
 

@@ -27,6 +27,7 @@ mod preview;
 pub mod quick_ui;
 mod quicklook;
 mod remotes_ui;
+mod rules_ui;
 mod search_ui;
 mod selbar;
 mod settings_ui;
@@ -60,6 +61,8 @@ use std::time::{Duration, Instant};
 
 /// Messages from workers to the UI thread.
 pub enum Msg {
+    /// What folder rules would do.
+    Rules(Option<u64>, Result<Vec<crate::fs::rules::Step>, String>),
     Shapes {
         pane: u64,
         generation: u64,
@@ -312,6 +315,7 @@ pub struct App {
     sysicons: sysicons::SysIcons,
     settings_ui: settings_ui::SettingsUi,
     themes: themes_ui::ThemesUi,
+    rules: rules_ui::RulesUi,
     update: crate::update::State,
     checksum: Option<tools_ui::ChecksumWin>,
     locks: Option<tools_ui::LocksWin>,
@@ -393,6 +397,7 @@ impl App {
             sysicons: sysicons::SysIcons::default(),
             settings_ui: settings_ui::SettingsUi::default(),
             themes: themes_ui::ThemesUi::default(),
+            rules: Default::default(),
             update: crate::update::State::Idle,
             checksum: None,
             locks: None,
@@ -793,6 +798,7 @@ impl App {
                     items,
                 } => self.on_column(pane, generation, dir, items),
                 Msg::Changed(dirs) => changed.extend(dirs),
+                Msg::Rules(v, plan) => self.on_rules(v, plan),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::Ipc(r) => self.on_ipc(r),
                 Msg::Update(s) => self.on_update(s),
@@ -805,6 +811,7 @@ impl App {
             for d in &changed {
                 self.dirsizes.invalidate(d);
             }
+            self.rules_changed(&changed);
             self.refresh_dirs(&changed, true);
             self.side_tree
                 .changed(&self.ctx, &changed, self.settings.show_hidden);
@@ -2287,6 +2294,7 @@ impl eframe::App for App {
                     .into_iter()
                     .chain(p.columns.dirs().cloned())
             })
+            .chain(self.rule_folders().iter().cloned())
             .collect();
         self.watch.set(shown);
         self.thumbs.pump(&ctx);
@@ -2296,6 +2304,7 @@ impl eframe::App for App {
         self.git_tick(&ctx);
         self.photos_tick();
         self.columns_tick();
+        self.rules_tick();
         self.sysicons.own = self.settings.swift_icons;
         self.sysicons.pump(&ctx);
         #[cfg(windows)]

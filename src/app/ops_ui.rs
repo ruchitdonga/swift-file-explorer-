@@ -152,6 +152,8 @@ pub enum Cmd {
     DiskUsage,
     /// Find duplicate files under the selected / current folder.
     FindDuplicates,
+    /// Set up folder rules.
+    FolderRules,
     Checksums,
     WhoLocks,
     AddToShelf,
@@ -881,6 +883,7 @@ impl App {
                     );
                 }
             }
+            Cmd::FolderRules => self.open_rules(),
             Cmd::FindDuplicates => {
                 // One folder (or nothing) selected: everything in it.
                 // Otherwise: copies of the selected files and folders,
@@ -2212,6 +2215,7 @@ impl App {
                             Cmd::FindDuplicates,
                             in_folder,
                         );
+                        item(ui, "Folder rules…", "", Cmd::FolderRules, in_folder);
                         if cfg!(windows) {
                             ui.separator();
                             item(
