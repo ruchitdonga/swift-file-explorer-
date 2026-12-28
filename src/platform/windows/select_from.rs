@@ -3,28 +3,36 @@
 //! Windows' own search, browsers and other apps show a file with
 //! SHOpenFolderAndSelectItems. It opens the folder with the default file
 //! manager, passing only the folder, then looks for the window of that
-//! folder in the ShellWindows list and tells it which items to select. So a
-//! Swift that was started with a folder lists itself there for a few
-//! seconds and listens for that. Nothing is left behind afterwards.
+//! folder in the ShellWindows list (for 20 seconds) and tells it which items
+//! to select. So a Swift that was started with a folder lists itself there
+//! for a few seconds and listens for that. Nothing is left behind afterwards.
+//!
+//! What Windows 11 does (tests/windows/select.ps1 checks it): it finds the
+//! window by its folder, takes its `Document`, asks that for the folder view
+//! service as an IShellView and calls `SelectItem` for every item.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{E_NOTIMPL, HWND, LPARAM, LRESULT, RECT, S_FALSE, WPARAM};
+use windows::Win32::Foundation::{
+    E_NOTIMPL, HWND, LPARAM, LRESULT, RECT, S_FALSE, SHANDLE_PTR, VARIANT_BOOL, WPARAM,
+};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO, IDispatch,
     IDispatch_Impl, IServiceProvider, IServiceProvider_Impl, IStream, ITypeInfo,
 };
 use windows::Win32::System::Ole::{IOleWindow_Impl, OLEMENUGROUPWIDTHS};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Variant::{InitVariantFromBuffer, VARIANT};
 use windows::Win32::UI::Controls::{LPFNSVADDPROPSHEETPAGE, TBBUTTON};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     _SVGIO, FOLDERSETTINGS, ILCombine, ILFree, ILGetSize, IShellBrowser, IShellBrowser_Impl,
-    IShellView, IShellView_Impl, IShellWindows, SHGetNameFromIDList, SHParseDisplayName,
-    SIGDN_FILESYSPATH, SVSI_SELECT, SWC_EXPLORER, ShellWindows,
+    IShellView, IShellView_Impl, IShellWindows, IWebBrowser_Impl, IWebBrowserApp,
+    IWebBrowserApp_Impl, SHGetNameFromIDList, SHParseDisplayName, SIGDN_FILESYSPATH, SVSI_SELECT,
+    SWC_BROWSER, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, HMENU, MSG, MWMO_INPUTAVAILABLE,
@@ -32,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{
-    BOOL, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, Ref, implement, w,
+    BOOL, BSTR, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, Ref, implement, w,
 };
 
 /// How long after the start someone may still name the items.
@@ -128,7 +136,7 @@ fn run(folder: &Path) -> windows::core::Result<Vec<PathBuf>> {
             None,
         )?
     };
-    let us: IDispatch = Listed {
+    let us: IWebBrowserApp = Listed {
         folder: pidl.clone(),
         hwnd: hwnd.0 as isize,
         asked: asked.clone(),
@@ -142,13 +150,24 @@ fn run(folder: &Path) -> windows::core::Result<Vec<PathBuf>> {
     Ok(v)
 }
 
-fn listed(us: &IDispatch, pidl: &Pidl, hwnd: HWND, asked: &Asked) -> windows::core::Result<()> {
+fn listed(
+    us: &IWebBrowserApp,
+    pidl: &Pidl,
+    hwnd: HWND,
+    asked: &Asked,
+) -> windows::core::Result<()> {
     // SAFETY: plain COM calls; `pidl` is a valid item list of that size.
     let (windows, cookie) = unsafe {
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
         let place = InitVariantFromBuffer(pidl.0 as *const c_void, ILGetSize(Some(pidl.0)))?;
-        let cookie = windows.Register(us, hwnd.0 as i32, SWC_EXPLORER)?;
-        if let Err(e) = windows.OnNavigate(cookie, &place) {
+        // Windows waits for a "browser" window, and looks once when it is
+        // added: so its place is announced first.
+        let thread = GetCurrentThreadId() as i32;
+        let cookie = windows.RegisterPending(thread, &place, &VARIANT::default(), SWC_BROWSER)?;
+        let shown = windows
+            .Register(us, hwnd.0 as i32, SWC_BROWSER)
+            .and_then(|c| windows.OnNavigate(c, &place));
+        if let Err(e) = shown {
             let _ = windows.Revoke(cookie);
             return Err(e);
         }
@@ -183,7 +202,7 @@ fn listed(us: &IDispatch, pidl: &Pidl, hwnd: HWND, asked: &Asked) -> windows::co
 }
 
 /// Our entry in the list of folder windows. It is its own browser and view.
-#[implement(IDispatch, IServiceProvider, IShellBrowser, IShellView)]
+#[implement(IWebBrowserApp, IServiceProvider, IShellBrowser, IShellView)]
 struct Listed {
     folder: Arc<Pidl>,
     hwnd: isize,
@@ -202,7 +221,7 @@ impl IServiceProvider_Impl for Listed_Impl {
     fn QueryService(&self, sid: *const GUID, iid: *const GUID, out: *mut *mut c_void) -> Res<()> {
         // SAFETY: pointers from COM; `query` fills `out` or clears it.
         unsafe {
-            let us: IUnknown = self.to_interface::<IDispatch>().cast()?;
+            let us: IUnknown = self.to_interface::<IWebBrowserApp>().cast()?;
             let hr: HRESULT = us.query(iid, out);
             log(&format!("service {:?} {:?} {hr:?}", *sid, *iid));
             hr.ok()
@@ -240,6 +259,158 @@ impl IDispatch_Impl for Listed_Impl {
         _: *mut u32,
     ) -> Res<()> {
         no(&format!("Invoke {id}"))
+    }
+}
+
+// Only `Document` is used.
+#[allow(non_snake_case)]
+impl IWebBrowser_Impl for Listed_Impl {
+    fn GoBack(&self) -> Res<()> {
+        no("GoBack")
+    }
+    fn GoForward(&self) -> Res<()> {
+        no("GoForward")
+    }
+    fn GoHome(&self) -> Res<()> {
+        no("GoHome")
+    }
+    fn GoSearch(&self) -> Res<()> {
+        no("GoSearch")
+    }
+    fn Navigate(
+        &self,
+        _: &BSTR,
+        _: *const VARIANT,
+        _: *const VARIANT,
+        _: *const VARIANT,
+        _: *const VARIANT,
+    ) -> Res<()> {
+        no("Navigate")
+    }
+    fn Refresh(&self) -> Res<()> {
+        no("Refresh")
+    }
+    fn Refresh2(&self, _: *const VARIANT) -> Res<()> {
+        no("Refresh2")
+    }
+    fn Stop(&self) -> Res<()> {
+        no("Stop")
+    }
+    fn Application(&self) -> Res<IDispatch> {
+        no("Application")
+    }
+    fn Parent(&self) -> Res<IDispatch> {
+        no("Parent")
+    }
+    fn Container(&self) -> Res<IDispatch> {
+        no("Container")
+    }
+    fn Document(&self) -> Res<IDispatch> {
+        log("Document");
+        self.to_interface::<IWebBrowserApp>().cast()
+    }
+    fn TopLevelContainer(&self) -> Res<VARIANT_BOOL> {
+        no("TopLevelContainer")
+    }
+    fn Type(&self) -> Res<BSTR> {
+        no("Type")
+    }
+    fn Left(&self) -> Res<i32> {
+        no("Left")
+    }
+    fn SetLeft(&self, _: i32) -> Res<()> {
+        no("SetLeft")
+    }
+    fn Top(&self) -> Res<i32> {
+        no("Top")
+    }
+    fn SetTop(&self, _: i32) -> Res<()> {
+        no("SetTop")
+    }
+    fn Width(&self) -> Res<i32> {
+        no("Width")
+    }
+    fn SetWidth(&self, _: i32) -> Res<()> {
+        no("SetWidth")
+    }
+    fn Height(&self) -> Res<i32> {
+        no("Height")
+    }
+    fn SetHeight(&self, _: i32) -> Res<()> {
+        no("SetHeight")
+    }
+    fn LocationName(&self) -> Res<BSTR> {
+        no("LocationName")
+    }
+    fn LocationURL(&self) -> Res<BSTR> {
+        no("LocationURL")
+    }
+    fn Busy(&self) -> Res<VARIANT_BOOL> {
+        Ok(VARIANT_BOOL(0))
+    }
+}
+
+#[allow(non_snake_case)]
+impl IWebBrowserApp_Impl for Listed_Impl {
+    fn Quit(&self) -> Res<()> {
+        no("Quit")
+    }
+    fn ClientToWindow(&self, _: *mut i32, _: *mut i32) -> Res<()> {
+        no("ClientToWindow")
+    }
+    fn PutProperty(&self, _: &BSTR, _: &VARIANT) -> Res<()> {
+        no("PutProperty")
+    }
+    fn GetProperty(&self, _: &BSTR) -> Res<VARIANT> {
+        no("GetProperty")
+    }
+    fn Name(&self) -> Res<BSTR> {
+        no("Name")
+    }
+    fn HWND(&self) -> Res<SHANDLE_PTR> {
+        Ok(SHANDLE_PTR(self.hwnd))
+    }
+    fn FullName(&self) -> Res<BSTR> {
+        no("FullName")
+    }
+    fn Path(&self) -> Res<BSTR> {
+        no("Path")
+    }
+    fn Visible(&self) -> Res<VARIANT_BOOL> {
+        Ok(VARIANT_BOOL(-1))
+    }
+    fn SetVisible(&self, _: VARIANT_BOOL) -> Res<()> {
+        no("SetVisible")
+    }
+    fn StatusBar(&self) -> Res<VARIANT_BOOL> {
+        no("StatusBar")
+    }
+    fn SetStatusBar(&self, _: VARIANT_BOOL) -> Res<()> {
+        no("SetStatusBar")
+    }
+    fn StatusText(&self) -> Res<BSTR> {
+        no("StatusText")
+    }
+    fn SetStatusText(&self, _: &BSTR) -> Res<()> {
+        no("SetStatusText")
+    }
+    fn ToolBar(&self) -> Res<i32> {
+        no("ToolBar")
+    }
+    fn SetToolBar(&self, _: i32) -> Res<()> {
+        no("SetToolBar")
+    }
+    fn MenuBar(&self) -> Res<VARIANT_BOOL> {
+        no("MenuBar")
+    }
+    fn SetMenuBar(&self, _: VARIANT_BOOL) -> Res<()> {
+        no("SetMenuBar")
+    }
+    fn FullScreen(&self) -> Res<VARIANT_BOOL> {
+        no("FullScreen")
+    }
+    fn SetFullScreen(&self, _: VARIANT_BOOL) -> Res<()> {
+        no("SetFullScreen")
     }
 }
 

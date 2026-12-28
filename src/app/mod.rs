@@ -842,6 +842,8 @@ impl App {
                             .filter_map(|x| x.file_name())
                             .map(|n| n.to_string_lossy().into())
                             .collect();
+                        // The list is usually there already.
+                        p.rows_dirty = true;
                     }
                 }
                 Msg::Update(s) => self.on_update(s),
