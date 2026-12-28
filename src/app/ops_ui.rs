@@ -1390,6 +1390,9 @@ impl App {
             .fixed_pos(rect.min - vec2(3.0, -1.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
+                // It covers the old name.
+                let fill = super::theme::pal(ui).field;
+                ui.visuals_mut().text_edit_bg_color = Some(fill);
                 let te = egui::TextEdit::singleline(&mut r.text)
                     .id(id)
                     .desired_width((rect.width() + 6.0).max(180.0))
@@ -1871,9 +1874,9 @@ impl App {
                     let cell = egui::Rect::from_min_size(r.min + off, vec2(size, size));
                     ui.painter().rect(
                         cell,
-                        egui::CornerRadius::same(8),
-                        pal.chrome,
-                        egui::Stroke::new(1.0, pal.card_stroke),
+                        egui::CornerRadius::same(super::theme::radius()),
+                        super::design::now().float_fill(&pal),
+                        super::design::now().float_line(&pal),
                         egui::StrokeKind::Inside,
                     );
                     let icon = cell.shrink(6.0);
@@ -2314,66 +2317,68 @@ impl App {
         let mut choice = None;
         let mut cancel = false;
         let mut all = self.ops.conflict_all;
-        let m = egui::Modal::new(egui::Id::unique("conflict")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.heading(if is_dir {
-                "Merge folders?"
-            } else {
-                "Replace or skip?"
-            });
-            ui.add_space(6.0);
-            ui.label(format!(
-                "“{folder}” already has {} named “{name}”.",
-                if is_dir { "a folder" } else { "a file" }
-            ));
-            ui.add_space(6.0);
-            let info = |ui: &mut egui::Ui, t: &str, (s, m): (u64, i64)| {
+        let m = egui::Modal::new(egui::Id::unique("conflict"))
+            .frame(super::theme::dialog(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.heading(if is_dir {
+                    "Merge folders?"
+                } else {
+                    "Replace or skip?"
+                });
+                ui.add_space(6.0);
+                ui.label(format!(
+                    "“{folder}” already has {} named “{name}”.",
+                    if is_dir { "a folder" } else { "a file" }
+                ));
+                ui.add_space(6.0);
+                let info = |ui: &mut egui::Ui, t: &str, (s, m): (u64, i64)| {
+                    ui.horizontal(|ui| {
+                        ui.strong(t);
+                        if !is_dir {
+                            ui.label(crate::util::fmt_size(s));
+                        }
+                        ui.weak(crate::util::fmt_time(m));
+                    });
+                };
+                info(ui, "Incoming:", sm);
+                info(ui, "Existing:", dm);
+                if !is_dir {
+                    ui.weak(if no_bin {
+                        "This drive has no Recycle Bin: Replace deletes the existing file."
+                    } else {
+                        "Replace sends the existing file to the Recycle Bin."
+                    });
+                }
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.strong(t);
-                    if !is_dir {
-                        ui.label(crate::util::fmt_size(s));
+                    if ui
+                        .button(if is_dir { "Merge" } else { "Replace" })
+                        .clicked()
+                    {
+                        choice = Some(Choice::Replace);
                     }
-                    ui.weak(crate::util::fmt_time(m));
-                });
-            };
-            info(ui, "Incoming:", sm);
-            info(ui, "Existing:", dm);
-            if !is_dir {
-                ui.weak(if no_bin {
-                    "This drive has no Recycle Bin: Replace deletes the existing file."
-                } else {
-                    "Replace sends the existing file to the Recycle Bin."
-                });
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .button(if is_dir { "Merge" } else { "Replace" })
-                    .clicked()
-                {
-                    choice = Some(Choice::Replace);
-                }
-                if ui.button("Skip").clicked() {
-                    choice = Some(Choice::Skip);
-                }
-                if ui.button("Keep both").clicked() {
-                    choice = Some(Choice::KeepBoth);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Cancel").clicked() {
-                        cancel = true;
+                    if ui.button("Skip").clicked() {
+                        choice = Some(Choice::Skip);
                     }
+                    if ui.button("Keep both").clicked() {
+                        choice = Some(Choice::KeepBoth);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
                 });
+                ui.checkbox(
+                    &mut all,
+                    if more > 0 {
+                        format!("Do this for all conflicts ({more} more waiting)")
+                    } else {
+                        "Do this for all conflicts".to_string()
+                    },
+                );
             });
-            ui.checkbox(
-                &mut all,
-                if more > 0 {
-                    format!("Do this for all conflicts ({more} more waiting)")
-                } else {
-                    "Do this for all conflicts".to_string()
-                },
-            );
-        });
         self.ops.conflict_all = all;
         if m.should_close() {
             cancel = true;
@@ -2417,7 +2422,7 @@ impl App {
                 let no_bin = *no_bin;
                 let n = paths.len();
                 let names: Vec<String> = paths.iter().take(5).map(|p| file_name(p)).collect();
-                let m = egui::Modal::new(egui::Id::unique("perm-delete")).show(ctx, |ui| {
+                let m = egui::Modal::new(egui::Id::unique("perm-delete")).frame(super::theme::dialog(ctx)).show(ctx, |ui| {
                     ui.set_width(420.0);
                     ui.heading("Delete permanently?");
                     ui.add_space(6.0);
@@ -2463,48 +2468,50 @@ impl App {
             Dialog::Purge { items, all } => {
                 let n = items.len();
                 let all = *all;
-                let m = egui::Modal::new(egui::Id::unique("purge")).show(ctx, |ui| {
-                    ui.set_width(420.0);
-                    ui.heading(if all {
-                        "Empty the Recycle Bin?"
-                    } else {
-                        "Delete permanently?"
+                let m = egui::Modal::new(egui::Id::unique("purge"))
+                    .frame(super::theme::dialog(ctx))
+                    .show(ctx, |ui| {
+                        ui.set_width(420.0);
+                        ui.heading(if all {
+                            "Empty the Recycle Bin?"
+                        } else {
+                            "Delete permanently?"
+                        });
+                        ui.add_space(6.0);
+                        ui.label(format!(
+                            "{} will be deleted permanently. This can't be undone.",
+                            plural(n)
+                        ));
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let del = egui::Button::new(
+                                egui::RichText::new(if all {
+                                    "Empty Recycle Bin"
+                                } else {
+                                    "Delete permanently"
+                                })
+                                .color(Color32::WHITE),
+                            )
+                            .fill(Color32::from_rgb(0xC5, 0x30, 0x30));
+                            if ui.add(del).clicked() {
+                                confirm = true;
+                            }
+                            let c = ui.button("Cancel");
+                            if c.clicked() {
+                                close = true;
+                            }
+                            if ui.memory(|m| m.focused().is_none()) {
+                                c.request_focus();
+                            }
+                        });
                     });
-                    ui.add_space(6.0);
-                    ui.label(format!(
-                        "{} will be deleted permanently. This can't be undone.",
-                        plural(n)
-                    ));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let del = egui::Button::new(
-                            egui::RichText::new(if all {
-                                "Empty Recycle Bin"
-                            } else {
-                                "Delete permanently"
-                            })
-                            .color(Color32::WHITE),
-                        )
-                        .fill(Color32::from_rgb(0xC5, 0x30, 0x30));
-                        if ui.add(del).clicked() {
-                            confirm = true;
-                        }
-                        let c = ui.button("Cancel");
-                        if c.clicked() {
-                            close = true;
-                        }
-                        if ui.memory(|m| m.focused().is_none()) {
-                            c.request_focus();
-                        }
-                    });
-                });
                 if m.should_close() {
                     close = true;
                 }
             }
             Dialog::BatchRename { items, rule, start } => {
                 let first = start.trim().parse::<usize>().ok();
-                let m = egui::Modal::new(egui::Id::unique("batch-rename")).show(ctx, |ui| {
+                let m = egui::Modal::new(egui::Id::unique("batch-rename")).frame(super::theme::dialog(ctx)).show(ctx, |ui| {
                     ui.set_width(620.0);
                     ui.heading(format!("Rename {}", plural(items.len())));
                     ui.add_space(8.0);
@@ -2569,8 +2576,8 @@ impl App {
                             *uses.entry(key(k)).or_insert(0u32) += 1;
                         }
                         egui::Frame::new()
-                            .fill(pal.field)
-                            .corner_radius(8)
+                            .fill(ui.visuals().text_edit_bg_color())
+                            .corner_radius(super::theme::radius())
                             .inner_margin(8)
                             .show(ui, |ui| {
                                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {

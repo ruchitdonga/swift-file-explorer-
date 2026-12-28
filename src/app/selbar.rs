@@ -3,6 +3,7 @@
 //! Rename, Convert, Delete). Delete sends to the Recycle Bin, as always.
 
 use super::App;
+use super::design::{self, Tabs};
 use super::icons::Glyph;
 use super::ops_ui::Cmd;
 use super::pane::Location;
@@ -49,18 +50,29 @@ impl App {
         }
         let pal = super::theme::pal_ctx(ctx);
         let dark = pal.dark;
-        let (bg, fg, dim) = if dark {
-            (
-                super::theme::mix(pal.chrome, pal.text, 0.13),
-                super::theme::mix(pal.text, Color32::WHITE, 0.3),
-                super::theme::mix(pal.chrome, pal.text, 0.7),
-            )
+        let d = design::now();
+        // Swift's own and the round one are darker than the window in light
+        // mode; the others are the same surface as their menus.
+        let own = matches!(d.tabs, Tabs::Button | Tabs::Capsule);
+        let mix = super::theme::mix;
+        let (bg, fg, dim) = match (own, dark) {
+            (true, true) => (
+                mix(pal.chrome, pal.text, 0.13),
+                mix(pal.text, Color32::WHITE, 0.3),
+                mix(pal.chrome, pal.text, 0.7),
+            ),
+            (true, false) => (pal.text, pal.chrome, mix(pal.text, pal.chrome, 0.7)),
+            _ => (d.float_fill(&pal), pal.text, pal.text2),
+        };
+        let line = if own {
+            Stroke::NONE
         } else {
-            (
-                pal.text,
-                pal.chrome,
-                super::theme::mix(pal.text, pal.chrome, 0.7),
-            )
+            d.float_line(&pal)
+        };
+        let round = match d.tabs {
+            Tabs::Button => 14,
+            Tabs::Capsule | Tabs::Glass => 20,
+            _ => d.card,
         };
         let accent = super::themes::readable(pal.accent, &[bg], 4.5);
         let paths = self.pane().selected_paths();
@@ -77,14 +89,10 @@ impl App {
                 ui.multiply_opacity(t);
                 egui::Frame::new()
                     .fill(bg)
-                    .corner_radius(CornerRadius::same((super::theme::radius() * 2 + 2).min(20)))
+                    .stroke(line)
+                    .corner_radius(round)
                     .inner_margin(egui::Margin::symmetric(6, 5))
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 8],
-                        blur: 24,
-                        spread: 0,
-                        color: Color32::from_black_alpha(if dark { 120 } else { 60 }),
-                    })
+                    .shadow(d.float_shadow(dark, true))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
@@ -192,8 +200,12 @@ fn bar_button(
     if hov > 0.0 {
         ui.painter().rect(
             r,
-            CornerRadius::same(9),
-            Color32::from_white_alpha((28.0 * hov) as u8),
+            CornerRadius::same(match design::now().tabs {
+                Tabs::Capsule | Tabs::Glass => 15,
+                Tabs::Button => 9,
+                _ => super::theme::radius(),
+            }),
+            fg.gamma_multiply(0.12 * hov),
             Stroke::NONE,
             egui::StrokeKind::Inside,
         );

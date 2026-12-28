@@ -1835,11 +1835,8 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut dismiss = None;
-        let bar = ctx
-            .data(|d| d.get_temp::<bool>(egui::Id::unique("selbar-shown")))
-            .unwrap_or(false);
-        let up = if bar { -92.0 } else { -36.0 };
-        egui::Area::new(egui::Id::unique("toasts"))
+        let up = corner_y(ctx);
+        let r = egui::Area::new(egui::Id::unique("toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, up))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -1888,10 +1885,33 @@ impl App {
                     ui.add_space(4.0);
                 }
             });
+        corner_take(ctx, r.response.rect.height());
         if let Some(i) = dismiss {
             self.toasts.remove(i);
         }
     }
+}
+
+/// Cards and messages stack up from the window's bottom right corner, above
+/// the selection bar. Start again for this frame.
+fn corner_reset(ctx: &egui::Context) {
+    let bar = ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("selbar-shown")))
+        .unwrap_or(false);
+    let y: f32 = if bar { -92.0 } else { -36.0 };
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("corner-y"), y));
+}
+
+/// Where the next one goes.
+fn corner_y(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp(egui::Id::unique("corner-y")))
+        .unwrap_or(-36.0)
+}
+
+/// Something this high was put there.
+fn corner_take(ctx: &egui::Context, height: f32) {
+    let y = corner_y(ctx) - height - 6.0;
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("corner-y"), y));
 }
 
 /// Swift draws the title bar itself (tabs in it, like File Explorer).
@@ -2382,11 +2402,14 @@ impl eframe::App for App {
         self.tool_windows(&ctx);
         self.downloads_tick(&ctx);
         self.taskbar_tick();
+        corner_reset(&ctx);
         self.dial_ui(&ctx);
         self.toasts_ui(&ctx);
         self.nearby_tick(&ctx);
         self.nearby_ui(&ctx);
         self.handle_actions(&ctx);
+        // Last: menus and dialogs are drawn by now.
+        design::glaze(&ctx);
         // Remember the open tabs soon after they change, not only on exit:
         // Windows shutting down or a crash would lose them.
         let tabs = self.tabs_hash();

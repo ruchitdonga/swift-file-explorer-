@@ -6,6 +6,7 @@
 //! drawn in it, with room around it for its shadow and glow. It starts as a
 //! slim bar and grows with the answers.
 
+use super::design::{self, Tabs};
 use super::icons::{self, Glyph};
 use super::{fx, theme, view};
 use crate::jobs::Cancel;
@@ -30,7 +31,17 @@ const SIZE: [f32; 2] = [
     CARD_W + 2.0 * MARGIN,
     BOX_H + LABEL_H + ROWS as f32 * ROW_H + 12.0 + FOOT_H + 2.0 * MARGIN + 16.0,
 ];
-const CORNER: f32 = 20.0;
+/// The card's corners, in each design.
+fn corner() -> f32 {
+    match design::now().tabs {
+        Tabs::Button => 20.0,
+        Tabs::Joined => 8.0,
+        Tabs::Glass => 18.0,
+        Tabs::Capsule => 30.0,
+        Tabs::Line => 3.0,
+    }
+}
+
 const CLOSE_SECS: f32 = 0.13;
 
 /// Moves towards a goal with a little swing, whatever the frame rate.
@@ -337,19 +348,25 @@ impl Quick {
                 vec2(area.width() - 12.0, ROW_H - 2.0),
             );
             let p = ui.painter().clone();
-            p.rect(
-                bar,
-                12.0,
-                pal.accent
-                    .gamma_multiply(if pal.dark { 0.17 } else { 0.13 }),
-                (1.0, pal.accent.gamma_multiply(0.30)),
-                egui::StrokeKind::Inside,
-            );
-            p.rect_filled(
-                Rect::from_center_size(pos2(bar.left() + 5.0, bar.center().y), vec2(3.0, 20.0)),
-                1.5,
-                pal.accent,
-            );
+            let d = design::now();
+            let solid = d.select == design::Select::Solid;
+            if d.tabs == Tabs::Button {
+                p.rect(
+                    bar,
+                    12.0,
+                    pal.accent
+                        .gamma_multiply(if pal.dark { 0.17 } else { 0.13 }),
+                    (1.0, pal.accent.gamma_multiply(0.30)),
+                    egui::StrokeKind::Inside,
+                );
+                p.rect_filled(
+                    Rect::from_center_size(pos2(bar.left() + 5.0, bar.center().y), vec2(3.0, 20.0)),
+                    1.5,
+                    pal.accent,
+                );
+            } else {
+                design::menu_pick(&p, bar, &pal, true);
+            }
             for (i, f) in found.iter().enumerate().take(range.end).skip(range.start) {
                 let (r, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
@@ -373,7 +390,17 @@ impl Quick {
                     pos2(row.left() + 32.0, row.center().y),
                     egui::Vec2::splat(28.0 + 4.0 * on),
                 );
-                self.icon(&p, ic, f, theme::mix(pal.text2, pal.accent, on));
+                // On a filled row everything is in the colour for the accent.
+                let mut pal = pal;
+                let icon = if solid {
+                    pal.text = theme::mix(pal.text, pal.on_accent, on);
+                    pal.text2 = theme::mix(pal.text2, pal.on_accent, on);
+                    pal.accent = theme::mix(pal.accent, pal.on_accent, on);
+                    pal.text2
+                } else {
+                    theme::mix(pal.text2, pal.accent, on)
+                };
+                self.icon(&p, ic, f, icon);
                 let left = row.left() + 60.0;
                 let right = row.right() - 12.0 - 74.0 * on;
                 let mid = row.center().y + 1.0;
@@ -389,6 +416,10 @@ impl Quick {
                 );
                 if on > 0.01 {
                     p.multiply_opacity(on);
+                    if solid {
+                        pal.field = egui::Color32::TRANSPARENT;
+                        pal.field_stroke = pal.on_accent.gamma_multiply(0.5);
+                    }
                     key(&p, pos2(row.right() - 14.0, row.center().y), "Enter", &pal);
                 }
             }
@@ -438,6 +469,10 @@ fn paint_name(p: &egui::Painter, r: Rect, name: &str, words: &[String], pal: &th
     p.galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, pal.text);
 }
 
+fn ui_line(pal: &theme::Pal) -> egui::Stroke {
+    egui::Stroke::new(1.0, pal.text.gamma_multiply(0.09))
+}
+
 /// A small key, ending at `right`. Returns its left edge.
 fn key(p: &egui::Painter, right: egui::Pos2, text: &str, pal: &theme::Pal) -> f32 {
     let g = p.layout_no_wrap(text.into(), theme::semibold(11.0), pal.text2);
@@ -445,8 +480,12 @@ fn key(p: &egui::Painter, right: egui::Pos2, text: &str, pal: &theme::Pal) -> f3
     let r = Rect::from_min_size(pos2(right.x - size.x, right.y - size.y / 2.0), size);
     p.rect(
         r,
-        6.0,
-        pal.field,
+        f32::from(design::now().radius.min(9)),
+        if design::now().tabs == Tabs::Glass {
+            design::now().field_fill(pal, false)
+        } else {
+            pal.field
+        },
         (1.0, pal.field_stroke),
         egui::StrokeKind::Inside,
     );
@@ -499,15 +538,19 @@ fn card(p: &egui::Painter, r: Rect, pal: &theme::Pal, glow: f32, run: (f32, f32)
             spread: 0,
             color,
         }
-        .as_shape(r, CORNER)
+        .as_shape(r, corner())
     };
     let dark = if pal.dark { 130 } else { 60 };
     p.add(shadow(10, 34, egui::Color32::from_black_alpha(dark)));
     p.add(shadow(0, 40, pal.accent.gamma_multiply(glow)));
-    let pts = outline(r, CORNER);
+    let pts = outline(r, corner());
+    let d = design::now();
+    let own = d.tabs == Tabs::Button;
+    let base = if own { pal.content } else { d.float_fill(pal) };
+    let tint = if d.flat() { 0.0 } else { 0.07 };
     let shade = |y: f32| {
         let t = ((y - r.top()) / 90.0).clamp(0.0, 1.0);
-        theme::mix(theme::mix(pal.content, pal.accent, 0.07), pal.content, t)
+        theme::mix(theme::mix(base, pal.accent, tint), base, t)
     };
     // In bands, because the shade changes only near the top.
     let n = pts.len() as u32;
@@ -520,10 +563,19 @@ fn card(p: &egui::Painter, r: Rect, pal: &theme::Pal, glow: f32, run: (f32, f32)
     for i in 0..n {
         m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
-    p.add(m);
+    if d.tabs == Tabs::Glass {
+        p.add(design::lit(r, corner(), pal, base, 1.0));
+    } else {
+        p.add(m);
+    }
+    let line = if own {
+        theme::mix(pal.content, pal.text, 0.16)
+    } else {
+        d.float_line(pal).color
+    };
     p.add(egui::Shape::closed_line(
         pts.clone(),
-        egui::Stroke::new(1.2, theme::mix(pal.content, pal.text, 0.16)),
+        egui::Stroke::new(1.2, line),
     ));
     let (head, bright) = run;
     let spark = theme::mix(pal.accent, egui::Color32::WHITE, 0.25);
@@ -795,7 +847,7 @@ impl eframe::App for Quick {
         let (r, solid) = self.moves(&ctx, BOX_H + body + foot_h);
         ui.multiply_opacity(solid);
         #[cfg(windows)]
-        self.shape.follow(r, CORNER, ctx.pixels_per_point(), &ctx);
+        self.shape.follow(r, corner(), ctx.pixels_per_point(), &ctx);
         if ctx.input(|i| i.pointer.any_pressed())
             && ctx
                 .input(|i| i.pointer.interact_pos())
@@ -860,7 +912,7 @@ impl eframe::App for Quick {
 
         let foot = Rect::from_min_max(pos2(r.left(), r.bottom() - FOOT_H), r.max);
         // Soft lines that end before the edge.
-        let line = |y: f32| p.hline(r.shrink(18.0).x_range(), y, (1.0, pal.divider));
+        let line = |y: f32| p.hline(r.shrink(18.0).x_range(), y, ui_line(&pal));
         line(head.bottom());
         let seen = Rect::from_min_max(
             pos2(r.left(), head.bottom() + 1.0),

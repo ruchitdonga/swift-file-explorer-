@@ -321,24 +321,6 @@ impl App {
     fn settings_body(&mut self, ui: &mut Ui, d: &design::Design, pal: &Pal, round: f32) {
         let (all, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
         design::backdrop(ui.painter(), all.shrink(0.5), round, d, pal);
-        if d.tabs == design::Tabs::Glass {
-            // Buttons and fields are panes too, not solid blocks.
-            let light = egui::Color32::WHITE;
-            let (rest, over) = if pal.dark { (0.08, 0.14) } else { (0.7, 0.95) };
-            let line = egui::Stroke::new(1.0, pal.text.gamma_multiply(0.13));
-            let v = ui.visuals_mut();
-            v.text_edit_bg_color = Some(light.gamma_multiply(rest * 0.7));
-            let w = &mut v.widgets;
-            for (w, t) in [
-                (&mut w.inactive, rest),
-                (&mut w.hovered, over),
-                (&mut w.active, rest * 0.7),
-                (&mut w.open, over),
-            ] {
-                w.weak_bg_fill = light.gamma_multiply(t);
-                w.bg_stroke = line;
-            }
-        }
         let small = all.width() < 640.0;
         let gap = if d.side_boxed && !d.flat() {
             f32::from(d.gap)

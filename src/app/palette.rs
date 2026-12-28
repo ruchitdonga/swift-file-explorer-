@@ -6,7 +6,7 @@ use super::ops_ui::Cmd;
 use super::pane::Location;
 use super::{Action, App, theme};
 use crate::settings::{Theme, ViewMode};
-use eframe::egui::{self, CornerRadius, Key, Modifiers, Rect, Ui, vec2};
+use eframe::egui::{self, Key, Modifiers, Rect, Ui, vec2};
 use std::path::PathBuf;
 
 #[derive(Default)]
@@ -539,7 +539,13 @@ impl App {
                         let te = egui::TextEdit::singleline(&mut self.palette.text)
                             .hint_text("Type a command, folder or tab…")
                             .font(egui::FontId::proportional(16.0))
-                            .margin(egui::Margin::symmetric(10, 9))
+                            .frame(
+                                egui::Frame::new()
+                                    .fill(ui.visuals().text_edit_bg_color())
+                                    .stroke(egui::Stroke::new(1.0, pal.accent))
+                                    .corner_radius(theme::radius())
+                                    .inner_margin(egui::Margin::symmetric(10, 9)),
+                            )
                             .desired_width(f32::INFINITY);
                         let r = ui.add(te);
                         if std::mem::take(&mut self.palette.focus) {
@@ -573,15 +579,11 @@ impl App {
 fn palette_row(ui: &mut Ui, pal: &theme::Pal, e: &Entry, selected: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), egui::Sense::click());
     let p = ui.painter();
-    if selected {
-        p.rect_filled(
-            r,
-            CornerRadius::same(theme::radius()),
-            theme::mix(pal.chrome, pal.accent, 0.22),
-        );
-    } else if resp.hovered() {
-        p.rect_filled(r, CornerRadius::same(theme::radius()), pal.hover);
+    let mut fg = pal.text;
+    if selected || resp.hovered() {
+        fg = super::design::menu_pick(p, r, pal, selected);
     }
+    let solid = fg != pal.text;
     super::icons::glyph(
         p,
         Rect::from_min_size(
@@ -589,7 +591,13 @@ fn palette_row(ui: &mut Ui, pal: &theme::Pal, e: &Entry, selected: bool) -> bool
             vec2(16.0, 16.0),
         ),
         e.glyph,
-        if selected { pal.accent } else { pal.text2 },
+        if solid {
+            fg
+        } else if selected {
+            pal.accent
+        } else {
+            pal.text2
+        },
     );
     let dw = p
         .layout_no_wrap(e.detail.clone(), theme::mono(11.0), pal.text3)
@@ -604,7 +612,7 @@ fn palette_row(ui: &mut Ui, pal: &theme::Pal, e: &Entry, selected: bool) -> bool
         ),
         &e.label,
         egui::FontId::proportional(14.0),
-        pal.text,
+        fg,
         false,
     );
     super::view::paint_text(
@@ -615,7 +623,7 @@ fn palette_row(ui: &mut Ui, pal: &theme::Pal, e: &Entry, selected: bool) -> bool
         ),
         &e.detail,
         theme::mono(11.0),
-        pal.text3,
+        if solid { fg } else { pal.text3 },
         true,
     );
     resp.clicked()

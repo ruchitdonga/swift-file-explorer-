@@ -6,8 +6,8 @@
 use super::Settings;
 use crate::settings::Theme;
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle,
-    Ui, Visuals,
+    self, Color32, CornerRadius, FontData, FontFamily, FontId, Margin, Stroke, TextStyle, Ui,
+    Visuals,
 };
 
 /// Semibold family for titles and emphasis (falls back to the regular one).
@@ -191,6 +191,11 @@ pub fn form_popup(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
 }
 
+/// The frame of a dialog in the middle of the window.
+pub fn dialog(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::window(&ctx.global_style()).inner_margin(18)
+}
+
 /// Palette for the current theme.
 pub fn pal(ui: &Ui) -> Pal {
     palette(ui.visuals().dark_mode)
@@ -208,21 +213,13 @@ fn visuals(p: &Pal) -> Visuals {
     };
     let r = CornerRadius::same(radius());
     v.panel_fill = p.chrome;
-    v.window_fill = p.chrome;
-    v.window_stroke = Stroke::new(1.0, p.card_stroke);
+    use super::design::Tabs;
+    let d = super::design::now();
+    v.window_fill = d.float_fill(p);
+    v.window_stroke = d.float_line(p);
     v.window_corner_radius = CornerRadius::same(card_radius());
-    v.window_shadow = Shadow {
-        offset: [0, 8],
-        blur: 24,
-        spread: 0,
-        color: black(if p.dark { 140 } else { 50 }),
-    };
-    v.popup_shadow = Shadow {
-        offset: [0, 4],
-        blur: 16,
-        spread: 0,
-        color: black(if p.dark { 100 } else { 32 }),
-    };
+    v.window_shadow = d.float_shadow(p.dark, true);
+    v.popup_shadow = d.float_shadow(p.dark, false);
     v.menu_corner_radius = CornerRadius::same(card_radius());
     v.extreme_bg_color = p.field;
     v.text_edit_bg_color = Some(p.field);
@@ -246,8 +243,14 @@ fn visuals(p: &Pal) -> Visuals {
     w.noninteractive.fg_stroke = Stroke::new(1.0, p.text2);
     w.noninteractive.corner_radius = r;
 
-    let button = p.button;
-    let button_hover = mix(p.button, p.text, 0.08);
+    // A step lighter where menus and dialogs are lighter themselves.
+    let lighter = p.dark && matches!(d.tabs, Tabs::Joined | Tabs::Capsule);
+    let button = if lighter {
+        mix(p.button, p.text, 0.07)
+    } else {
+        p.button
+    };
+    let button_hover = mix(button, p.text, 0.08);
     let button_stroke = Stroke::new(1.0, p.card_stroke).color;
     // Check boxes, radio circles and slider tracks: clear even when off.
     w.inactive.bg_fill = mix(p.field, p.text, 0.18);
@@ -277,6 +280,24 @@ fn visuals(p: &Pal) -> Visuals {
     w.open.bg_stroke = Stroke::new(1.0, button_stroke);
     w.open.fg_stroke = Stroke::new(1.0, p.text);
     w.open.corner_radius = r;
+    if d.tabs == Tabs::Glass {
+        // Buttons and fields are panes too, not solid blocks.
+        let light = Color32::WHITE;
+        let (rest, over) = if p.dark { (0.08, 0.14) } else { (0.7, 0.95) };
+        v.text_edit_bg_color = Some(light.gamma_multiply(rest * 0.7));
+        let w = &mut v.widgets;
+        for (w, t) in [
+            (&mut w.inactive, rest),
+            (&mut w.hovered, over),
+            (&mut w.active, rest * 0.7),
+            (&mut w.open, rest * 0.5),
+        ] {
+            w.weak_bg_fill = light.gamma_multiply(t);
+            w.bg_stroke = Stroke::new(1.0, p.text.gamma_multiply(0.13));
+        }
+        w.active.bg_stroke.color = p.accent;
+        w.noninteractive.bg_stroke.color = p.text.gamma_multiply(0.13);
+    }
     v
 }
 

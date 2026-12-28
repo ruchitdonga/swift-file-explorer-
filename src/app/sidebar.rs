@@ -377,12 +377,19 @@ impl App {
             view.max,
         );
         let p = ui.painter_at(view);
-        p.rect_filled(strip, CornerRadius::ZERO, pal.chrome);
-        p.hline(
-            strip.x_range(),
-            strip.top(),
-            egui::Stroke::new(1.0, pal.divider),
-        );
+        // On glass the boxes float; else they are in a bar of their own.
+        let d = design::now();
+        let glass = d.tabs == design::Tabs::Glass;
+        let rest = if glass {
+            d.float_fill(&pal)
+        } else {
+            d.side_fill(&pal)
+        };
+        if !glass {
+            p.rect_filled(strip, CornerRadius::ZERO, rest);
+            let line = egui::Stroke::new(1.0, pal.divider);
+            p.hline(strip.x_range(), strip.top(), line);
+        }
         let pos = ui.ctx().pointer_latest_pos();
         let mut y = strip.top() + 8.0;
         let mut boxes: Vec<(&str, bool)> = Vec::new();
@@ -398,7 +405,11 @@ impl App {
             p.rect(
                 b,
                 CornerRadius::same(super::theme::radius()),
-                if over { pal.hover } else { pal.chrome },
+                if over {
+                    super::theme::mix(rest, pal.accent, 0.14)
+                } else {
+                    rest
+                },
                 egui::Stroke::new(1.0, if over { pal.accent } else { pal.text3 }),
                 egui::StrokeKind::Inside,
             );

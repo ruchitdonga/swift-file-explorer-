@@ -549,7 +549,7 @@ impl App {
         let new = c.to.is_some();
         let (mut close, mut save, mut drop) = (false, false, false);
         let m = egui::Modal::new(egui::Id::unique("torrent-files"))
-            .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(18.0))
+            .frame(super::theme::dialog(ctx))
             .show(ctx, |ui| {
                 let pal = theme::pal(ui);
                 ui.set_width(560.0);
@@ -690,7 +690,7 @@ impl App {
             .map_or((0.0, 0.0), |s| (s.now, s.up));
         let mut close = false;
         let m = egui::Modal::new(egui::Id::unique("torrent-info"))
-            .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(18.0))
+            .frame(super::theme::dialog(ctx))
             .show(ctx, |ui| {
                 let pal = theme::pal(ui);
                 ui.set_width(560.0);

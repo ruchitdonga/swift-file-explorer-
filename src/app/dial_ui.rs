@@ -3,7 +3,9 @@
 //! and the dial turns into a progress gauge. The same actions are in the
 //! right-click menu (Convert to / Tools).
 
+use super::design::{self, Tabs};
 use super::ops_ui::{After, JMode};
+use super::theme::{self, Pal, mix};
 use super::{App, ToastKind};
 use crate::convert::{self, Job, Params};
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke, Ui, pos2, vec2};
@@ -13,6 +15,8 @@ use std::time::Instant;
 const R_IN: f32 = 52.0;
 const R_OUT: f32 = 165.0;
 const R_MAX: f32 = 230.0;
+/// Around the ring, for its shadow.
+const ROOM: f32 = 48.0;
 
 /// Outer radius: grows with the number of tiles so labels have room.
 pub fn ring_radius(n: usize) -> f32 {
@@ -184,7 +188,10 @@ impl App {
         });
         let busy = self.dial.open.as_ref().is_some_and(|d| d.job.is_some());
         if esc && self.dial.open.is_some() && !busy {
+            // The drag ends too: with Shift still down the dial would be
+            // back in the next frame.
             self.dial.open = None;
+            self.ops.drag = None;
             return true;
         }
         // Open (or switch formats <-> tools) on the keys.
@@ -359,6 +366,11 @@ impl App {
     pub(super) fn dial_ui(&mut self, ctx: &egui::Context) {
         self.dial_cards(ctx);
         self.tool_window(ctx);
+        // Without a drag nothing would ever close it.
+        let lost = |d: &Dial| d.job.is_none() && !d.picking;
+        if self.ops.drag.is_none() && self.dial.open.as_ref().is_some_and(lost) {
+            self.dial.open = None;
+        }
         let Some(d) = self.dial.open.as_ref() else {
             return;
         };
@@ -373,7 +385,7 @@ impl App {
             }
             return;
         }
-        let pal = super::theme::pal_ctx(ctx);
+        let pal = theme::pal_ctx(ctx);
         let d = self.dial.open.as_ref().expect("checked above");
         let n = d.items.len();
         let r_out = ring_radius(n);
@@ -389,67 +401,49 @@ impl App {
         let mut send_away = false;
         egui::Area::new(egui::Id::unique("dial"))
             .order(egui::Order::Tooltip)
-            .fixed_pos(c - vec2(rout + 16.0, rout + 16.0))
+            .fixed_pos(c - egui::Vec2::splat(rout + ROOM))
+            .constrain(false)
             .interactable(d.picking || d.job.is_some())
             .show(ctx, |ui| {
                 let (rect, resp) = ui.allocate_exact_size(
-                    vec2(2.0 * (rout + 16.0), 2.0 * (rout + 16.0)),
+                    egui::Vec2::splat(2.0 * (rout + ROOM)),
                     egui::Sense::click(),
                 );
                 let p = ui.painter_at(rect);
                 let shade = |col: Color32| col.gamma_multiply(fade);
-                // Soft layered shadow, the disc and a faint accent halo.
-                for (grow_by, a) in [(7.0, 18.0), (4.0, 30.0), (1.5, 45.0)] {
-                    p.circle_filled(
-                        c + vec2(0.0, 5.0),
-                        rout + grow_by,
-                        Color32::from_black_alpha((a * fade) as u8),
-                    );
-                }
-                p.circle_filled(c, rout, shade(pal.chrome));
-                p.circle_stroke(
-                    c,
-                    rout,
-                    Stroke::new(
-                        1.0,
-                        shade(super::theme::mix(pal.card_stroke, pal.accent, 0.25)),
-                    ),
-                );
+                let look = Look::of(design::now(), &pal);
+                let resting = d.job.is_none();
+                look.disc(&p, c, rout, fade, resting, &pal);
                 if let Some(job) = d.job.as_ref() {
-                    // Progress gauge.
+                    // Progress: a ring that fills up.
                     let f = job.ctx.fraction();
-                    annulus(&p, c, rin + 14.0, rout - 14.0, 0.0, 360.0, shade(pal.field));
+                    let (g0, g1) = (rout - 34.0, rout - 18.0);
+                    annulus(&p, c, g0, g1, 0.0, 360.0, shade(look.rest));
                     if f > 0.0 {
-                        annulus(
-                            &p,
-                            c,
-                            rin + 14.0,
-                            rout - 14.0,
-                            0.0,
-                            360.0 * f,
-                            shade(pal.accent),
-                        );
+                        annulus(&p, c, g0, g1, 0.0, 360.0 * f, shade(pal.accent));
+                        if look.round > 2.0 {
+                            for a in [0.0, 360.0 * f] {
+                                let at = polar(c, (g0 + g1) / 2.0, a);
+                                p.circle_filled(at, (g1 - g0) / 2.0, shade(pal.accent));
+                            }
+                        }
                     }
-                    p.circle_filled(c, rin, shade(pal.content));
-                    p.text(
-                        c,
-                        egui::Align2::CENTER_CENTER,
+                    crisp_text(
+                        &p,
+                        c - vec2(0.0, 6.0),
                         format!("{:.0}%", f * 100.0),
-                        egui::FontId::proportional(20.0),
+                        theme::semibold(34.0),
                         shade(pal.text),
                     );
-                    let stage = job.ctx.stage();
-                    ctx.layer_painter(egui::LayerId::new(
-                        egui::Order::Tooltip,
-                        egui::Id::unique("dial-stage"),
-                    ))
-                    .text(
-                        c + vec2(0.0, rout + 14.0),
-                        egui::Align2::CENTER_TOP,
-                        stage,
-                        egui::FontId::proportional(12.0),
+                    crisp_text(
+                        &p,
+                        c + vec2(0.0, 24.0),
+                        "Click to hide".into(),
+                        egui::FontId::proportional(11.5),
                         shade(pal.text2),
                     );
+                    let stage = job.ctx.stage();
+                    look.note(ctx, c + vec2(0.0, rout + 22.0), &stage, fade, &pal);
                     if resp.clicked() {
                         send_away = true;
                     }
@@ -471,7 +465,7 @@ impl App {
                 // Text is laid out for the resting tile, so it never moves.
                 let measure = |t: &str, size: f32, bold: bool| {
                     let font = if bold {
-                        super::theme::semibold(size)
+                        theme::semibold(size)
                     } else {
                         egui::FontId::proportional(size)
                     };
@@ -505,63 +499,52 @@ impl App {
                         continue;
                     }
                     let (a0, a1) = (mid - span / 2.0, mid + span / 2.0);
-                    let r0 = rin + 6.0;
-                    let r1 = r0 + (rout - 6.0 - r0) * (0.6 + 0.4 * appear) + 6.0 * f;
+                    let r0 = rin + look.hub_gap;
+                    let r1 = r0 + (rout - look.edge - r0) * (0.6 + 0.4 * appear) + look.grow * f;
                     let alpha = fade * appear;
                     let a = |c: Color32| c.gamma_multiply(alpha);
-                    // Theme colours: a quiet tile in the panel's own tone,
-                    // the hovered one in the accent colour with a soft glow
-                    // (fine layers that fade out, so there's no hard band).
-                    if f > 0.0 {
+                    // The hovered tile in the accent colour glows (fine
+                    // layers that fade out, so there's no hard band).
+                    if look.glow && f > 0.0 {
                         for k in 1..=6 {
                             let w = k as f32 * 1.6;
-                            annulus(
-                                &p,
-                                c,
-                                r1 - 1.0,
-                                r1 + w,
-                                a0,
-                                a1,
-                                a(pal.accent.gamma_multiply(0.07 * f)),
-                            );
+                            let col = a(pal.accent.gamma_multiply(0.07 * f));
+                            annulus(&p, c, r1 - 1.0, r1 + w, a0 + 3.0, a1 - 3.0, col);
                         }
                     }
-                    let rest = if pal.dark {
-                        super::theme::mix(pal.chrome, pal.text, 0.06)
+                    let fill = a(look.rest.lerp_to_gamma(look.over, f));
+                    let line = a(look.line.lerp_to_gamma(look.line_over, f));
+                    if n == 1 {
+                        annulus(&p, c, r0, r1, 0.0, 360.0, fill);
                     } else {
-                        super::theme::mix(pal.chrome, pal.text, 0.045)
-                    };
-                    annulus(
-                        &p,
-                        c,
-                        r0,
-                        r1,
-                        a0,
-                        a1,
-                        a(super::theme::mix(rest, pal.accent, f)),
-                    );
+                        p.add(tile(
+                            c,
+                            (r0, r1),
+                            (a0, a1),
+                            look.gap,
+                            look.round,
+                            fill,
+                            line,
+                        ));
+                    }
+                    if look.mark && f > 0.0 {
+                        // An accent line along the rim, like the open tab's.
+                        let half = (span / 2.0 - 3.0) * f;
+                        let col = a(pal.accent);
+                        annulus(&p, c, r1 - 3.0, r1, mid - half, mid + half, col);
+                    }
                     let hint = if d.tools { "" } else { convert::hint_for(item) };
                     labels.push((label_pos(i, item, hint), f, alpha));
-                }
-                // Gaps of one even width, cut between the tiles.
-                if n > 1 {
-                    for i in 0..n {
-                        let edge = (i as f32 + 0.5) * span;
-                        p.line_segment(
-                            [polar(c, rin, edge), polar(c, rout - 1.5, edge)],
-                            Stroke::new(4.0, shade(pal.chrome)),
-                        );
-                    }
                 }
                 for ((r, mid, lines), f, alpha) in labels {
                     let at = polar(c, r, mid);
                     for l in lines {
                         let (font, col) = if l.bold {
-                            (super::theme::semibold(l.size), pal.text)
+                            (theme::semibold(l.size), pal.text)
                         } else {
                             (egui::FontId::proportional(l.size), pal.text2)
                         };
-                        let col = super::theme::mix(col, pal.on_accent, f);
+                        let col = mix(col, look.text_over.unwrap_or(col), f);
                         crisp_text(
                             &p,
                             at + vec2(0.0, l.dy),
@@ -572,13 +555,13 @@ impl App {
                     }
                 }
                 // Hub: the dragged file's icon, and what letting go will do.
-                p.circle_filled(c, rin, shade(pal.content));
+                p.circle_filled(c, rin, shade(look.hub));
                 p.circle_stroke(
                     c,
                     rin,
                     Stroke::new(
                         if hover_col.is_some() { 2.0 } else { 1.0 },
-                        shade(hover_col.unwrap_or(pal.card_stroke)),
+                        shade(hover_col.unwrap_or(look.hub_line)),
                     ),
                 );
                 let kind = convert::kind_of_all(&d.paths);
@@ -603,7 +586,7 @@ impl App {
                         b,
                         egui::Align2::CENTER_CENTER,
                         d.paths.len().min(99).to_string(),
-                        super::theme::semibold(9.5),
+                        theme::semibold(9.5),
                         shade(pal.on_accent),
                     );
                 }
@@ -632,7 +615,7 @@ impl App {
                     shade(pal.text2),
                 );
                 let main_font = if hover.is_some() {
-                    super::theme::semibold(13.0)
+                    theme::semibold(13.0)
                 } else {
                     egui::FontId::proportional(12.0)
                 };
@@ -664,27 +647,7 @@ impl App {
                     (false, false) => "Let go on a format  ·  Ctrl+Shift for tools  ·  Esc",
                     (false, true) => "Let go on a tool  ·  Shift for formats  ·  Esc",
                 };
-                let hp = ctx.layer_painter(egui::LayerId::new(
-                    egui::Order::Tooltip,
-                    egui::Id::unique("dial-help"),
-                ));
-                let g = hp.layout_no_wrap(
-                    help.to_string(),
-                    egui::FontId::proportional(11.5),
-                    shade(pal.text2),
-                );
-                let pill = egui::Rect::from_center_size(
-                    c + vec2(0.0, rout + 22.0),
-                    g.size() + vec2(20.0, 10.0),
-                );
-                hp.rect(
-                    pill,
-                    egui::CornerRadius::same(255),
-                    shade(pal.chrome),
-                    Stroke::new(1.0, shade(pal.card_stroke)),
-                    egui::StrokeKind::Inside,
-                );
-                hp.galley(pill.center() - g.size() / 2.0, g, pal.text2);
+                look.note(ctx, c + vec2(0.0, rout + 22.0), help, fade, &pal);
                 if d.picking && resp.clicked() {
                     click = hover;
                 }
@@ -725,12 +688,15 @@ impl App {
         if self.dial.cards.is_empty() {
             return;
         }
-        let pal = super::theme::pal_ctx(ctx);
+        let pal = theme::pal_ctx(ctx);
         let screen = ctx.content_rect();
         let mut cancel = None;
-        egui::Area::new(egui::Id::unique("dial-cards"))
+        let r = egui::Area::new(egui::Id::unique("dial-cards"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-16.0, -40.0))
+            .anchor(
+                egui::Align2::RIGHT_BOTTOM,
+                vec2(-16.0, super::corner_y(ctx)),
+            )
             .show(ctx, |ui| {
                 ui.set_max_width((screen.width() * 0.4).min(340.0));
                 for (i, job) in self.dial.cards.iter().enumerate() {
@@ -752,6 +718,7 @@ impl App {
                     ui.add_space(6.0);
                 }
             });
+        super::corner_take(ctx, r.response.rect.height());
         if let Some(i) = cancel {
             self.dial.cards[i].cancel();
         }
@@ -882,7 +849,251 @@ fn clamp_center(ctx: &egui::Context, c: Pos2, r: f32) -> Pos2 {
     )
 }
 
-/// A ring segment from `a0` to `a1` degrees (clockwise from the top).
+/// How the dial is built in each design.
+struct Look {
+    /// The tiles lie on a disc (else each floats by itself).
+    has_disc: bool,
+    disc: Color32,
+    disc_line: Stroke,
+    /// Between two tiles; and between the tiles, the hub and the rim.
+    gap: f32,
+    hub_gap: f32,
+    edge: f32,
+    round: f32,
+    /// How far a tile comes out under the pointer.
+    grow: f32,
+    glow: bool,
+    mark: bool,
+    /// Tiles at rest and under the pointer.
+    rest: Color32,
+    over: Color32,
+    line: Color32,
+    line_over: Color32,
+    /// Text on a filled tile (`None`: it stays as it is).
+    text_over: Option<Color32>,
+    hub: Color32,
+    hub_line: Color32,
+}
+
+impl Look {
+    fn of(d: &design::Design, pal: &Pal) -> Look {
+        let base = d.float_fill(pal);
+        let clear = Color32::TRANSPARENT;
+        let own = Look {
+            has_disc: true,
+            disc: base,
+            disc_line: Stroke::new(1.0, mix(pal.card_stroke, pal.accent, 0.25)),
+            gap: 4.0,
+            hub_gap: 6.0,
+            edge: 6.0,
+            round: 7.0,
+            grow: 6.0,
+            glow: true,
+            mark: false,
+            rest: mix(base, pal.text, if pal.dark { 0.06 } else { 0.045 }),
+            over: pal.accent,
+            line: clear,
+            line_over: clear,
+            text_over: Some(pal.on_accent),
+            hub: pal.content,
+            hub_line: pal.card_stroke,
+        };
+        match d.tabs {
+            Tabs::Button => own,
+            // Quiet and flat, the accent only along the rim.
+            Tabs::Joined => Look {
+                disc_line: d.float_line(pal),
+                gap: 3.0,
+                hub_gap: 5.0,
+                edge: 5.0,
+                round: 4.0,
+                grow: 0.0,
+                glow: false,
+                mark: true,
+                over: mix(base, pal.accent, 0.24),
+                text_over: None,
+                hub: base,
+                ..own
+            },
+            // Panes on a lit disc.
+            Tabs::Glass => {
+                let light = |t: f32| Color32::WHITE.gamma_multiply(t);
+                let (rest, over) = if pal.dark { (0.07, 0.2) } else { (0.5, 0.95) };
+                Look {
+                    disc_line: d.float_line(pal),
+                    gap: 6.0,
+                    round: 10.0,
+                    grow: 4.0,
+                    glow: false,
+                    rest: light(rest),
+                    over: light(over),
+                    line: pal.text.gamma_multiply(0.13),
+                    line_over: pal.accent.gamma_multiply(0.9),
+                    text_over: None,
+                    hub: light(rest),
+                    hub_line: pal.text.gamma_multiply(0.18),
+                    ..own
+                }
+            }
+            // No disc: every tile is a soft shape of its own.
+            Tabs::Capsule => {
+                let rest = if pal.dark {
+                    mix(base, pal.accent, 0.1)
+                } else {
+                    mix(pal.content, pal.accent, 0.08)
+                };
+                Look {
+                    has_disc: false,
+                    gap: 9.0,
+                    hub_gap: 9.0,
+                    edge: 0.0,
+                    round: 22.0,
+                    grow: 9.0,
+                    glow: false,
+                    rest,
+                    hub: base,
+                    hub_line: Color32::TRANSPARENT,
+                    ..own
+                }
+            }
+            // Hard edges and hairlines.
+            Tabs::Line => {
+                let rest = mix(base, pal.text, 0.03);
+                Look {
+                    disc: mix(base, pal.text, 0.17),
+                    disc_line: d.float_line(pal),
+                    gap: 2.2,
+                    hub_gap: 0.0,
+                    edge: 1.0,
+                    round: 0.0,
+                    grow: 0.0,
+                    glow: false,
+                    mark: true,
+                    rest,
+                    over: mix(base, pal.accent, 0.24),
+                    text_over: None,
+                    hub: base,
+                    hub_line: mix(base, pal.text, 0.17),
+                    ..own
+                }
+            }
+        }
+    }
+
+    /// The shadow and what the tiles (or the progress) lie on.
+    fn disc(&self, p: &egui::Painter, c: Pos2, r: f32, fade: f32, tiles: bool, pal: &Pal) {
+        let d = design::now();
+        let mut shadow = d.float_shadow(pal.dark, true);
+        shadow.color = shadow.color.gamma_multiply(fade);
+        let area = egui::Rect::from_center_size(c, egui::Vec2::splat(2.0 * r));
+        p.add(shadow.as_shape(area, egui::CornerRadius::same(255)));
+        if !self.has_disc && tiles {
+            return;
+        }
+        if d.tabs == Tabs::Glass {
+            p.add(design::lit(area, r, pal, self.disc, fade));
+        } else {
+            let col = if tiles { self.disc } else { d.float_fill(pal) };
+            p.circle_filled(c, r, col.gamma_multiply(fade));
+        }
+        let line = Stroke::new(
+            self.disc_line.width,
+            self.disc_line.color.gamma_multiply(fade),
+        );
+        p.circle_stroke(c, r - 0.5, line);
+    }
+
+    /// A short text under the ring.
+    fn note(&self, ctx: &egui::Context, at: Pos2, text: &str, fade: f32, pal: &Pal) {
+        let d = design::now();
+        let p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("dial-note"),
+        ));
+        let font = egui::FontId::proportional(11.5);
+        let g = p.layout_no_wrap(text.to_string(), font, pal.text2.gamma_multiply(fade));
+        let pill = egui::Rect::from_center_size(at, g.size() + vec2(22.0, 10.0));
+        let round = if d.flat() { d.radius } else { 255 };
+        let line = d.float_line(pal);
+        p.rect(
+            pill,
+            egui::CornerRadius::same(round),
+            d.float_fill(pal).gamma_multiply(fade),
+            Stroke::new(line.width, line.color.gamma_multiply(fade)),
+            egui::StrokeKind::Inside,
+        );
+        p.galley(pill.center() - g.size() / 2.0, g, pal.text2);
+    }
+}
+
+/// A tile of the ring between two radii and two angles, `gap` away from its
+/// neighbours at every radius, with rounded corners.
+fn tile(
+    c: Pos2,
+    (r0, r1): (f32, f32),
+    (a0, a1): (f32, f32),
+    gap: f32,
+    round: f32,
+    fill: Color32,
+    line: Color32,
+) -> egui::Shape {
+    let half = (a1 - a0).to_radians() / 2.0;
+    let mid = (a0 + a1) / 2.0;
+    if fill.a() == 0 || r1 <= r0 || half <= 0.0 {
+        return egui::Shape::Noop;
+    }
+    // A narrow tile has less room for round corners at its inner end.
+    let fits = |r: f32| ((half * r - gap / 2.0) * 0.85).clamp(0.0, (r1 - r0) / 2.0);
+    let (near, far) = (round.min(fits(r0)), round.min(fits(r1)));
+    // Rows from the hub outwards: a radius, and how far its ends draw back.
+    const BENDS: usize = 8;
+    let mut rows: Vec<(f32, f32)> = Vec::with_capacity(2 * BENDS + 2);
+    let quarter = |k: usize| std::f32::consts::FRAC_PI_2 * k as f32 / BENDS as f32;
+    for k in 0..=BENDS {
+        let a = quarter(k);
+        rows.push((r0 + near * (1.0 - a.cos()), near * (1.0 - a.sin())));
+    }
+    for k in (0..=BENDS).rev() {
+        let a = quarter(k);
+        rows.push((r1 - far * (1.0 - a.cos()), far * (1.0 - a.sin())));
+    }
+    let cols = ((a1 - a0) / 2.5).ceil().max(4.0) as usize;
+    let at = |(r, back): (f32, f32), t: f32| {
+        let off = (gap / 2.0 / r).clamp(-1.0, 1.0).asin() + back / r;
+        polar(c, r, mid + (t * (half - off).max(0.0)).to_degrees())
+    };
+    let mut m = egui::Mesh::default();
+    for row in &rows {
+        for k in 0..=cols {
+            m.colored_vertex(at(*row, k as f32 / cols as f32 * 2.0 - 1.0), fill);
+        }
+    }
+    let w = cols as u32 + 1;
+    for row in 0..rows.len() as u32 - 1 {
+        for k in 0..cols as u32 {
+            let i = row * w + k;
+            m.add_triangle(i, i + 1, i + w);
+            m.add_triangle(i + 1, i + w + 1, i + w);
+        }
+    }
+    // Its outline: smooths the mesh's edge, or is the bright rim of glass.
+    let mut pts: Vec<Pos2> = Vec::with_capacity(2 * (cols + rows.len()));
+    let side = |t: f32| rows.iter().map(move |r| (*r, t));
+    pts.extend((0..=cols).map(|k| at(rows[0], k as f32 / cols as f32 * 2.0 - 1.0)));
+    pts.extend(side(1.0).skip(1).map(|(r, t)| at(r, t)));
+    let last = rows[rows.len() - 1];
+    pts.extend(
+        (0..cols)
+            .rev()
+            .map(|k| at(last, k as f32 / cols as f32 * 2.0 - 1.0)),
+    );
+    pts.extend(side(-1.0).rev().skip(1).map(|(r, t)| at(r, t)));
+    pts.dedup_by(|a, b| a.distance(*b) < 0.05);
+    let rim = if line.a() > 0 { line } else { fill };
+    let edge = egui::Shape::closed_line(pts, Stroke::new(1.0, rim));
+    egui::Shape::Vec(vec![egui::Shape::mesh(m), edge])
+}
+
 /// Text centred on `pos`, its corner snapped to whole screen pixels (with
 /// display scaling) so the glyphs stay sharp instead of falling between
 /// pixels.
@@ -1159,6 +1370,39 @@ mod tests {
         assert_eq!(wedge_at(-100.0, 0.0, 4, r), Some(3)); // left
         assert_eq!(wedge_at(0.0, -20.0, 4, r), None, "hub");
         assert_eq!(wedge_at(0.0, -400.0, 4, r), None, "outside");
+    }
+
+    /// In every design and for every number of tiles: a tile stays between
+    /// its two radii and leaves the gap to its neighbours.
+    #[test]
+    fn tiles_keep_to_their_place() {
+        for (gap, round) in [(4.0, 7.0), (3.0, 4.0), (6.0, 10.0), (9.0, 22.0), (2.2, 0.0)] {
+            for n in 2..=24 {
+                let (r0, r1) = (R_IN + 6.0, ring_radius(n) - 6.0);
+                let half = 180.0 / n as f32;
+                let col = Color32::WHITE;
+                let s = tile(
+                    pos2(0.0, 0.0),
+                    (r0, r1),
+                    (-half, half),
+                    gap,
+                    round,
+                    col,
+                    col,
+                );
+                let egui::Shape::Vec(v) = s else { panic!() };
+                let egui::Shape::Mesh(m) = &v[0] else {
+                    panic!()
+                };
+                assert!(m.is_valid() && !m.vertices.is_empty());
+                for q in &m.vertices {
+                    let (r, deg) = (q.pos.to_vec2().length(), q.pos.x.atan2(-q.pos.y));
+                    assert!(r > r0 - 0.1 && r < r1 + 0.1, "{n}: radius {r}");
+                    let clear = r * (half.to_radians() - deg.abs()).min(1.5).sin();
+                    assert!(clear > gap / 2.0 - 0.1, "{n}: {clear} from the edge");
+                }
+            }
+        }
     }
 
     #[test]

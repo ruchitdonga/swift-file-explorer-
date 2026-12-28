@@ -355,6 +355,7 @@ impl App {
         let mut native_rect: Option<egui::Rect> = None;
         let bare = self.video_bare(ctx);
         let video = matches!(self.quicklook.content, Content::Video(_));
+        let d = super::design::now();
         let (mut zoom, mut pan, full) =
             (self.quicklook.zoom, self.quicklook.pan, self.quicklook.full);
         egui::Area::new(egui::Id::unique("quicklook"))
@@ -383,9 +384,9 @@ impl App {
                 let panel = egui::Rect::from_center_size(screen.center(), vec2(w, h) * scale);
                 ui.painter().rect(
                     panel,
-                    CornerRadius::same(12),
-                    pal.chrome.gamma_multiply(appear.max(0.01)),
-                    egui::Stroke::new(1.0, pal.card_stroke),
+                    CornerRadius::same(if full { 0 } else { d.float_corner() }),
+                    d.float_fill(&pal).gamma_multiply(appear.max(0.01)),
+                    d.float_line(&pal),
                     egui::StrokeKind::Inside,
                 );
                 if bare {

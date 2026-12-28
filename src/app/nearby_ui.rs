@@ -288,78 +288,80 @@ impl App {
         let mut to: Option<(SocketAddrV4, String)> = None;
         let mut close = false;
         let mut settings = false;
-        let m = egui::Modal::new(egui::Id::unique("nearby-send")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            let pal = theme::pal(ui);
-            let title = match w.paths.as_slice() {
-                [one] => format!(
-                    "Send {}",
-                    one.file_name().unwrap_or_default().to_string_lossy()
-                ),
-                many => format!("Send {}", count(many.len(), "item")),
-            };
-            ui.add(egui::Label::new(RichText::new(title).heading()).truncate());
-            ui.add_space(8.0);
-            let peers = w.search.peers();
-            let (r, _) = ui.allocate_exact_size(vec2(440.0, 180.0), Sense::hover());
-            ui.painter()
-                .rect_filled(r, CornerRadius::same(14), pal.field.gamma_multiply(0.6));
-            let p = ui.painter().with_clip_rect(r);
-            // Rings run outwards while it looks.
-            let c = if peers.is_empty() {
-                r.center() - vec2(0.0, 14.0)
-            } else {
-                pos2(r.center().x, r.bottom() + 10.0)
-            };
-            let t = w.opened.elapsed().as_secs_f32();
-            let moving = fx::enabled(ctx);
-            for i in 0..3 {
-                let f = if moving {
-                    (t / 3.2 + i as f32 / 3.0).fract()
-                } else {
-                    (i + 1) as f32 / 3.5
+        let m = egui::Modal::new(egui::Id::unique("nearby-send"))
+            .frame(super::theme::dialog(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                let pal = theme::pal(ui);
+                let title = match w.paths.as_slice() {
+                    [one] => format!(
+                        "Send {}",
+                        one.file_name().unwrap_or_default().to_string_lossy()
+                    ),
+                    many => format!("Send {}", count(many.len(), "item")),
                 };
-                let a = (1.0 - f) * (f * 6.0).min(1.0) * 0.55;
-                p.circle_stroke(
-                    c,
-                    24.0 + f * if peers.is_empty() { 44.0 } else { 190.0 },
-                    Stroke::new(1.5, pal.accent.gamma_multiply(a)),
-                );
-            }
-            if moving {
-                ctx.request_repaint_after(Duration::from_millis(33));
-            }
-            if peers.is_empty() {
-                pc_badge(ui, c, 24.0, pal.accent, false);
-                ui.painter().text(
-                    pos2(r.center().x, r.bottom() - 26.0),
-                    egui::Align2::CENTER_CENTER,
-                    "Looking for PCs in your network…",
-                    egui::FontId::proportional(13.0),
-                    pal.text2,
-                );
-            } else {
-                let mut c = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(r.shrink2(vec2(14.0, 12.0)))
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(&mut c, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                            for p in &peers {
-                                if peer_tile(ui, p, w.known.contains(&p.id)) {
-                                    to = Some((p.addr, p.name.clone()));
+                ui.add(egui::Label::new(RichText::new(title).heading()).truncate());
+                ui.add_space(8.0);
+                let peers = w.search.peers();
+                let (r, _) = ui.allocate_exact_size(vec2(440.0, 180.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(14), pal.field.gamma_multiply(0.6));
+                let p = ui.painter().with_clip_rect(r);
+                // Rings run outwards while it looks.
+                let c = if peers.is_empty() {
+                    r.center() - vec2(0.0, 14.0)
+                } else {
+                    pos2(r.center().x, r.bottom() + 10.0)
+                };
+                let t = w.opened.elapsed().as_secs_f32();
+                let moving = fx::enabled(ctx);
+                for i in 0..3 {
+                    let f = if moving {
+                        (t / 3.2 + i as f32 / 3.0).fract()
+                    } else {
+                        (i + 1) as f32 / 3.5
+                    };
+                    let a = (1.0 - f) * (f * 6.0).min(1.0) * 0.55;
+                    p.circle_stroke(
+                        c,
+                        24.0 + f * if peers.is_empty() { 44.0 } else { 190.0 },
+                        Stroke::new(1.5, pal.accent.gamma_multiply(a)),
+                    );
+                }
+                if moving {
+                    ctx.request_repaint_after(Duration::from_millis(33));
+                }
+                if peers.is_empty() {
+                    pc_badge(ui, c, 24.0, pal.accent, false);
+                    ui.painter().text(
+                        pos2(r.center().x, r.bottom() - 26.0),
+                        egui::Align2::CENTER_CENTER,
+                        "Looking for PCs in your network…",
+                        egui::FontId::proportional(13.0),
+                        pal.text2,
+                    );
+                } else {
+                    let mut c = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(r.shrink2(vec2(14.0, 12.0)))
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    egui::ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(&mut c, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                                for p in &peers {
+                                    if peer_tile(ui, p, w.known.contains(&p.id)) {
+                                        to = Some((p.addr, p.name.clone()));
+                                    }
                                 }
-                            }
+                            });
                         });
-                    });
-            }
-            ui.add_space(8.0);
-            if peers.is_empty() && t > 5.0 {
-                ui.label(
+                }
+                ui.add_space(8.0);
+                if peers.is_empty() && t > 5.0 {
+                    ui.label(
                     RichText::new(
                         "On the other PC, open Swift and switch on \"Receive files\" in Settings › \
                          Send over Wi-Fi. Both have to be in the same network, and its firewall \
@@ -368,42 +370,42 @@ impl App {
                     .small()
                     .color(pal.text2),
                 );
-                ui.add_space(4.0);
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Or its address").color(pal.text2));
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut w.address)
-                        .hint_text("192.168.1.20")
-                        .desired_width(150.0),
-                );
-                if r.changed() {
-                    w.bad = false;
+                    ui.add_space(4.0);
                 }
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let filled = !w.address.trim().is_empty();
-                if ui
-                    .add_enabled(filled, egui::Button::new("Connect"))
-                    .clicked()
-                    || enter && filled
-                {
-                    match parse_address(&w.address) {
-                        Some(a) => to = Some((a, a.ip().to_string())),
-                        None => w.bad = true,
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Or its address").color(pal.text2));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut w.address)
+                            .hint_text("192.168.1.20")
+                            .desired_width(150.0),
+                    );
+                    if r.changed() {
+                        w.bad = false;
                     }
-                }
-                if w.bad {
-                    ui.colored_label(pal.danger, "Not an address");
-                }
-            });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                settings = ui.link("Receive files here…").clicked();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = plain_button(ui, "Cancel");
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let filled = !w.address.trim().is_empty();
+                    if ui
+                        .add_enabled(filled, egui::Button::new("Connect"))
+                        .clicked()
+                        || enter && filled
+                    {
+                        match parse_address(&w.address) {
+                            Some(a) => to = Some((a, a.ip().to_string())),
+                            None => w.bad = true,
+                        }
+                    }
+                    if w.bad {
+                        ui.colored_label(pal.danger, "Not an address");
+                    }
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    settings = ui.link("Receive files here…").clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = plain_button(ui, "Cancel");
+                    });
                 });
             });
-        });
         close |= m.should_close();
         if let Some((addr, name)) = to {
             let paths = std::mem::take(&mut w.paths);
@@ -441,76 +443,78 @@ impl App {
         let folder = crate::platform::downloads_folder()
             .and_then(|p| p.file_name())
             .map_or("Downloads".into(), |n| n.to_string_lossy());
-        egui::Modal::new(egui::Id::unique("nearby-ask")).show(ctx, |ui| {
-            ui.set_width(400.0);
-            let pal = theme::pal(ui);
-            ui.vertical_centered(|ui| {
-                ui.add_space(4.0);
-                let (r, _) = ui.allocate_exact_size(vec2(60.0, 60.0), Sense::hover());
-                pc_badge(ui, r.center(), 30.0, pal.accent, v.phone);
-                ui.add_space(6.0);
-                let title = if v.sending {
-                    format!("Is this {}?", v.peer)
-                } else if v.stage == Stage::Check {
-                    format!("{} wants to send you files", v.peer)
-                } else {
-                    format!("{} sends you", v.peer)
-                };
-                ui.label(RichText::new(title).heading());
-                if v.stage == Stage::Asked {
+        egui::Modal::new(egui::Id::unique("nearby-ask"))
+            .frame(super::theme::dialog(ctx))
+            .show(ctx, |ui| {
+                ui.set_width(400.0);
+                let pal = theme::pal(ui);
+                ui.vertical_centered(|ui| {
                     ui.add_space(4.0);
-                    ui.label(what(&v));
-                }
-                ui.add_space(8.0);
-                if !v.code.is_empty() {
-                    code_ui(ui, &v.code);
-                    ui.add_space(8.0);
-                }
-                let text = match (v.sending, &v.stage) {
-                    (true, _) => format!(
-                        "Look at {}: it shows a code too. Go on only if both are the same.",
-                        v.peer
-                    ),
-                    (_, Stage::Check) => format!(
-                        "The same code has to be on {}. Waiting until it is confirmed there…",
-                        v.peer
-                    ),
-                    _ if v.trusted => format!("You remember it. The files go to {folder}."),
-                    _ => format!(
-                        "Accept only if {} shows the same code. The files go to {folder}.",
-                        v.peer
-                    ),
-                };
-                ui.label(RichText::new(text).color(pal.text2));
-            });
-            ui.add_space(8.0);
-            let decide = v.sending || v.stage == Stage::Asked;
-            if decide && !v.trusted {
-                let what = if v.phone { "phone" } else { "PC" };
-                let text = format!("Remember this {what} (no code next time)");
-                ui.checkbox(&mut c.remember, text)
-                    .on_hover_text("Has to be ticked on both sides");
-                ui.add_space(4.0);
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if decide {
-                    let yes = if v.sending { "It's the same" } else { "Accept" };
-                    if main_button(ui, yes) {
-                        c.t.reply(Answer::Yes {
-                            remember: c.remember,
-                        });
-                    }
-                }
-                if plain_button(ui, if v.sending { "Cancel" } else { "Decline" }) {
-                    if v.stage == Stage::Asked {
-                        c.t.reply(Answer::No);
+                    let (r, _) = ui.allocate_exact_size(vec2(60.0, 60.0), Sense::hover());
+                    pc_badge(ui, r.center(), 30.0, pal.accent, v.phone);
+                    ui.add_space(6.0);
+                    let title = if v.sending {
+                        format!("Is this {}?", v.peer)
+                    } else if v.stage == Stage::Check {
+                        format!("{} wants to send you files", v.peer)
                     } else {
-                        c.t.cancel();
+                        format!("{} sends you", v.peer)
+                    };
+                    ui.label(RichText::new(title).heading());
+                    if v.stage == Stage::Asked {
+                        ui.add_space(4.0);
+                        ui.label(what(&v));
                     }
-                    c.closed = true;
+                    ui.add_space(8.0);
+                    if !v.code.is_empty() {
+                        code_ui(ui, &v.code);
+                        ui.add_space(8.0);
+                    }
+                    let text = match (v.sending, &v.stage) {
+                        (true, _) => format!(
+                            "Look at {}: it shows a code too. Go on only if both are the same.",
+                            v.peer
+                        ),
+                        (_, Stage::Check) => format!(
+                            "The same code has to be on {}. Waiting until it is confirmed there…",
+                            v.peer
+                        ),
+                        _ if v.trusted => format!("You remember it. The files go to {folder}."),
+                        _ => format!(
+                            "Accept only if {} shows the same code. The files go to {folder}.",
+                            v.peer
+                        ),
+                    };
+                    ui.label(RichText::new(text).color(pal.text2));
+                });
+                ui.add_space(8.0);
+                let decide = v.sending || v.stage == Stage::Asked;
+                if decide && !v.trusted {
+                    let what = if v.phone { "phone" } else { "PC" };
+                    let text = format!("Remember this {what} (no code next time)");
+                    ui.checkbox(&mut c.remember, text)
+                        .on_hover_text("Has to be ticked on both sides");
+                    ui.add_space(4.0);
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if decide {
+                        let yes = if v.sending { "It's the same" } else { "Accept" };
+                        if main_button(ui, yes) {
+                            c.t.reply(Answer::Yes {
+                                remember: c.remember,
+                            });
+                        }
+                    }
+                    if plain_button(ui, if v.sending { "Cancel" } else { "Decline" }) {
+                        if v.stage == Stage::Asked {
+                            c.t.reply(Answer::No);
+                        } else {
+                            c.t.cancel();
+                        }
+                        c.closed = true;
+                    }
+                });
             });
-        });
     }
 
     /// Progress and results in the corner.
@@ -531,10 +535,6 @@ impl App {
             let done = c.over.is_some_and(|t| t.elapsed().as_secs() >= time);
             !(done || c.closed && v.over())
         });
-        let bar_up = ctx
-            .data(|d| d.get_temp::<bool>(egui::Id::unique("selbar-shown")))
-            .unwrap_or(false);
-        let mut up = if bar_up { -100.0 } else { -36.0 };
         for c in self.nearby.cards.iter_mut().filter(|c| !c.closed) {
             let v = c.t.view();
             let asks = v.stage == Stage::Check || v.stage == Stage::Asked && !v.sending;
@@ -545,18 +545,20 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
             let r = egui::Area::new(egui::Id::unique(("nearby-card", c.n)))
-                .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-16.0, up))
+                .anchor(
+                    egui::Align2::RIGHT_BOTTOM,
+                    vec2(-16.0, super::corner_y(ctx)),
+                )
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style())
-                        .corner_radius(CornerRadius::same(14))
                         .inner_margin(egui::Margin::same(14))
                         .show(ui, |ui| {
                             ui.set_width(300.0);
                             card_ui(ui, c, &v, &mut show);
                         });
                 });
-            up -= r.response.rect.height() + 8.0;
+            super::corner_take(ctx, r.response.rect.height());
         }
         if let Some(paths) = show {
             self.nearby_reveal(paths);

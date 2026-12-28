@@ -1705,7 +1705,7 @@ fn row_item(
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), sense);
     let p = ui.painter();
     if enabled && resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(theme::radius().min(10)), pal.hover);
+        design::menu_pick(p, rect, &pal, false);
     }
     let fg = if enabled { pal.text } else { pal.text3 };
     let mut x = rect.left() + 8.0;

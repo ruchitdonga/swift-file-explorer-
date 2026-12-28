@@ -306,6 +306,55 @@ impl Design {
         Stroke::new(1.0, c)
     }
 
+    /// Menus, dialogs, tips, messages: what floats over the window.
+    pub fn float_fill(&self, p: &Pal) -> Color32 {
+        match self.tabs {
+            Tabs::Glass if p.dark => mix(glass_base(p), p.text, 0.035),
+            Tabs::Glass => mix(glass_base(p), Color32::WHITE, 0.55),
+            Tabs::Joined | Tabs::Capsule if p.dark => mix(p.chrome, p.text, 0.045),
+            Tabs::Joined | Tabs::Capsule => p.content,
+            _ => p.chrome,
+        }
+    }
+
+    pub fn float_line(&self, p: &Pal) -> Stroke {
+        let c = match self.tabs {
+            Tabs::Glass => p.text.gamma_multiply(if p.dark { 0.2 } else { 0.14 }),
+            // Its shadow is enough.
+            Tabs::Capsule if p.dark => mix(p.chrome, p.text, 0.07),
+            Tabs::Line => mix(p.card_stroke, p.text, 0.14),
+            _ => p.card_stroke,
+        };
+        Stroke::new(1.0, c)
+    }
+
+    /// `big`: a window or dialog, not a menu.
+    pub fn float_shadow(&self, dark: bool, big: bool) -> egui::Shadow {
+        let (y, blur, strong) = match self.tabs {
+            Tabs::Line => (2, 6, 1.1),
+            Tabs::Capsule => (10, 34, 1.0),
+            Tabs::Glass => (8, 30, 0.9),
+            _ if big => (8, 24, 1.0),
+            _ => (4, 16, 0.75),
+        };
+        let a = strong * if dark { 140.0 } else { 46.0 };
+        egui::Shadow {
+            offset: [0, y],
+            blur,
+            spread: 0,
+            color: Color32::from_black_alpha(a as u8),
+        }
+    }
+
+    /// Corners of a big floating thing, like the preview.
+    pub fn float_corner(&self) -> u8 {
+        if self.flat() {
+            self.card
+        } else {
+            self.pane.max(self.card)
+        }
+    }
+
     /// Behind the Settings window's pages.
     pub fn page_fill(&self, p: &Pal) -> Color32 {
         if self.tabs == Tabs::Glass {
@@ -389,17 +438,29 @@ impl Design {
 /// The window behind everything: only glass has something to show, two soft
 /// lights that meet in the middle, never plain black. `round`: its corners.
 pub fn backdrop(p: &Painter, r: Rect, round: f32, d: &Design, pal: &Pal) {
-    if d.tabs != Tabs::Glass || !r.is_positive() {
-        return;
+    if d.tabs == Tabs::Glass && r.is_positive() {
+        p.add(lit(r, round, pal, glass_base(pal), 1.0));
     }
-    // The accent's opposite on the colour wheel, for depth.
+}
+
+/// The accent's opposite on the colour wheel, for depth.
+fn cool(pal: &Pal) -> Color32 {
     let [cr, cg, cb, _] = pal.accent.to_array();
-    let cool = Color32::from_rgb(cb, cg.max(cr / 2), cr);
-    let base = mix(
+    Color32::from_rgb(cb, cg.max(cr / 2), cr)
+}
+
+fn glass_base(pal: &Pal) -> Color32 {
+    mix(
         mix(pal.gap, pal.text, if pal.dark { 0.07 } else { 0.0 }),
-        cool,
+        cool(pal),
         if pal.dark { 0.05 } else { 0.07 },
-    );
+    )
+}
+
+/// A rounded surface of colour `base` with the two lights on it. As round as
+/// it is wide, it is a disc.
+pub fn lit(r: Rect, round: f32, pal: &Pal, base: Color32, alpha: f32) -> Shape {
+    let cool = cool(pal);
     let (warm, cold) = if pal.dark { (0.13, 0.15) } else { (0.22, 0.20) };
     let light = |x: f32, y: f32| {
         let t = (1.0 - vec2(x, y).length() / 1.15).max(0.0);
@@ -407,22 +468,26 @@ pub fn backdrop(p: &Painter, r: Rect, round: f32, d: &Design, pal: &Pal) {
     };
     let shade = |x: f32, y: f32| {
         let c = mix(base, cool, cold * light(x, y));
-        mix(c, pal.accent, warm * light(1.0 - x, 1.0 - y))
+        mix(c, pal.accent, warm * light(1.0 - x, 1.0 - y)).gamma_multiply(alpha)
     };
     // A grid of colours, blended by the graphics card. Its rows follow the
     // rounded corners.
     const COLS: u32 = 14;
     const ROWS: u32 = 10;
     let round = round.min(r.width().min(r.height()) / 2.0);
+    let bends = ((round / 6.0) as u32).clamp(8, 32);
     let mut ys: Vec<f32> = Vec::with_capacity(32);
-    let arc = |k: u32| round * (1.0 - (std::f32::consts::FRAC_PI_2 * k as f32 / 8.0).cos());
+    let arc =
+        |k: u32| round * (1.0 - (std::f32::consts::FRAC_PI_2 * k as f32 / bends as f32).cos());
+    // From the edge (the angle's sine) so the steps are finest there.
     if round > 0.0 {
-        ys.extend((0..8).map(arc));
+        ys.extend((0..bends).map(arc));
     }
     let middle = r.height() - 2.0 * round;
-    ys.extend((0..=ROWS).map(|k| round + middle * k as f32 / ROWS as f32));
+    let rows = if middle > 0.5 { ROWS } else { 0 };
+    ys.extend((0..=rows).map(|k| round + middle * k as f32 / ROWS as f32));
     if round > 0.0 {
-        ys.extend((0..8).rev().map(|k| r.height() - arc(k)));
+        ys.extend((0..bends).rev().map(|k| r.height() - arc(k)));
     }
     let mut m = Mesh::default();
     for y in &ys {
@@ -446,7 +511,91 @@ pub fn backdrop(p: &Painter, r: Rect, round: f32, d: &Design, pal: &Pal) {
             m.add_triangle(i + 1, i + w + 1, i + w);
         }
     }
-    p.add(Shape::mesh(m));
+    Shape::mesh(m)
+}
+
+/// Everything that floats over the window (menus, dialogs, tips, messages)
+/// has `float_fill` behind it. With glass, that plain colour becomes a pane
+/// with the window's lights on it. Run when the frame is drawn.
+pub fn glaze(ctx: &egui::Context) {
+    if now().tabs != Tabs::Glass {
+        return;
+    }
+    let pal = theme::pal_ctx(ctx);
+    let fill = now().float_fill(&pal);
+    let layers: Vec<egui::LayerId> = ctx.memory(|m| {
+        m.layer_ids()
+            .filter(|l| l.order != egui::Order::Background)
+            .collect()
+    });
+    ctx.graphics_mut(|g| {
+        for l in layers {
+            let Some(list) = g.get_mut(l) else { continue };
+            for i in 0..list.next_idx().0 {
+                list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                    glaze_shape(&mut s.shape, fill, &pal)
+                });
+            }
+        }
+    });
+}
+
+fn glaze_shape(s: &mut Shape, fill: Color32, pal: &Pal) {
+    match s {
+        Shape::Vec(v) => v.iter_mut().for_each(|s| glaze_shape(s, fill, pal)),
+        Shape::Rect(b) => {
+            // It may be fading: then it is the same colour, thinner.
+            let alpha = f32::from(b.fill.a()) / 255.0;
+            let want = fill.gamma_multiply(alpha).to_array();
+            let same = b
+                .fill
+                .to_array()
+                .iter()
+                .zip(want)
+                .all(|(a, b)| a.abs_diff(b) <= 1);
+            if alpha < 0.02 || !same || !b.rect.is_positive() || b.brush.is_some() {
+                return;
+            }
+            let round = f32::from(b.corner_radius.nw);
+            let mut edge = b.clone();
+            edge.fill = Color32::TRANSPARENT;
+            *s = Shape::Vec(vec![
+                lit(b.rect.shrink(0.5), round, pal, fill, alpha),
+                edge.into(),
+            ]);
+        }
+        _ => {}
+    }
+}
+
+/// The highlighted row of a menu or list on a floating surface. `chosen`: it
+/// is what Enter opens, not only under the pointer. Returns its text colour.
+pub fn menu_pick(p: &Painter, r: Rect, pal: &Pal, chosen: bool) -> Color32 {
+    let d = now();
+    let round = CornerRadius::same(d.radius.min((r.height() / 2.0) as u8));
+    let base = d.float_fill(pal);
+    let c = match (d.select, chosen) {
+        (Select::Glass, _) => {
+            p.add(pane(r, round, pal, if chosen { 1.9 } else { 1.2 }));
+            return pal.text;
+        }
+        (Select::Solid, true) => {
+            p.rect_filled(r, round, pal.accent);
+            return pal.on_accent;
+        }
+        (Select::Solid, false) => mix(base, pal.accent, 0.2),
+        (_, true) => mix(base, pal.accent, 0.22),
+        _ => mix(base, pal.text, 0.07),
+    };
+    p.rect_filled(r, round, c);
+    if chosen && d.select == Select::Bar {
+        let bar = Rect::from_center_size(
+            pos2(r.left() + 2.5, r.center().y),
+            vec2(3.0, (r.height() - 14.0).max(10.0)),
+        );
+        p.rect_filled(bar, CornerRadius::same(d.radius.min(2)), pal.accent);
+    }
+    pal.text
 }
 
 /// A piece of glass at strength `t`: light, with a bright top edge.
