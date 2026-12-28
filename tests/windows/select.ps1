@@ -58,11 +58,14 @@ $d = Folder; $r = [Loc]::Items($d, "file 7.txt"); Expect "both one file" $d @("f
 
 # 3. Only the helper.
 foreach ($t in "Directory", "Drive") { Remove-ItemProperty "HKCU:\Software\Classes\$t\shell" "(default)" -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force "HKCU:\Software\Classes\$t\shell\SwiftOpen" }
-# Small folders: on this test machine Explorer itself loses the selection in
-# bigger ones (seen without Swift too).
+# With another Explorer window open. Without one, Explorer on this test
+# machine selects nothing itself, with or without Swift running.
+Get-CimInstance Win32_Process -Filter "Name='swift.exe'" | Where-Object { $_.CommandLine -match "--explorer-agent" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Start-Process explorer.exe "C:\Windows"; Start-Sleep 5; Start-Process $swift "--explorer-agent"; Start-Sleep 2
 $few = @(); foreach ($i in 1..3) { $d = Join-Path $env:RUNNER_TEMP "few $i"; New-Item -ItemType Directory -Force $d | Out-Null; 1..3 | ForEach-Object { "x" | Set-Content "$d\file $_.txt" }; $few += $d }; Start-Sleep 4
 $r = [Loc]::Items($few[0], "file 2.txt"); Expect "helper one file" $few[0] @("file 2.txt") $r
 $r = [Loc]::One("$($few[1])\file 3.txt"); Expect "helper only the file" $few[1] @("file 3.txt") $r
+Start-Process explorer.exe "/select,`"$($few[2])\file 1.txt`""; Expect "helper explorer select" $few[2] @("file 1.txt") ""
 $r = [Loc]::Items($few[2], "file 2.txt"); Expect "helper with Swift open" $few[2] @("file 2.txt") $r
 Remove-ItemProperty $run SwiftExplorerCatch -ErrorAction SilentlyContinue
 "$script:fail failed"; exit $script:fail

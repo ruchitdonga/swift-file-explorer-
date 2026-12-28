@@ -265,6 +265,9 @@ cargo test
   closes it and opens that folder in Swift with the same file selected.
   Nothing is injected into Explorer. Explorer windows that were already
   open, and Home, This PC, phones and Control Panel, stay in Explorer.
+- **"Open file location" selects the file**: with Swift as the default file
+  manager, Windows' search, browsers and other apps open the folder in Swift
+  with their file (or files) selected.
 - **This PC and Network**, like File Explorer: *This PC* (sidebar) shows
   your folders, every drive and device with how full it is, and network
   locations. *Network* lists network drives and the computers and devices
