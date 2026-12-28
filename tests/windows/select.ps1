@@ -11,6 +11,12 @@ public static class Loc {
   // As browsers do it: the folder and its items.
   public static string Items(string dir, params string[] f){ var a=new IntPtr[f.Length]; for(int i=0;i<f.Length;i++) a[i]=ILFindLastID(P(dir+"\\"+f[i]));
     var t=DateTime.Now; int h=SHOpenFolderAndSelectItems(P(dir),(uint)a.Length,a,0); return h.ToString("X")+" after "+(int)(DateTime.Now-t).TotalMilliseconds+" ms"; }
+  [DllImport("shell32.dll")] static extern int SHGetKnownFolderIDList(ref Guid id, uint flags, IntPtr token, out IntPtr p);
+  [DllImport("shell32.dll")] static extern IntPtr ILCombine(IntPtr a, IntPtr b);
+  // Documents, Downloads… as Windows names them itself, with a folder inside or none.
+  public static string Known(string id, uint flags, string path, string sub, string f){ var g=new Guid(id); IntPtr p; int k=SHGetKnownFolderIDList(ref g,flags,IntPtr.Zero,out p); if(k!=0) return "no such name "+k.ToString("X");
+    if(sub!=""){ p=ILCombine(p,ILFindLastID(P(path+"\\"+sub))); path+="\\"+sub; } var a=new IntPtr[]{ILFindLastID(P(path+"\\"+f))};
+    var t=DateTime.Now; int h=SHOpenFolderAndSelectItems(p,1,a,0); return h.ToString("X")+" after "+(int)(DateTime.Now-t).TotalMilliseconds+" ms"; }
   // The short way: only the file itself.
   public static string One(string file){ var t=DateTime.Now; int h=SHOpenFolderAndSelectItems(P(file),0,null,0); return h.ToString("X")+" after "+(int)(DateTime.Now-t).TotalMilliseconds+" ms"; }
 }
@@ -26,7 +32,7 @@ Start-Sleep 5
 function Folder { $script:n++; Join-Path $env:RUNNER_TEMP "place $script:n" }
 function Expect($name, $dir, $files, $how) {
   $sw = [Diagnostics.Stopwatch]::StartNew(); $st = ""; $ok = $false
-  while ($sw.Elapsed.TotalSeconds -lt 25 -and -not $ok) { Start-Sleep -Milliseconds 300; $st = Ipc "state"
+  while ($sw.Elapsed.TotalSeconds -lt 10 -and -not $ok) { Start-Sleep -Milliseconds 300; $st = Ipc "state"
     $ok = $true; try { $s = @(($st | ConvertFrom-Json).selected | ForEach-Object { Split-Path $_ -Leaf }) } catch { $s = @() }
     if ($s.Count -ne $files.Count) { $ok = $false }; foreach ($f in $files) { if ($s -notcontains $f) { $ok = $false } } }
   Check $name $ok "$how | $st"; "    $how, seen after $([int]$sw.ElapsedMilliseconds) ms, $([W]::Tops())"
@@ -44,6 +50,24 @@ foreach ($t in "Directory", "Drive") {
 $d = Folder; $r = [Loc]::Items($d, "file 7.txt"); Expect "default one file" $d @("file 7.txt") $r; Close-Swift
 $d = Folder; $r = [Loc]::Items($d, "file 3.txt", "file 9.txt"); Expect "default two files" $d @("file 3.txt", "file 9.txt") $r; Close-Swift
 $d = Folder; $r = [Loc]::One("$d\file 12.txt"); Expect "default only the file" $d @("file 12.txt") $r; Close-Swift
+# Documents and Downloads have more than one identity in Windows, and so do
+# the folders inside them. Our own files, removed again below.
+$mine = "swift select test"; $made = @()
+foreach ($k in @("Personal", "FDD39AD0-238F-46AF-ADB4-6C85480369C7"), @("Downloads", "374DE290-123F-4565-9164-39C4925E467B")) { $kf, $id = $k
+  $top = (New-Object -ComObject Shell.Application).Namespace("shell:$kf").Self.Path
+  $f = "$top\$mine.txt"; $sub = "$top\$mine"; New-Item -ItemType Directory -Force $sub | Out-Null
+  "x" | Set-Content $f; "x" | Set-Content "$sub\inner.txt"; $made += $f; $made += $sub; Start-Sleep 1
+  $r = [Loc]::One($f); Expect "$kf by file" $top @("$mine.txt") $r; Close-Swift
+  $r = [Loc]::Items($top, "$mine.txt"); Expect "$kf by folder" $top @("$mine.txt") $r; Close-Swift
+  # 0: the usual name, 0x1000: the plain one.
+  foreach ($flags in 0, 0x1000) {
+    $r = [Loc]::Known($id, $flags, $top, "", "$mine.txt"); if ($r -match "no such") { "    $kf $flags $r"; continue }
+    Expect "$kf named $flags" $top @("$mine.txt") $r; Close-Swift
+    $r = [Loc]::Known($id, $flags, $top, $mine, "inner.txt"); Expect "$kf named $flags, folder inside" $sub @("inner.txt") $r; Close-Swift
+  }
+  $r = [Loc]::One("$sub\inner.txt"); Expect "$kf folder inside by file" $sub @("inner.txt") $r; Close-Swift
+}
+$made | ForEach-Object { Remove-Item -Recurse -Force $_ }
 $sh = New-Object -ComObject Shell.Application
 # A folder opened normally stays without a selection, and nothing is left in Windows' list.
 $d = Folder; Start-Process $d; Start-Sleep 9; $st = Ipc "state"
@@ -58,14 +82,20 @@ $d = Folder; $r = [Loc]::Items($d, "file 7.txt"); Expect "both one file" $d @("f
 
 # 3. Only the helper.
 foreach ($t in "Directory", "Drive") { Remove-ItemProperty "HKCU:\Software\Classes\$t\shell" "(default)" -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force "HKCU:\Software\Classes\$t\shell\SwiftOpen" }
-# With another Explorer window open. Without one, Explorer on this test
-# machine selects nothing itself, with or without Swift running.
+# The helper passes on what Explorer selected, and on these test machines
+# Explorer itself often selects nothing: so look at that first. (helpers.ps1
+# checks the helper too.)
 Get-CimInstance Win32_Process -Filter "Name='swift.exe'" | Where-Object { $_.CommandLine -match "--explorer-agent" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Start-Process explorer.exe "C:\Windows"; Start-Sleep 5; Start-Process $swift "--explorer-agent"; Start-Sleep 2
-$few = @(); foreach ($i in 1..3) { $d = Join-Path $env:RUNNER_TEMP "few $i"; New-Item -ItemType Directory -Force $d | Out-Null; 1..3 | ForEach-Object { "x" | Set-Content "$d\file $_.txt" }; $few += $d }; Start-Sleep 4
-$r = [Loc]::Items($few[0], "file 2.txt"); Expect "helper one file" $few[0] @("file 2.txt") $r
-$r = [Loc]::One("$($few[1])\file 3.txt"); Expect "helper only the file" $few[1] @("file 3.txt") $r
-Start-Process explorer.exe "/select,`"$($few[2])\file 1.txt`""; Expect "helper explorer select" $few[2] @("file 1.txt") ""
-$r = [Loc]::Items($few[2], "file 2.txt"); Expect "helper with Swift open" $few[2] @("file 2.txt") $r
+Start-Process explorer.exe "C:\Windows"; Start-Sleep 5
+function Alone($dir, $file) { $null = [Loc]::Items($dir, $file); Start-Sleep 2; $c = 0
+  foreach ($w in @($sh.Windows())) { try { if ($w.Document.Folder.Self.Path -eq $dir) { $c = $w.Document.SelectedItems().Count; $w.Quit() } } catch {} }; Start-Sleep 1; $c }
+$few = @(); foreach ($i in 1..6) { $d = Join-Path $env:RUNNER_TEMP "few $i"; New-Item -ItemType Directory -Force $d | Out-Null; 1..3 | ForEach-Object { "x" | Set-Content "$d\file $_.txt" }; $few += $d }; Start-Sleep 4
+$alone = @(0..2 | ForEach-Object { Alone $few[$_] "file 2.txt" }); "Explorer itself selected: $($alone -join ' ')"
+if ($alone -contains 0) { "NOTE  helper not checked here: Explorer itself doesn't select files on this machine" } else {
+  Start-Process $swift "--explorer-agent"; Start-Sleep 2
+  $r = [Loc]::Items($few[3], "file 2.txt"); Expect "helper one file" $few[3] @("file 2.txt") $r
+  $r = [Loc]::One("$($few[4])\file 3.txt"); Expect "helper only the file" $few[4] @("file 3.txt") $r
+  Start-Process explorer.exe "/select,`"$($few[5])\file 2.txt`""; Expect "helper explorer select" $few[5] @("file 2.txt") ""
+}
 Remove-ItemProperty $run SwiftExplorerCatch -ErrorAction SilentlyContinue
 "$script:fail failed"; exit $script:fail

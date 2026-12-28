@@ -10,6 +10,10 @@
 //! What Windows 11 does (tests/windows/select.ps1 checks it): it finds the
 //! window by its folder, takes its `Document`, asks that for the folder view
 //! service as an IShellView and calls `SelectItem` for every item.
+//!
+//! The same folder can have several item lists ("Documents" is one place in
+//! the user's folder and another one on the desktop), and Windows only finds
+//! the window by the one the app used. So Swift is listed once under each.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -29,10 +33,11 @@ use windows::Win32::System::Variant::{InitVariantFromBuffer, VARIANT};
 use windows::Win32::UI::Controls::{LPFNSVADDPROPSHEETPAGE, TBBUTTON};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    _SVGIO, FOLDERSETTINGS, ILCombine, ILFree, ILGetSize, IShellBrowser, IShellBrowser_Impl,
-    IShellView, IShellView_Impl, IShellWindows, IWebBrowser_Impl, IWebBrowserApp,
-    IWebBrowserApp_Impl, SHGetNameFromIDList, SHParseDisplayName, SIGDN_FILESYSPATH, SVSI_SELECT,
-    SWC_BROWSER, ShellWindows,
+    _SVGIO, FFFP_EXACTMATCH, FOLDERSETTINGS, IKnownFolderManager, ILCombine, ILFree, ILGetSize,
+    ILRemoveLastID, IShellBrowser, IShellBrowser_Impl, IShellFolder, IShellView, IShellView_Impl,
+    IShellWindows, IWebBrowser_Impl, IWebBrowserApp, IWebBrowserApp_Impl, KF_FLAG_ALIAS_ONLY,
+    KF_FLAG_DEFAULT, KF_FLAG_NO_ALIAS, KnownFolderManager, SHBindToObject, SHGetNameFromIDList,
+    SHParseDisplayName, SIGDN_FILESYSPATH, SVSI_SELECT, SWC_BROWSER, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, HMENU, MSG, MWMO_INPUTAVAILABLE,
@@ -66,6 +71,13 @@ fn log(text: &str) {
 
 /// An item list from the shell, freed when dropped.
 struct Pidl(*mut ITEMIDLIST);
+
+impl Pidl {
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: a valid item list of that size that lives as long as us.
+        unsafe { std::slice::from_raw_parts(self.0 as *const u8, ILGetSize(Some(self.0)) as usize) }
+    }
+}
 
 impl Drop for Pidl {
     fn drop(&mut self) {
@@ -112,68 +124,176 @@ pub fn listen(folder: PathBuf, found: impl FnOnce(Vec<PathBuf>) + Send + 'static
         });
 }
 
-fn run(folder: &Path) -> windows::core::Result<Vec<PathBuf>> {
-    let wide = super::wide(folder);
+fn parse(path: &Path) -> Option<Pidl> {
+    let wide = super::wide(path);
     let mut pidl = std::ptr::null_mut();
     // SAFETY: `wide` is null-terminated and outlives the call.
-    unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)? };
-    let pidl = Arc::new(Pidl(pidl));
-    let asked = Arc::new(Asked::default());
-    // SAFETY: a hidden window of a system class, destroyed below.
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            w!("STATIC"),
-            None,
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            None,
-            None,
-        )?
-    };
-    let us: IWebBrowserApp = Listed {
-        folder: pidl.clone(),
-        hwnd: hwnd.0 as isize,
-        asked: asked.clone(),
-    }
-    .into();
-    let r = listed(&us, &pidl, hwnd, &asked);
-    // SAFETY: created above on this thread.
-    let _ = unsafe { DestroyWindow(hwnd) };
-    r?;
-    let v = asked.get();
-    Ok(v)
+    unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None).ok()? };
+    (!pidl.is_null()).then_some(Pidl(pidl))
 }
 
-fn listed(
-    us: &IWebBrowserApp,
-    pidl: &Pidl,
-    hwnd: HWND,
-    asked: &Asked,
-) -> windows::core::Result<()> {
-    // SAFETY: plain COM calls; `pidl` is a valid item list of that size.
-    let (windows, cookie) = unsafe {
-        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
-        let place = InitVariantFromBuffer(pidl.0 as *const c_void, ILGetSize(Some(pidl.0)))?;
-        // Windows waits for a "browser" window, and looks once when it is
-        // added: so its place is announced first.
-        let thread = GetCurrentThreadId() as i32;
-        let cookie = windows.RegisterPending(thread, &place, &VARIANT::default(), SWC_BROWSER)?;
-        let shown = windows
-            .Register(us, hwnd.0 as i32, SWC_BROWSER)
-            .and_then(|c| windows.OnNavigate(c, &place));
-        if let Err(e) = shown {
-            let _ = windows.Revoke(cookie);
-            return Err(e);
+/// Every item list Windows may use for `folder`.
+fn places(folder: &Path) -> Vec<Pidl> {
+    let mut all: Vec<Pidl> = Vec::new();
+    let mut add = |p: Option<Pidl>| {
+        if let Some(p) = p
+            && !all.iter().any(|q| q.bytes() == p.bytes())
+        {
+            all.push(p);
         }
-        (windows, cookie)
     };
-    log("listed");
+    add(parse(folder));
+    // As the parent of a file in it.
+    let child = std::fs::read_dir(folder)
+        .ok()
+        .and_then(|mut d| d.next())
+        .and_then(Result::ok);
+    add(child.and_then(|c| parse(&c.path())).filter(|p| {
+        // SAFETY: our own item list.
+        unsafe { ILRemoveLastID(Some(p.0)).as_bool() }
+    }));
+    // Through a known folder (Documents, Downloads, OneDrive…).
+    // SAFETY: plain COM call.
+    let known: windows::core::Result<IKnownFolderManager> =
+        unsafe { CoCreateInstance(&KnownFolderManager, None, CLSCTX_ALL) };
+    if let Ok(known) = known {
+        for above in folder.ancestors() {
+            let wide = super::wide(above);
+            // SAFETY: `wide` is null-terminated and outlives the call.
+            let Ok(k) =
+                (unsafe { known.FindFolderFromPath(PCWSTR(wide.as_ptr()), FFFP_EXACTMATCH) })
+            else {
+                continue;
+            };
+            let rest = folder.strip_prefix(above).unwrap_or(Path::new(""));
+            for how in [KF_FLAG_DEFAULT, KF_FLAG_ALIAS_ONLY, KF_FLAG_NO_ALIAS] {
+                // SAFETY: plain COM call; the item list is ours to free.
+                if let Ok(p) = unsafe { k.GetIDList(how.0 as u32) }
+                    && !p.is_null()
+                {
+                    add(below(Pidl(p), rest));
+                }
+            }
+        }
+    }
+    all
+}
+
+/// The item list of `rest` inside `top`.
+fn below(top: Pidl, rest: &Path) -> Option<Pidl> {
+    if rest.as_os_str().is_empty() {
+        return Some(top);
+    }
+    let wide = super::wide(rest);
+    let mut inner = std::ptr::null_mut();
+    // SAFETY: `top` and `wide` outlive the calls; `inner` and the result are
+    // ours to free.
+    unsafe {
+        let f: IShellFolder = SHBindToObject(None, top.0, None).ok()?;
+        f.ParseDisplayName(
+            HWND::default(),
+            None,
+            PCWSTR(wide.as_ptr()),
+            None,
+            &mut inner,
+            std::ptr::null_mut(),
+        )
+        .ok()?;
+        if inner.is_null() {
+            return None;
+        }
+        let inner = Pidl(inner);
+        let full = ILCombine(Some(top.0), Some(inner.0));
+        (!full.is_null()).then_some(Pidl(full))
+    }
+}
+
+/// One place of the folder in Windows' list; gone when dropped.
+struct Entry {
+    windows: IShellWindows,
+    cookie: i32,
+    hwnd: HWND,
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        // SAFETY: both were made by `Entry::add` on this thread.
+        unsafe {
+            let _ = self.windows.Revoke(self.cookie);
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+impl Entry {
+    fn add(windows: &IShellWindows, pidl: Pidl, asked: &Arc<Asked>) -> windows::core::Result<Self> {
+        // SAFETY: plain COM calls with valid arguments; a hidden window of a
+        // system class, destroyed with the entry.
+        unsafe {
+            let place = InitVariantFromBuffer(pidl.0 as *const c_void, ILGetSize(Some(pidl.0)))?;
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            // Windows waits for a "browser" window, and looks once when it is
+            // added: so its place is announced first.
+            let thread = GetCurrentThreadId() as i32;
+            let pending = windows.RegisterPending(thread, &place, &VARIANT::default(), SWC_BROWSER);
+            let cookie = match pending {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = DestroyWindow(hwnd);
+                    return Err(e);
+                }
+            };
+            let entry = Entry {
+                windows: windows.clone(),
+                cookie,
+                hwnd,
+            };
+            let us: IWebBrowserApp = Listed {
+                folder: Arc::new(pidl),
+                hwnd: hwnd.0 as isize,
+                asked: asked.clone(),
+            }
+            .into();
+            let c = windows.Register(&us, hwnd.0 as i32, SWC_BROWSER)?;
+            windows.OnNavigate(c, &place)?;
+            Ok(entry)
+        }
+    }
+}
+
+fn run(folder: &Path) -> windows::core::Result<Vec<PathBuf>> {
+    let start = Instant::now();
+    // SAFETY: plain COM call.
+    let windows: IShellWindows = unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)? };
+    let asked = Arc::new(Asked::default());
+    let mut entries = Vec::new();
+    for p in places(folder) {
+        match Entry::add(&windows, p, &asked) {
+            Ok(e) => entries.push(e),
+            Err(e) => log(&format!("not listed: {e}")),
+        }
+    }
+    log(&format!(
+        "listed {} in {:?}",
+        entries.len(),
+        start.elapsed()
+    ));
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut until = Instant::now() + LISTEN;
     let mut count = 0;
     loop {
@@ -197,8 +317,8 @@ fn listed(
             until = Instant::now() + MORE;
         }
     }
-    // SAFETY: plain COM call.
-    unsafe { windows.Revoke(cookie) }
+    drop(entries);
+    Ok(asked.get())
 }
 
 /// Our entry in the list of folder windows. It is its own browser and view.
