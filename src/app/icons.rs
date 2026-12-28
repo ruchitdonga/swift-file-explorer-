@@ -188,6 +188,11 @@ fn glyph_els(g: Glyph) -> &'static [El] {
 }
 
 pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
+    glyph_turned(p, r, g, color, 0.0);
+}
+
+/// The same, turned clockwise by `angle` radians.
+pub fn glyph_turned(p: &Painter, r: Rect, g: Glyph, color: Color32, angle: f32) {
     if g == Glyph::NewFolder {
         // Coloured: a folder with a green plus.
         let c = r.center();
@@ -206,11 +211,12 @@ pub fn glyph(p: &Painter, r: Rect, g: Glyph, color: Color32) {
     // The 24-grid icons fill ~75 % of their box; the old glyphs used ~62 %
     // of `r`, so draw them in a box a bit smaller than `r`.
     let side = r.width().min(r.height()) * 0.84;
-    super::vector::draw(
+    super::vector::draw_turned(
         p,
         Rect::from_center_size(r.center(), vec2(side, side)),
         glyph_els(g),
         color,
+        angle,
     );
 }
 

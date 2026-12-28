@@ -164,6 +164,9 @@ pub enum Msg {
     Changed(Vec<PathBuf>),
     /// A request from another app over the local control channel.
     Ipc(crate::ipc::Request),
+    /// Windows names the items to select in the folder Swift started with.
+    #[cfg(windows)]
+    SelectHere(Vec<PathBuf>),
     Update(crate::update::State),
     /// Events from another rclone remote's mount manager.
     Remote(String, crate::gdrive::Event),
@@ -332,6 +335,8 @@ pub struct App {
     side_tree: sidetree::SideTree,
     device_icons: sidetree::DeviceIcons,
     net: places::NetState,
+    /// The last refresh the user asked for (turns the button's arrow).
+    refreshed: Option<Instant>,
     mem: memory_ui::MemState,
     dl: downloads_ui::DlState,
     remotes: remotes_ui::Remotes,
@@ -411,6 +416,7 @@ impl App {
             taskbar_last: None,
             ws: Default::default(),
             saved_search_name: String::new(),
+            refreshed: None,
             shelf: Vec::new(),
             side_tree: sidetree::SideTree::default(),
             device_icons: sidetree::DeviceIcons::default(),
@@ -471,6 +477,13 @@ impl App {
         app.active = app.active.min(app.tabs.len() - 1);
         if select.is_some() {
             app.pane_mut().pending_select = select.into_iter().collect();
+        }
+        #[cfg(windows)]
+        if let Some(dir) = app.opts.start.clone().filter(|p| !picking && p.is_dir()) {
+            let out = app.out.clone();
+            platform::windows::select_from::listen(dir, move |v| {
+                out.send(Msg::SelectHere(v));
+            });
         }
         if picking {
             // The picker is a plain window: no IPC, update check or mounts.
@@ -664,7 +677,12 @@ impl App {
         self.sync_other(&from, &to);
     }
 
+    /// F5 and the refresh button: read what the pane shows again.
     fn refresh(&mut self) {
+        self.refreshed = Some(Instant::now());
+        if self.pane().loc == Location::Network {
+            self.net.forget();
+        }
         let out = self.out.clone();
         self.pane_mut().reload(&out, true);
     }
@@ -813,6 +831,19 @@ impl App {
                 Msg::Rules(v, plan) => self.on_rules(v, plan),
                 Msg::GoTo(p) => self.navigate(Location::Folder(p)),
                 Msg::Ipc(r) => self.on_ipc(r),
+                #[cfg(windows)]
+                Msg::SelectHere(paths) => {
+                    let here = self.opts.start.clone();
+                    let p = self.pane_mut();
+                    // Not if the user went somewhere else meanwhile.
+                    if p.path().is_some() && p.path() == here.as_deref() {
+                        p.pending_select = paths
+                            .iter()
+                            .filter_map(|x| x.file_name())
+                            .map(|n| n.to_string_lossy().into())
+                            .collect();
+                    }
+                }
                 Msg::Update(s) => self.on_update(s),
                 Msg::Remote(n, e) => self.on_remote_event(n, e),
                 Msg::RemoteConnected => self.on_remote_connected(),

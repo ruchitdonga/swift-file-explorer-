@@ -102,7 +102,8 @@ cargo test
 ## Features
 
 **Browsing**
-- Tabs (Ctrl+T, Ctrl+W, Ctrl+Tab), dual pane (F3), back, forward and up,
+- Tabs (Ctrl+T, Ctrl+W, Ctrl+Tab), dual pane (F3), back, forward, up and
+  refresh (F5) buttons,
   clickable breadcrumbs, and a path bar (Ctrl+L) with autocomplete. It also
   takes `\\server` and `\\server\share`.
 - Details, List and Grid views. Columns can be resized and chosen: Name, Date

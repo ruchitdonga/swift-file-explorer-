@@ -16,6 +16,7 @@ pub mod preview_host;
 pub mod props;
 pub mod quick;
 pub mod search_index;
+pub mod select_from;
 pub mod shell;
 pub mod titlebar;
 pub mod video;

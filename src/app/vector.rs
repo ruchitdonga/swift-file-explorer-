@@ -4,7 +4,7 @@
 //! with round caps. Sharp at every display scaling, no image files.
 
 use crate::raster::{flatten, round_rect};
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 
 /// One drawing element on the 24×24 grid.
 #[derive(Clone, Copy, Debug)]
@@ -21,10 +21,23 @@ pub enum El {
 
 /// Paint `els` into the square `r` (24 grid units across) in `color`.
 pub fn draw(p: &Painter, r: Rect, els: &[El], color: Color32) {
+    draw_turned(p, r, els, color, 0.0);
+}
+
+/// The same, turned clockwise about its middle by `angle` radians.
+pub fn draw_turned(p: &Painter, r: Rect, els: &[El], color: Color32, angle: f32) {
     let side = r.width().min(r.height());
     let k = side / 24.0;
     let o = r.center() - vec2(side, side) * 0.5;
-    let at = |x: f32, y: f32| pos2(o.x + x * k, o.y + y * k);
+    let turn = egui::emath::Rot2::from_angle(angle);
+    let at = |x: f32, y: f32| {
+        let q = pos2(o.x + x * k, o.y + y * k);
+        if angle == 0.0 {
+            q
+        } else {
+            r.center() + turn * (q - r.center())
+        }
+    };
     // 2 grid units, but never hairline-thin or blobby.
     let w = (2.0 * k).clamp(1.2, 2.4);
     let stroke = Stroke::new(w, color);

@@ -30,6 +30,13 @@ pub struct NetState {
 }
 
 impl NetState {
+    /// Search the network again when the page is next drawn.
+    pub(super) fn forget(&mut self) {
+        if !self.loading {
+            self.items = None;
+        }
+    }
+
     fn refresh(&mut self, ctx: &egui::Context) {
         if self.loading {
             return;

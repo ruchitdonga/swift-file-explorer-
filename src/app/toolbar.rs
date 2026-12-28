@@ -551,6 +551,8 @@ impl App {
                 Some(2) => self.go_up(),
                 _ => {}
             }
+            ui.add_space(-4.0);
+            self.refresh_button(ui, &pal);
             ui.add_space(4.0);
             // The address bar takes the room; search keeps a fixed width.
             let search_w = 300.0_f32.min(ui.available_width() * 0.32);
@@ -558,6 +560,27 @@ impl App {
             ui.allocate_ui(vec2(path_w, 34.0), |ui| self.path_bar(ui));
             ui.allocate_ui(vec2(search_w, 34.0), |ui| self.search_box(ui));
         });
+    }
+
+    /// The arrow makes one turn for each refresh.
+    fn refresh_button(&mut self, ui: &mut Ui, pal: &theme::Pal) {
+        let since = self.refreshed.map_or(9.0, |t| t.elapsed().as_secs_f32());
+        let turn = super::fx::progress(ui.ctx(), since, 0.0, 0.6);
+        let angle = if turn < 1.0 {
+            turn * std::f32::consts::TAU
+        } else {
+            0.0
+        };
+        // With the commander keys on, F5 copies.
+        let tip = if self.settings.commander_keys {
+            "Refresh (Ctrl+R)"
+        } else {
+            "Refresh (F5)"
+        };
+        let r = flat_icon_turned(ui, pal, Glyph::Refresh, true, false, tip, "refresh", angle);
+        if r.clicked() {
+            self.refresh();
+        }
     }
 
     /// The Inspector, dual pane and Settings toggles (right end of the
@@ -1335,6 +1358,21 @@ fn flat_icon(
     tip: &str,
     salt: impl std::hash::Hash + std::fmt::Debug,
 ) -> egui::Response {
+    flat_icon_turned(ui, pal, g, enabled, on, tip, salt, 0.0)
+}
+
+/// The same with its icon turned by `angle` radians.
+#[allow(clippy::too_many_arguments)]
+fn flat_icon_turned(
+    ui: &mut Ui,
+    pal: &theme::Pal,
+    g: Glyph,
+    enabled: bool,
+    on: bool,
+    tip: &str,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    angle: f32,
+) -> egui::Response {
     let sense = if enabled {
         egui::Sense::click()
     } else {
@@ -1359,11 +1397,12 @@ fn flat_icon(
     } else {
         theme::mix(pal.text, pal.accent, on_t)
     };
-    super::icons::glyph(
+    super::icons::glyph_turned(
         p,
         Rect::from_center_size(r.center(), vec2(16.0, 16.0)),
         g,
         c,
+        angle,
     );
     resp.on_hover_text(tip)
 }
