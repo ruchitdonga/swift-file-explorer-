@@ -112,16 +112,14 @@ fn file() -> Option<PathBuf> {
 }
 
 fn read(path: &std::path::Path) -> std::io::Result<Option<Book>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
+    let Some(text) = crate::keep::read(path)? else {
+        return Ok(None);
     };
     match toml::from_str(&text) {
         Ok(b) => Ok(Some(b)),
         Err(_) => {
             // Damaged (edited by hand?): keep it aside and start again.
-            std::fs::rename(path, path.with_extension("damaged.toml"))?;
+            crate::keep::set_aside(path)?;
             Ok(None)
         }
     }
@@ -149,12 +147,7 @@ fn change(number: u64, first: &[Space], edit: impl FnOnce(&mut Book)) -> std::io
     edit(&mut book);
     if before.as_ref() != Some(&book) {
         let text = toml::to_string(&book).map_err(std::io::Error::other)?;
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &path)?;
+        crate::keep::write(&path, &text)?;
     }
     Ok(book)
 }

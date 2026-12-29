@@ -1224,17 +1224,40 @@ fn turn_on_portable() -> std::io::Result<()> {
     let data = dir.join("SwiftData");
     std::fs::create_dir_all(&data)?;
     if let Some(cur) = crate::settings::config_dir() {
-        for name in ["settings.toml", "tags.toml"] {
-            let from = cur.join(name);
-            if from.is_file() && !data.join(name).exists() {
-                std::fs::copy(&from, data.join(name))?;
-            }
-        }
+        copy_settings(&cur, &data)?;
     }
     std::fs::write(
         dir.join("portable.txt"),
         "Swift keeps its settings in the SwiftData folder next to this file.\nDelete this file to use your user profile again.\n",
     )
+}
+
+/// All that Swift remembers, except what belongs to this PC only (devices it
+/// was paired with, saved thumbnails). What is there already stays.
+fn copy_settings(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    let one = |from: &std::path::Path, to: &std::path::Path| {
+        if from.is_file() && !to.exists() {
+            std::fs::copy(from, to)?;
+        }
+        std::io::Result::Ok(())
+    };
+    for name in [
+        "settings.toml",
+        "tags.toml",
+        "workspaces.toml",
+        "downloads.json",
+        "quick-recent.txt",
+    ] {
+        one(&from.join(name), &to.join(name))?;
+    }
+    let themes = from.join("themes");
+    if themes.is_dir() {
+        std::fs::create_dir_all(to.join("themes"))?;
+        for e in std::fs::read_dir(themes)?.flatten() {
+            one(&e.path(), &to.join("themes").join(e.file_name()))?;
+        }
+    }
+    Ok(())
 }
 
 /// "Running", or a Start button when a switched-on helper isn't.

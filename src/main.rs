@@ -15,6 +15,7 @@ mod hash;
 mod icon_art;
 mod ipc;
 mod jobs;
+mod keep;
 mod locks;
 mod memory;
 mod meta;

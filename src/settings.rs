@@ -515,14 +515,27 @@ pub fn settings_path() -> Option<PathBuf> {
 impl Settings {
     /// Load from disk (startup only). Falls back to defaults on any error.
     pub fn load() -> Self {
-        settings_path()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| toml::from_str(&s).ok())
-            .map(|mut s: Settings| {
-                s.sanitize();
-                s
-            })
-            .unwrap_or_default()
+        let text = settings_path().and_then(|p| crate::keep::read(&p).ok().flatten());
+        let mut s = text
+            .and_then(|t| t.parse().ok())
+            .map(Self::from_table)
+            .unwrap_or_default();
+        s.sanitize();
+        FILE.saw(s.to_toml().parse().unwrap_or_default());
+        s
+    }
+
+    /// A value that can't be read (typed wrong, or from a newer Swift) is
+    /// the default; the others stay.
+    fn from_table(t: toml::Table) -> Self {
+        if let Ok(s) = t.clone().try_into() {
+            return s;
+        }
+        let good = t.into_iter().filter(|(k, v)| {
+            let one = toml::Table::from_iter([(k.clone(), v.clone())]);
+            one.try_into::<Settings>().is_ok()
+        });
+        toml::Table::from_iter(good).try_into().unwrap_or_default()
     }
 
     fn sanitize(&mut self) {
@@ -620,17 +633,21 @@ fn folder_key(path: &Path) -> String {
     }
 }
 
-/// Write settings atomically (temp file + rename). Worker thread only.
-pub fn save_blocking(text: &str) -> std::io::Result<()> {
+static FILE: crate::keep::Shared = crate::keep::Shared::new();
+
+/// A number for `save_blocking`: take it together with the text.
+pub fn turn() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Write what this window changed. Worker thread only.
+pub fn save_blocking(text: &str, turn: u64) -> std::io::Result<()> {
     let Some(path) = settings_path() else {
         return Ok(());
     };
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &path)
+    let ours = text.parse().map_err(std::io::Error::other)?;
+    FILE.save(&path, ours, turn).map(|_| ())
 }
 
 #[cfg(test)]
@@ -649,6 +666,11 @@ mod tests {
         let partial: Settings = toml::from_str("show_hidden = true").unwrap();
         assert!(partial.show_hidden);
         assert_eq!(partial.columns, default_columns());
+        // One bad value doesn't take the others with it.
+        let t = "show_hidden = true\ndensity = \"Huge\"\nfavorites = [\"/usr\"]";
+        let s = Settings::from_table(t.parse().unwrap());
+        assert!(s.show_hidden && s.density == Density::default());
+        assert_eq!(s.favorites, [PathBuf::from("/usr")]);
     }
 
     #[test]

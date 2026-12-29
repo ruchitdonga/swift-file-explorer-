@@ -1165,20 +1165,20 @@ impl App {
             return;
         }
         self.capture_session();
-        let text = self.settings.to_toml();
+        let (text, turn) = (self.settings.to_toml(), crate::settings::turn());
         self.settings_dirty = false;
         self.last_save = Instant::now();
         self.saved_tabs = Some(self.tabs_hash());
         let space = self.space_snapshot();
         if force {
-            let _ = crate::settings::save_blocking(&text);
+            let _ = crate::settings::save_blocking(&text, turn);
             let _ = space.save();
         } else {
             let out = self.out.clone();
             let _ = std::thread::Builder::new()
                 .name("save".into())
                 .spawn(move || {
-                    let done = crate::settings::save_blocking(&text).and(space.save());
+                    let done = crate::settings::save_blocking(&text, turn).and(space.save());
                     if let Err(e) = done {
                         out.send(Msg::Toast(
                             ToastKind::Error,

@@ -74,8 +74,8 @@ fn write(s: &Store) -> std::io::Result<()> {
 
 fn read() -> Store {
     file()
-        .and_then(|f| std::fs::read(f).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|f| crate::keep::read(&f).ok().flatten())
+        .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
 }
 

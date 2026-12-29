@@ -39,12 +39,22 @@ fn key(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+static FILE: crate::keep::Shared = crate::keep::Shared::new();
+
+fn from_table(t: &toml::Table) -> BTreeMap<String, u8> {
+    t.iter()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_integer()?.try_into().ok()?)))
+        .collect()
+}
+
 impl Tags {
     pub fn load() -> Self {
-        let map = file()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|s| toml::from_str::<BTreeMap<String, u8>>(&s).ok())
+        let t: toml::Table = file()
+            .and_then(|f| crate::keep::read(&f).ok().flatten())
+            .and_then(|s| s.parse().ok())
             .unwrap_or_default();
+        let map = from_table(&t);
+        FILE.saw(t);
         Self {
             map,
             ..Default::default()
@@ -57,14 +67,11 @@ impl Tags {
         }
         self.dirty = false;
         let Some(f) = file() else { return };
-        if let Some(d) = f.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Ok(s) = toml::to_string(&self.map) {
-            let tmp = f.with_extension("toml.tmp");
-            if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(&tmp, &f);
-            }
+        let ours = self.map.iter().map(|(k, t)| (k.clone(), (*t).into()));
+        // Another window's new tags come along.
+        if let Ok(t) = FILE.save(&f, ours.collect(), 0) {
+            self.map = from_table(&t);
+            FILE.saw(t);
         }
     }
 

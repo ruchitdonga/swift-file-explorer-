@@ -30,7 +30,7 @@ impl PaneGit {
     }
 
     pub fn state(&self, name: &str) -> Option<State> {
-        self.info.as_ref()?.items.get(name).copied()
+        self.info.as_ref()?.state(name)
     }
 }
 

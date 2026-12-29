@@ -260,10 +260,7 @@ impl Shared {
         };
         static ONE: Mutex<()> = Mutex::new(());
         let _one = lock(&ONE);
-        let tmp = self.store.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.store);
-        }
+        let _ = crate::keep::write(&self.store, &text);
     }
 }
 
@@ -288,10 +285,16 @@ impl Manager {
             Err(e) => return Err(e.to_string()),
         }
         let store = dir.join("downloads.json");
-        let mut list: Vec<Item> = std::fs::read_to_string(&store)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+        let text = crate::keep::read(&store)
+            .map_err(|e| format!("The list of downloads can't be read: {e}"))?;
+        let mut list: Vec<Item> = match text.map(|t| serde_json::from_str(&t)) {
+            None => Vec::new(),
+            Some(Ok(l)) => l,
+            Some(Err(_)) => {
+                crate::keep::set_aside(&store).map_err(|e| e.to_string())?;
+                Vec::new()
+            }
+        };
         for i in &mut list {
             // It was going on when Swift closed.
             if i.state == State::Active {

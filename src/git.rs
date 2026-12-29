@@ -26,12 +26,22 @@ pub struct Info {
     /// The branch, or the start of the commit's number.
     pub branch: String,
     /// The folder's own files and folders that differ.
-    pub items: HashMap<Box<str>, State>,
+    /// Look them up with `state`.
+    items: HashMap<Box<str>, State>,
     /// Files in it and below that are changed (or gone), and new ones.
     pub changed: usize,
     pub new: usize,
     /// Not everything was looked at (a huge folder).
     pub partial: bool,
+}
+
+impl Info {
+    pub fn state(&self, name: &str) -> Option<State> {
+        if cfg!(windows) {
+            return self.items.get(name.to_lowercase().as_str()).copied();
+        }
+        self.items.get(name).copied()
+    }
 }
 
 /// Bounds the work for huge folders.
@@ -284,7 +294,7 @@ pub fn status(dir: &Path, cancel: &Cancel) -> Option<Info> {
             _ => info.changed += 1,
         }
         let child = rel.split('/').next().unwrap_or(rel);
-        let slot = info.items.entry(child.into()).or_insert(s);
+        let slot = info.items.entry(fold(child).into()).or_insert(s);
         *slot = (*slot).max(s);
     };
     for (n, e) in walk.enumerate() {
@@ -463,6 +473,7 @@ mod tests {
             ("src/deep/a.rs", "a"),
             ("src/b.rs", "b"),
             ("clean/c.rs", "c"),
+            ("Big/In.txt", "i"),
             (".gitignore", "*.log\nout/\n"),
         ] {
             w(p, t);
@@ -484,22 +495,27 @@ mod tests {
             w("note.log", "ignored");
             w("out/x.txt", "ignored");
             std::fs::remove_file(d.join("gone.txt")).unwrap();
+            std::fs::remove_file(d.join("Big/In.txt")).unwrap();
+            std::fs::write(d.join("Big/keep.log"), "").unwrap();
             let s = status(&d, &Cancel::new()).unwrap();
+            assert_eq!(s.state("Big"), Some(State::Changed));
             let mut names: Vec<_> = s.items.iter().map(|(n, s)| (&**n, *s)).collect();
             names.sort();
             assert_eq!(
                 names,
                 [
+                    (fold("Big").as_str(), State::Changed),
                     ("edited.txt", State::Changed),
                     ("fresh", State::New),
                     ("src", State::Changed)
                 ]
             );
-            assert_eq!((s.changed, s.new), (3, 1));
+            assert_eq!((s.changed, s.new), (4, 1));
             let sub = status(&d.join("src"), &Cancel::new()).unwrap();
             assert_eq!(sub.items.len(), 1);
             assert_eq!(sub.items.get("deep"), Some(&State::Changed));
             w("gone.txt", "three\n");
+            w("Big/In.txt", "i");
             std::fs::remove_dir_all(d.join("fresh")).unwrap();
         }
         std::fs::remove_dir_all(&d).unwrap();
