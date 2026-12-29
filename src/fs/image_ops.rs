@@ -126,6 +126,11 @@ pub fn jpeg_rotate(data: &[u8], clockwise: bool) -> io::Result<Vec<u8>> {
                     };
                     out[p] = b[0];
                     out[p + 1] = b[1];
+                    // Upright again, and the block is the one added below:
+                    // take it out, so that undo gives the same file back.
+                    if new == 1 && out[i..end] == orientation_block(1) {
+                        out.drain(i..end);
+                    }
                     Ok(out)
                 }
                 None => Err(io::Error::new(
@@ -137,20 +142,26 @@ pub fn jpeg_rotate(data: &[u8], clockwise: bool) -> io::Result<Vec<u8>> {
         i = end;
     }
     // No EXIF block: add a minimal one holding just the orientation.
+    let seg = orientation_block(turn(1, clockwise));
+    let mut out = Vec::with_capacity(data.len() + seg.len());
+    out.extend_from_slice(&data[..insert_at]);
+    out.extend_from_slice(&seg);
+    out.extend_from_slice(&data[insert_at..]);
+    Ok(out)
+}
+
+/// A JPEG segment with EXIF data that holds just the orientation.
+fn orientation_block(orientation: u16) -> Vec<u8> {
     let mut seg = Vec::with_capacity(36);
     seg.extend_from_slice(&[0xFF, 0xE1, 0x00, 34]);
     seg.extend_from_slice(b"Exif\0\0");
     seg.extend_from_slice(b"MM\0\x2A\0\0\0\x08");
     seg.extend_from_slice(&[0, 1]); // one entry
     seg.extend_from_slice(&[0x01, 0x12, 0x00, 0x03, 0, 0, 0, 1]);
-    seg.extend_from_slice(&turn(1, clockwise).to_be_bytes());
+    seg.extend_from_slice(&orientation.to_be_bytes());
     seg.extend_from_slice(&[0, 0]);
     seg.extend_from_slice(&[0, 0, 0, 0]); // no next IFD
-    let mut out = Vec::with_capacity(data.len() + seg.len());
-    out.extend_from_slice(&data[..insert_at]);
-    out.extend_from_slice(&seg);
-    out.extend_from_slice(&data[insert_at..]);
-    Ok(out)
+    seg
 }
 
 /// Offset (inside the TIFF block) of IFD0's Orientation SHORT value.
@@ -271,6 +282,8 @@ mod tests {
         assert_eq!(jpeg_orientation(&std::fs::read(&p).unwrap()), 3);
         rotate(&p, false).unwrap();
         rotate(&p, false).unwrap();
+        // Turned back: the very same file again.
+        assert_eq!(std::fs::read(&p).unwrap(), orig);
         assert_eq!(jpeg_orientation(&std::fs::read(&p).unwrap()), 1);
         let _ = std::fs::remove_dir_all(&d);
     }

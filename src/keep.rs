@@ -58,6 +58,8 @@ pub struct Shared(Mutex<State>);
 struct State {
     /// What this window last read or wrote.
     seen: Option<Table>,
+    /// What it has that the file didn't: values nobody ever wrote down.
+    missing: Vec<String>,
     /// The number of the newest text written.
     turn: u64,
 }
@@ -66,6 +68,7 @@ impl Shared {
     pub const fn new() -> Self {
         Self(Mutex::new(State {
             seen: None,
+            missing: Vec::new(),
             turn: 0,
         }))
     }
@@ -74,9 +77,12 @@ impl Shared {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// What this window now has, as far as it came from the file.
-    pub fn saw(&self, t: Table) {
-        self.state().seen = Some(t);
+    /// What this window now has, and what was in the file.
+    pub fn saw(&self, now: Table, file: &Table) {
+        let new = now.keys().filter(|k| !file.contains_key(*k)).cloned();
+        let mut s = self.state();
+        s.missing = new.collect();
+        s.seen = Some(now);
     }
 
     /// Write what changed in `ours` since `saw` or the last `save`; the rest
@@ -103,7 +109,17 @@ impl Shared {
             Err(e) => return Err(e),
         };
         let new = match (&disk, &s.seen) {
-            (Some(d), Some(seen)) => merge(d, seen, &ours),
+            (Some(d), Some(seen)) => {
+                let mut t = merge(d, seen, &ours);
+                for k in &s.missing {
+                    if let Some(v) = ours.get(k)
+                        && !t.contains_key(k)
+                    {
+                        t.insert(k.clone(), v.clone());
+                    }
+                }
+                t
+            }
             _ => ours.clone(),
         };
         if disk.as_ref() != Some(&new) {
@@ -111,6 +127,7 @@ impl Shared {
         }
         *s = State {
             seen: Some(ours),
+            missing: Vec::new(),
             turn,
         };
         Ok(new)
@@ -147,7 +164,7 @@ mod tests {
         let first = t("one = 1\ntwo = 2\nthree = 3");
         // No file yet: all of it is written.
         a.save(&f, first.clone(), 1).unwrap();
-        b.saw(first);
+        b.saw(first.clone(), &first);
         b.save(&f, t("one = 1\ntwo = 22\nnew = 4"), 1).unwrap();
         // This window knows nothing of that, and changes something else.
         let now = a.save(&f, t("one = 11\ntwo = 2\nthree = 3"), 2).unwrap();
@@ -162,6 +179,13 @@ mod tests {
         assert_eq!(read(&f).unwrap().unwrap().trim(), "one = 6");
         let kept = d.join("x.damaged.toml");
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "one = [");
+        // Values the file never had are written down, unless another window
+        // did that in the meantime.
+        let c = Shared::new();
+        c.saw(t("one = 6\ntwo = 2\nthree = 3"), &t("one = 6"));
+        std::fs::write(&f, "one = 6\ntwo = 7").unwrap();
+        let now = c.save(&f, t("one = 6\ntwo = 2\nthree = 3"), 1).unwrap();
+        assert_eq!(now, t("one = 6\ntwo = 7\nthree = 3"));
         // Nothing else stays behind.
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
         std::fs::write(&f, "\u{feff}one = 1").unwrap();

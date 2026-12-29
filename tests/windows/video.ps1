@@ -21,7 +21,9 @@ function Look { $b = New-Object Drawing.Bitmap 200, 120; [Drawing.Graphics]::Fro
 Start-Process $swift "`"$d`"" -RedirectStandardError "$bin\err.txt"; Start-Sleep 7
 $st = Ipc "state"; $h = [int64]([regex]::Match($st, '"hwnd":(\d+)').Groups[1].Value)
 $null = [M]::SetWindowPos([IntPtr]$h, [IntPtr]::Zero, 40, 10, 0, 0, 5); Start-Sleep 1
-$null = Ipc "open $d\a film #1.mp4"; Start-Sleep 1; Keys " " 3500; Shot "video"
+$null = Ipc "open $d\a film #1.mp4"; Start-Sleep 1; Keys " " 1500
+# The first video on a fresh machine can take a while.
+for ($i = 0; $i -lt 30; $i++) { if ((Look)[0] -gt 4) { break }; Start-Sleep -Milliseconds 500 }; "picture after about $(1.5 + $i / 2) s"; Shot "video"
 $a = Look; Start-Sleep 1; $b = Look
 Check "a picture is there" ($a[0] -gt 4) "$($a[0]) colours"
 Check "and it moves" ($a[1] -ne $b[1]) "the same"

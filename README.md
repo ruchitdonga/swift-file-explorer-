@@ -339,8 +339,8 @@ cargo test
 - **Checksums** (right-click a file): SHA-256, MD5 and BLAKE3 in one pass,
   with a box to paste the checksum from a download page and check it.
 - **Portable mode**: put an empty `portable.txt` next to `swift.exe` (or
-  click Settings › Portable mode) and settings, tags and pinned folders
-  live in a `SwiftData` folder beside it.
+  click Settings › Portable mode) and settings, tags, workspaces,
+  downloads and pinned folders live in a `SwiftData` folder beside it.
 - **Taskbar progress** (Windows): the taskbar button fills up during copies
   and moves.
 - **Office previews** (Windows): Quick Look (Space) shows Word, Excel,

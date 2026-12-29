@@ -54,7 +54,7 @@ impl Tags {
             .and_then(|s| s.parse().ok())
             .unwrap_or_default();
         let map = from_table(&t);
-        FILE.saw(t);
+        FILE.saw(t.clone(), &t);
         Self {
             map,
             ..Default::default()
@@ -71,7 +71,7 @@ impl Tags {
         // Another window's new tags come along.
         if let Ok(t) = FILE.save(&f, ours.collect(), 0) {
             self.map = from_table(&t);
-            FILE.saw(t);
+            FILE.saw(t.clone(), &t);
         }
     }
 

@@ -516,12 +516,10 @@ impl Settings {
     /// Load from disk (startup only). Falls back to defaults on any error.
     pub fn load() -> Self {
         let text = settings_path().and_then(|p| crate::keep::read(&p).ok().flatten());
-        let mut s = text
-            .and_then(|t| t.parse().ok())
-            .map(Self::from_table)
-            .unwrap_or_default();
+        let file: toml::Table = text.and_then(|t| t.parse().ok()).unwrap_or_default();
+        let mut s = Self::from_table(file.clone());
         s.sanitize();
-        FILE.saw(s.to_toml().parse().unwrap_or_default());
+        FILE.saw(s.to_toml().parse().unwrap_or_default(), &file);
         s
     }
 
