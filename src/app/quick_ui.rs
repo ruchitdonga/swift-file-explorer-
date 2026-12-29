@@ -112,6 +112,10 @@ struct Quick {
     /// Enter with nothing to open: a short shake.
     shake: Option<Instant>,
     closing: Option<Instant>,
+    /// Something is being opened: how that went.
+    opening: Option<Receiver<Result<(), String>>>,
+    /// Out of sight until it is open: where the window was.
+    away: Option<egui::Pos2>,
     #[cfg(windows)]
     shape: crate::platform::windows::quick::Shape,
 }
@@ -217,6 +221,8 @@ impl Quick {
             born: HashMap::new(),
             shake: None,
             closing: None,
+            opening: None,
+            away: None,
             #[cfg(windows)]
             shape: Default::default(),
         }
@@ -263,13 +269,53 @@ impl Quick {
         let Some(f) = self.answer.found.get(i) else {
             return;
         };
-        match quick::open(&f.target, reveal) {
-            Ok(()) => {
-                quick::remember(&f.target.id());
-                self.close(ctx);
-            }
-            Err(e) => self.error = Some(e),
+        if self.opening.is_some() {
+            return;
         }
+        // On a worker: Windows comes back only once the app is running, and
+        // that can take seconds.
+        let (tx, rx) = unbounded();
+        let (target, ctx2) = (f.target.clone(), ctx.clone());
+        self.opening = Some(rx);
+        spawn("open", move || {
+            crate::platform::com_init();
+            let r = quick::open(&target, reveal);
+            if r.is_ok() {
+                quick::remember(&target.id());
+            }
+            let ok = r.is_ok();
+            let _ = tx.send(r);
+            ctx2.request_repaint();
+            if ok {
+                // Normally the window has closed long before. In case it
+                // isn't drawn any more, it must not stay behind unseen.
+                std::thread::sleep(Duration::from_secs(3));
+                std::process::exit(0);
+            }
+        });
+        self.close(ctx);
+    }
+
+    /// What was opened is there, or couldn't be: then the window comes back
+    /// and says why.
+    fn opened(&mut self, ctx: &egui::Context) {
+        use crossbeam_channel::TryRecvError;
+        let Some(rx) = &self.opening else { return };
+        let r = match rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("It could not be opened".into()),
+        };
+        self.opening = None;
+        if let Err(e) = r {
+            self.error = Some(e);
+            self.closing = None;
+            self.had_focus = false;
+            if let Some(p) = self.away.take() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(p));
+            }
+        }
+        ctx.request_repaint();
     }
 
     /// Fade out, then go.
@@ -763,8 +809,22 @@ impl Quick {
             };
             solid *= 1.0 - gone;
             width -= 0.04 * gone;
-            busy = true;
-            if gone >= 1.0 {
+            busy |= gone < 1.0;
+            if gone >= 1.0 && self.opening.is_some() {
+                // Out of the way, but still the window in front, so that the
+                // new app may come to the front.
+                if self.away.is_none()
+                    && let Some(at) = ctx.input(|i| i.viewport().outer_rect)
+                {
+                    self.away = Some(at.min);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos2(
+                        -20_000.0, -20_000.0,
+                    )));
+                }
+                // The worker wakes us; this is only in case that gets lost.
+                ctx.request_repaint_after(Duration::from_millis(200));
+            } else if gone >= 1.0 {
+                busy = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -802,12 +862,14 @@ impl eframe::App for Quick {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.pump(&ctx);
+        self.opened(&ctx);
         // The hotkey again: fade out first.
         if ctx.input(|i| i.viewport().close_requested())
-            && self
-                .closing
-                .is_none_or(|t| t.elapsed().as_secs_f32() < CLOSE_SECS)
-            && fx::enabled(&ctx)
+            && (self.opening.is_some()
+                || fx::enabled(&ctx)
+                    && self
+                        .closing
+                        .is_none_or(|t| t.elapsed().as_secs_f32() < CLOSE_SECS))
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.close(&ctx);

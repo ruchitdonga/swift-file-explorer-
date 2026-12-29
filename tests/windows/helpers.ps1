@@ -118,7 +118,11 @@ Keys "calc"; Start-Sleep 4; Shot "quick-search"
 Keys "% "; Start-Sleep 2
 Check "Alt+Space again closes it" (@(Procs "--quick-search").Count -eq 0) "still open"
 $pads = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
-Keys "% "; Start-Sleep 4; Keys "notepad"; Start-Sleep 3; Shot "quick-notepad"; Keys "{ENTER}"; Start-Sleep 4
+Keys "% "; Start-Sleep 4; Keys "notepad"; Start-Sleep 3; Shot "quick-notepad"; Keys "{ENTER}"
+# It fades at once, however long the app takes, and ends when that is there.
+Start-Sleep 1; Shot "quick-gone"; $w = [Diagnostics.Stopwatch]::StartNew()
+while ($w.Elapsed.TotalSeconds -lt 25 -and @(Procs "--quick-search").Count) { Start-Sleep -Milliseconds 300 }
+"quick search ended after about $([math]::Round($w.Elapsed.TotalSeconds + 1, 1)) s"; Start-Sleep 3
 Check "Enter starts the app" (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $pads) "$([W]::Dump()[0])"
 Check "and closes the window" (@(Procs "--quick-search").Count -eq 0) "still open"
 $m = @(Procs "--quick-agent")[0]; "quick search helper: $([math]::Round($m.WorkingSetSize/1MB,1)) MB in use, $([math]::Round($m.PrivatePageCount/1MB,1)) MB its own"
