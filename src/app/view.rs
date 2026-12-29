@@ -376,12 +376,17 @@ fn header(
 }
 
 fn column_menu(ui: &mut Ui, cx: &mut ViewCtx) {
-    ui.label(egui::RichText::new("Columns").strong());
+    ui.set_width(210.0);
+    ui.spacing_mut().item_spacing.y = 1.0;
+    super::ctl::heading(ui, "Columns");
     for col in Column::PICKABLE {
         let mut on = cx.columns.iter().any(|c| c.col == col);
         let enabled = col != Column::Name;
         if ui
-            .add_enabled(enabled, egui::Checkbox::new(&mut on, col.title()))
+            .add_enabled_ui(enabled, |ui| {
+                super::ctl::menu_check(ui, &mut on, col.title())
+            })
+            .inner
             .changed()
         {
             if on {
@@ -394,8 +399,8 @@ fn column_menu(ui: &mut Ui, cx: &mut ViewCtx) {
             }
         }
     }
-    ui.separator();
-    if ui.button("Reset columns").clicked() {
+    super::ctl::line(ui);
+    if super::toolbar::menu_row(ui, None, "Reset columns", "", true) {
         *cx.columns = crate::settings::default_columns();
         ui.close();
     }

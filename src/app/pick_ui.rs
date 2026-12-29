@@ -80,21 +80,21 @@ impl App {
                 .map_or("", |t| t.label.as_str())
         };
         let mut picked = None;
-        egui::ComboBox::from_id_salt("pick-type")
+        super::ctl::combo("pick-type")
             .selected_text(shown)
             .width(width)
             .truncate()
             .show_ui(ui, |ui| {
                 for (i, t) in req.types.iter().enumerate() {
                     let on = !self.pick.all && self.pick.type_at == i;
-                    if ui.selectable_label(on, &t.label).clicked() {
+                    if super::ctl::option(ui, on, &t.label) {
                         picked = Some(i);
                     }
                 }
                 let everything = req.types.iter().any(|t| t.accept.is_empty());
                 if req.kind == Kind::Open
                     && !everything
-                    && ui.selectable_label(self.pick.all, "Every file").clicked()
+                    && super::ctl::option(ui, self.pick.all, "Every file")
                 {
                     self.pick.all = true;
                 }

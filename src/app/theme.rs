@@ -188,7 +188,11 @@ pub fn base_palette(dark: bool) -> Pal {
 pub fn form_popup(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let style = ui.ctx().global_style();
     ui.set_style(style);
-    ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
+        });
 }
 
 /// The frame of a dialog in the middle of the window.

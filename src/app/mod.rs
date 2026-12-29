@@ -5,6 +5,7 @@ mod art;
 mod columns;
 mod commander;
 mod compare;
+mod ctl;
 mod design;
 mod dial_ui;
 mod downloads_ui;
@@ -323,6 +324,9 @@ pub struct App {
     settings_ui: settings_ui::SettingsUi,
     themes: themes_ui::ThemesUi,
     rules: rules_ui::RulesUi,
+    /// Windows (settings, rules, …) open now, and whether they get the keys.
+    windows_open: usize,
+    window_keys: bool,
     update: crate::update::State,
     checksum: Option<tools_ui::ChecksumWin>,
     locks: Option<tools_ui::LocksWin>,
@@ -409,6 +413,8 @@ impl App {
             settings_ui: settings_ui::SettingsUi::default(),
             themes: themes_ui::ThemesUi::default(),
             rules: Default::default(),
+            windows_open: 0,
+            window_keys: false,
             update: crate::update::State::Idle,
             checksum: None,
             locks: None,

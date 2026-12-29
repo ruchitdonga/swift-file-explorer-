@@ -609,7 +609,7 @@ impl App {
                                                 .with_main_justify(false),
                                             |ui| {
                                                 let on = &mut c.on[n];
-                                                ui.checkbox(on, "");
+                                                super::ctl::check(ui, on, "");
                                                 let r = ui.add(
                                                     egui::Label::new(name.as_str())
                                                         .truncate()

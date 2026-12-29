@@ -798,11 +798,11 @@ impl App {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                ui.set_min_width(320.0);
+                ui.set_width(340.0);
                 tool_fields(ui, w);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("  Run  ").strong()).clicked()
+                    if super::ctl::primary(ui, "Run", true).clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::Enter))
                     {
                         go = true;
@@ -1166,22 +1166,19 @@ fn default_params(item: &str, duration: Option<f64>) -> Params {
 }
 
 fn field(ui: &mut Ui, p: &mut Params, key: &str, label: &str) {
-    ui.horizontal(|ui| {
-        ui.label(label);
+    super::settings_ui::row(ui, label, None, |ui| {
         let v = p.entry(key.to_string()).or_default();
-        ui.add(egui::TextEdit::singleline(v).desired_width(90.0));
+        ui.add(super::ctl::field(v, "", 110.0));
     });
 }
 
 fn choice(ui: &mut Ui, p: &mut Params, key: &str, opts: &[(&str, &str)]) {
-    ui.horizontal_wrapped(|ui| {
-        for (v, label) in opts {
-            let on = p.get(key).is_some_and(|x| x == v);
-            if ui.selectable_label(on, *label).clicked() {
-                p.insert(key.to_string(), v.to_string());
-            }
-        }
-    });
+    let now = p.get(key);
+    let on = opts.iter().find(|(v, _)| now.is_some_and(|n| n == v));
+    let mut v = on.map_or("", |(v, _)| *v);
+    if super::settings_ui::segmented(ui, &mut v, opts) {
+        p.insert(key.to_string(), v.to_string());
+    }
 }
 
 fn tool_fields(ui: &mut Ui, w: &mut ToolWin) {
@@ -1206,7 +1203,7 @@ fn tool_fields(ui: &mut Ui, w: &mut ToolWin) {
                     field(ui, p, "width", "Width (px)");
                     field(ui, p, "height", "Height (px)");
                     let mut keep = p.get("keep").is_none_or(|v| v != "false");
-                    if ui.checkbox(&mut keep, "Keep proportions").changed() {
+                    if super::ctl::check(ui, &mut keep, "Keep proportions").changed() {
                         p.insert("keep".into(), keep.to_string());
                     }
                 }
@@ -1277,14 +1274,9 @@ fn tool_fields(ui: &mut Ui, w: &mut ToolWin) {
             ui.weak("e.g. 1-3, 5, 8-");
         }
         "pdf:lock" | "pdf:unlock" => {
-            ui.horizontal(|ui| {
-                ui.label("Password");
+            super::settings_ui::row(ui, "Password", None, |ui| {
                 let v = p.entry("password".into()).or_default();
-                ui.add(
-                    egui::TextEdit::singleline(v)
-                        .password(true)
-                        .desired_width(160.0),
-                );
+                ui.add(super::ctl::field(v, "", 180.0).password(true));
             });
             if w.item == "pdf:lock" {
                 ui.weak("AES-256. The same password opens and edits it.");

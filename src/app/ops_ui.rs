@@ -2352,10 +2352,8 @@ impl App {
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .button(if is_dir { "Merge" } else { "Replace" })
-                        .clicked()
-                    {
+                    let yes = if is_dir { "Merge" } else { "Replace" };
+                    if super::ctl::primary(ui, yes, true).clicked() {
                         choice = Some(Choice::Replace);
                     }
                     if ui.button("Skip").clicked() {
@@ -2370,7 +2368,8 @@ impl App {
                         }
                     });
                 });
-                ui.checkbox(
+                super::ctl::check(
+                    ui,
                     &mut all,
                     if more > 0 {
                         format!("Do this for all conflicts ({more} more waiting)")
@@ -2521,12 +2520,12 @@ impl App {
                         .show(ui, |ui| {
                             ui.label("Pattern");
                             ui.horizontal(|ui| {
-                                let r = ui.add(egui::TextEdit::singleline(&mut rule.pattern).desired_width(300.0));
+                                let r = ui.add(super::ctl::field(&mut rule.pattern, "", 300.0));
                                 if ui.memory(|m| m.focused().is_none()) {
                                     r.request_focus();
                                 }
                                 ui.label("start at");
-                                ui.add(egui::TextEdit::singleline(start).desired_width(50.0));
+                                ui.add(super::ctl::field(start, "", 50.0));
                             });
                             ui.end_row();
                             ui.label("");
@@ -2534,25 +2533,22 @@ impl App {
                             ui.end_row();
                             ui.label("Find");
                             ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut rule.find).desired_width(170.0));
+                                ui.add(super::ctl::field(&mut rule.find, "", 170.0));
                                 ui.label("replace with");
-                                ui.add(egui::TextEdit::singleline(&mut rule.replace).desired_width(170.0));
+                                ui.add(super::ctl::field(&mut rule.replace, "", 170.0));
                             });
                             ui.end_row();
                             ui.label("");
-                            ui.checkbox(&mut rule.match_case, "Match case");
+                            super::ctl::check(ui, &mut rule.match_case, "Match case");
                             ui.end_row();
                             ui.label("Case");
-                            ui.horizontal(|ui| {
-                                for (c, l) in [
-                                    (ops::CaseMode::Keep, "Keep"),
-                                    (ops::CaseMode::Lower, "lower"),
-                                    (ops::CaseMode::Upper, "UPPER"),
-                                    (ops::CaseMode::Title, "Title Case"),
-                                ] {
-                                    ui.radio_value(&mut rule.case, c, l);
-                                }
-                            });
+                            let cases = [
+                                (ops::CaseMode::Keep, "Keep"),
+                                (ops::CaseMode::Lower, "lower"),
+                                (ops::CaseMode::Upper, "UPPER"),
+                                (ops::CaseMode::Title, "Title Case"),
+                            ];
+                            super::settings_ui::segmented(ui, &mut rule.case, &cases);
                             ui.end_row();
                         });
                     ui.add_space(8.0);
@@ -2580,6 +2576,7 @@ impl App {
                             .corner_radius(super::theme::radius())
                             .inner_margin(8)
                             .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
                                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                                     egui::Grid::new("br-preview").num_columns(3).spacing(vec2(10.0, 4.0)).striped(false).show(ui, |ui| {
                                         for (k, (p, _)) in items.iter().enumerate() {
@@ -2628,7 +2625,7 @@ impl App {
                     ui.add_space(8.0);
                     let can = first.is_some() && changes > 0;
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(can, egui::Button::new("Rename")).clicked()
+                        if super::ctl::primary(ui, "Rename", can).clicked()
                             || (can && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                         {
                             confirm = true;

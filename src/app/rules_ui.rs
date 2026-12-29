@@ -318,7 +318,7 @@ impl App {
                     Some(p) => {
                         let n = p.as_ref().map_or(0, Vec::len);
                         let text = format!("Do it for {}", crate::util::count_of(n, "file"));
-                        go = ui.add_enabled(n > 0, egui::Button::new(text)).clicked();
+                        go = super::ctl::primary(ui, &text, n > 0).clicked();
                         if ui.button("Back").clicked() {
                             self.rules.preview = None;
                         }
@@ -329,12 +329,8 @@ impl App {
                             .rules
                             .iter()
                             .any(|r| !r.off && r.problem().is_none());
-                        look = ui
-                            .add_enabled(
-                                any && !self.rules.looking,
-                                egui::Button::new("See what they would do"),
-                            )
-                            .clicked();
+                        let ready = any && !self.rules.looking;
+                        look = super::ctl::primary(ui, "See what they would do", ready).clicked();
                         if self.rules.looking {
                             ui.spinner();
                         }
@@ -376,9 +372,7 @@ fn number(s: &str) -> Option<f64> {
 }
 
 fn field<'a>(s: &'a mut String, hint: &str, w: f32) -> egui::TextEdit<'a> {
-    egui::TextEdit::singleline(s)
-        .hint_text(hint.to_string())
-        .desired_width(w)
+    super::ctl::field(s, hint, w)
 }
 
 /// One rule. True when it was changed.
@@ -403,13 +397,13 @@ fn edit(ui: &mut Ui, r: &mut Rule, here: &Path, remove: &mut dyn FnMut()) -> boo
         }
     });
     ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt("kind")
+        super::ctl::combo("kind")
             .selected_text(r.kind.label())
             .width(110.0)
             .show_ui(ui, |ui| {
                 for k in KindFilter::ALL {
                     if k != KindFilter::Folder {
-                        ui.selectable_value(&mut r.kind, k, k.label());
+                        super::ctl::option_value(ui, &mut r.kind, k, k.label());
                     }
                 }
             });
@@ -453,12 +447,12 @@ fn edit(ui: &mut Ui, r: &mut Rule, here: &Path, remove: &mut dyn FnMut()) -> boo
             Act::Bin => "Recycle Bin",
         };
         let old = r.act;
-        egui::ComboBox::from_id_salt("act")
+        super::ctl::combo("act")
             .selected_text(name(r.act))
             .width(110.0)
             .show_ui(ui, |ui| {
                 for a in [Act::Move, Act::Rename, Act::Bin] {
-                    ui.selectable_value(&mut r.act, a, name(a));
+                    super::ctl::option_value(ui, &mut r.act, a, name(a));
                 }
             });
         if old != r.act {

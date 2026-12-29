@@ -2,7 +2,7 @@
 //! window, including the opt-in default-file-manager toggle.
 
 use super::theme::{self, Pal};
-use super::{App, ToastKind, design};
+use super::{App, ToastKind, ctl, design};
 use crate::model::{GroupBy, SortKey};
 use crate::settings::{Theme, ViewMode};
 use egui::{RichText, Ui};
@@ -47,72 +47,62 @@ impl App {
     /// The View button: layouts and icon sizes, compact view, and what to
     /// show, like Explorer's View menu.
     pub(super) fn layout_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(230.0);
+        ui.set_width(330.0);
+        ui.spacing_mut().item_spacing.y = 1.0;
         // Layout, like Explorer's View menu.
         let view = self.pane().view;
-        ui.label(egui::RichText::new("Layout").small().weak());
-        for size in crate::settings::IconSize::ALL {
-            let on = view == ViewMode::Grid && self.settings.icon_size == size;
-            if ui.radio(on, size.label()).clicked() && !on {
-                self.set_icon_view(size);
-                ui.close();
-            }
-        }
-        if ui.radio(view == ViewMode::List, "List").clicked() {
-            self.set_view(ViewMode::List);
-            ui.close();
-        }
-        if ui.radio(view == ViewMode::Details, "Details").clicked() {
-            self.set_view(ViewMode::Details);
-            ui.close();
-        }
-        if ui.radio(view == ViewMode::Tiles, "Tiles").clicked() {
-            self.set_view(ViewMode::Tiles);
-            ui.close();
-        }
-        if ui.radio(view == ViewMode::Content, "Content").clicked() {
-            self.set_view(ViewMode::Content);
-            ui.close();
-        }
-        for (v, name, tip) in [
+        ctl::heading(ui, "Layout");
+        use crate::settings::IconSize;
+        let sizes = IconSize::ALL.map(|s| (ViewMode::Grid, Some(s), s.label(), ""));
+        let rest = [
+            (ViewMode::List, None, "List", ""),
+            (ViewMode::Details, None, "Details", ""),
+            (ViewMode::Tiles, None, "Tiles", ""),
+            (ViewMode::Content, None, "Content", ""),
             (
                 ViewMode::Photos,
+                None,
                 "Photos",
                 "Pictures in their own shapes, filling the width (Ctrl+Shift+9)",
             ),
             (
                 ViewMode::Columns,
+                None,
                 "Columns",
                 "Folders side by side, like Finder. Left and Right move between them (Ctrl+Shift+0)",
             ),
-        ] {
-            if ui.radio(view == v, name).on_hover_text(tip).clicked() {
-                self.set_view(v);
-                ui.close();
+        ];
+        let all: Vec<_> = sizes.into_iter().chain(rest).collect();
+        let icon = self.settings.icon_size;
+        let rows: Vec<_> = all
+            .iter()
+            .map(|(v, size, name, tip)| (view == *v && size.is_none_or(|s| s == icon), *name, *tip))
+            .collect();
+        if let Some(i) = ctl::menu_radios(ui, &rows, all.len().div_ceil(2)) {
+            match all[i] {
+                (_, Some(size), ..) if !rows[i].0 => self.set_icon_view(size),
+                (_, Some(_), ..) => {}
+                (v, None, ..) => self.set_view(v),
             }
+            ui.close();
         }
         if view == ViewMode::Photos {
             ui.horizontal(|ui| {
+                ui.add_space(8.0);
                 ui.label("Photo size");
-                for (size, name) in crate::settings::IconSize::ALL
+                let sizes: Vec<_> = IconSize::ALL
                     .into_iter()
                     .zip(["XL", "L", "M", "S"])
-                {
-                    let on = self.settings.icon_size == size;
-                    if ui
-                        .selectable_label(on, name)
-                        .on_hover_text(size.label())
-                        .clicked()
-                    {
-                        self.settings.icon_size = size;
-                        self.settings_dirty = true;
-                        super::apply_style(ui.ctx(), &self.settings);
-                    }
+                    .collect();
+                if segmented(ui, &mut self.settings.icon_size, &sizes) {
+                    self.settings_dirty = true;
+                    super::apply_style(ui.ctx(), &self.settings);
                 }
             });
         }
+        ctl::line(ui);
         let mut compact = self.settings.density == crate::settings::Density::Compact;
-        if ui.checkbox(&mut compact, "Compact view").changed() {
+        if ctl::menu_check(ui, &mut compact, "Compact view").changed() {
             self.settings.density = if compact {
                 crate::settings::Density::Compact
             } else {
@@ -121,41 +111,34 @@ impl App {
             self.settings_dirty = true;
             super::apply_style(ui.ctx(), &self.settings);
         }
-        ui.separator();
-        ui.label(egui::RichText::new("Show").small().weak());
-        if ui
-            .checkbox(&mut self.settings.show_sidebar, "Navigation pane")
-            .changed()
-        {
+        ctl::line(ui);
+        ctl::heading(ui, "Show");
+        if ctl::menu_check(ui, &mut self.settings.show_sidebar, "Navigation pane").changed() {
             self.settings_dirty = true;
         }
         let mut details = self.settings.preview_open;
-        if ui.checkbox(&mut details, "Details pane").changed() {
+        if ctl::menu_check(ui, &mut details, "Details pane").changed() {
             self.toggle_preview();
         }
-        if ui
-            .checkbox(&mut self.settings.check_boxes, "Item check boxes")
-            .changed()
-        {
+        if ctl::menu_check(ui, &mut self.settings.check_boxes, "Item check boxes").changed() {
             self.settings_dirty = true;
             super::apply_style(ui.ctx(), &self.settings);
         }
-        if ui
-            .checkbox(&mut self.settings.show_extensions, "File name extensions")
-            .changed()
+        if ctl::menu_check(
+            ui,
+            &mut self.settings.show_extensions,
+            "File name extensions",
+        )
+        .changed()
         {
             self.settings_dirty = true;
         }
         let mut rows_changed = false;
-        if ui
-            .checkbox(&mut self.settings.show_hidden, "Hidden items")
-            .changed()
-        {
+        if ctl::menu_check(ui, &mut self.settings.show_hidden, "Hidden items").changed() {
             rows_changed = true;
         }
         if cfg!(windows)
-            && ui
-                .checkbox(&mut self.settings.show_system, "Protected operating system files")
+            && ctl::menu_check(ui, &mut self.settings.show_system, "Protected operating system files")
                 .on_hover_text("Files Windows marks hidden and system (desktop.ini, pagefile.sys…). Changing or deleting them can make Windows misbehave.")
                 .changed()
         {
@@ -170,9 +153,8 @@ impl App {
         if rows_changed {
             self.show_hidden_changed();
         }
-        ui.separator();
-        if ui
-            .checkbox(&mut self.settings.per_folder_view, "Remember view per folder")
+        ctl::line(ui);
+        if ctl::menu_check(ui, &mut self.settings.per_folder_view, "Remember view per folder")
             .on_hover_text("Off: one layout, sort and grouping for every folder (change it once, it applies everywhere). Only Downloads always keeps its own.\nOn: each folder keeps its own, like Explorer.")
             .changed()
         {
@@ -181,20 +163,21 @@ impl App {
                 self.remember_view();
             }
         }
-        ui.separator();
+        ctl::line(ui);
         let dual = self.tab().panes.len() > 1;
-        if ui.checkbox(&mut dual.clone(), "Dual pane  (F3)").clicked() {
+        if ctl::menu_check(ui, &mut dual.clone(), "Dual pane  (F3)").clicked() {
             self.toggle_dual();
         }
     }
 
     pub(super) fn view_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(220.0);
+        ui.set_width(240.0);
+        ui.spacing_mut().item_spacing.y = 1.0;
         let (sort, group) = {
             let p = self.pane();
             (p.sort, p.group)
         };
-        ui.label(egui::RichText::new("Sort by").small().weak());
+        ctl::heading(ui, "Sort by");
         for (k, label) in [
             (SortKey::Name, "Name"),
             (SortKey::Modified, "Date modified"),
@@ -202,12 +185,29 @@ impl App {
             (SortKey::Size, "Size"),
             (SortKey::Created, "Date created"),
         ] {
-            if ui.radio(sort.key == k, label).clicked() {
+            if ctl::menu_radio(ui, sort.key == k, label).clicked() {
                 self.actions.push(super::Action::SortBy(k));
             }
         }
-        ui.separator();
-        ui.label(egui::RichText::new("Then by").small().weak())
+        ui.add_space(4.0);
+        let mut asc = sort.ascending;
+        let opts = [(true, "Ascending"), (false, "Descending")];
+        let picked = ui
+            .horizontal(|ui| {
+                ui.add_space(8.0);
+                segmented(ui, &mut asc, &opts)
+            })
+            .inner;
+        ui.add_space(3.0);
+        if picked {
+            let out = self.out.clone();
+            let p = self.pane_mut();
+            p.sort.ascending = asc;
+            p.resort(&out);
+            self.remember_view();
+        }
+        ctl::line(ui);
+        ctl::heading(ui, "Then by")
             .on_hover_text("Orders items the first sort calls equal. Shift+click on a column header does the same.");
         for (k, label) in [
             (None, "(None)"),
@@ -220,29 +220,17 @@ impl App {
                 continue;
             }
             let on = sort.then == k;
-            if ui.radio(on, label).clicked() {
+            if ctl::menu_radio(ui, on, label).clicked() {
                 self.actions.push(match k {
                     Some(k) => super::Action::SortThen(k),
                     None => super::Action::NoSortThen,
                 });
             }
         }
-        ui.separator();
-        let mut asc = sort.ascending;
-        if ui.radio_value(&mut asc, true, "Ascending").clicked()
-            | ui.radio_value(&mut asc, false, "Descending").clicked()
-            && asc != sort.ascending
-        {
-            let out = self.out.clone();
-            let p = self.pane_mut();
-            p.sort.ascending = asc;
-            p.resort(&out);
-            self.remember_view();
-        }
-        ui.separator();
-        ui.label(egui::RichText::new("Group by").small().weak());
+        ctl::line(ui);
+        ctl::heading(ui, "Group by");
         for g in GroupBy::ALL {
-            if ui.radio(group == g, g.label()).clicked() && group != g {
+            if ctl::menu_radio(ui, group == g, g.label()).clicked() && group != g {
                 let p = self.pane_mut();
                 p.group = g;
                 p.collapsed.clear();
@@ -1307,11 +1295,11 @@ fn quick_search_ui(ui: &mut Ui, st: &mut SettingsUi) {
         }
         if let Some(k) = now {
             helper_state(ui, quick::AGENT);
-            egui::ComboBox::from_id_salt("quick-key")
+            ctl::combo("quick-key")
                 .selected_text(k.label())
                 .show_ui(ui, |ui| {
                     for o in Hotkey::ALL {
-                        if ui.selectable_label(o == k, o.label()).clicked() {
+                        if ctl::option(ui, o == k, o.label()) {
                             new = Some(o);
                         }
                     }
@@ -1489,7 +1477,8 @@ impl App {
              (for your user, no admin needed). Updates then install there.",
         );
         ui.horizontal(|ui| {
-            ui.checkbox(
+            super::ctl::check(
+                ui,
                 &mut self.settings_ui.desktop_shortcut,
                 "Desktop shortcut too",
             );
@@ -1915,11 +1904,11 @@ pub(super) fn segmented<T: PartialEq + Copy>(
     let now = opts.iter().position(|(v, _)| v == value);
     let mut chosen = None;
     if total > ui.available_width() {
-        egui::ComboBox::from_id_salt(ui.next_auto_id())
+        ctl::combo(ui.next_auto_id())
             .selected_text(now.map_or("", |i| opts[i].1))
             .show_ui(ui, |ui| {
                 for (i, (_, label)) in opts.iter().enumerate() {
-                    if ui.selectable_label(now == Some(i), *label).clicked() {
+                    if ctl::option(ui, now == Some(i), label) {
                         chosen = Some(i);
                     }
                 }

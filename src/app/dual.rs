@@ -2,7 +2,7 @@
 //! divider, swap panes, same folder on both sides, synchronous browsing.
 
 use super::pane::Location;
-use super::{App, ToastKind};
+use super::{App, ToastKind, ctl};
 use eframe::egui::{self, CornerRadius, Rect, Ui, vec2};
 
 impl App {
@@ -87,31 +87,33 @@ impl App {
     pub(super) fn dual_menu(&mut self, ui: &mut Ui) {
         ui.set_min_width(240.0);
         ui.set_max_width(280.0);
+        ui.spacing_mut().item_spacing.y = 1.0;
+        use super::toolbar::menu_row;
         let s = &mut self.settings;
         let mut changed = false;
-        changed |= ui
-            .radio_value(&mut s.dual_stacked, false, "Side by side")
-            .changed();
-        changed |= ui
-            .radio_value(&mut s.dual_stacked, true, "One above the other")
-            .changed();
-        ui.separator();
-        if ui.button("Equal sizes").clicked() {
+        changed |= {
+            let hit = ctl::menu_radio(ui, !s.dual_stacked, "Side by side").clicked();
+            let was = s.dual_stacked;
+            s.dual_stacked &= !hit;
+            was != s.dual_stacked
+        };
+        changed |= {
+            let hit = ctl::menu_radio(ui, s.dual_stacked, "One above the other").clicked();
+            let was = s.dual_stacked;
+            s.dual_stacked |= hit;
+            was != s.dual_stacked
+        };
+        ctl::line(ui);
+        if menu_row(ui, None, "Equal sizes", "", true) {
             s.dual_ratio = 0.5;
             changed = true;
         }
-        changed |= ui
-            .checkbox(&mut s.sync_nav, "Synchronous browsing")
-            .changed();
-        changed |= ui
-            .checkbox(&mut s.fkey_bar, "Button bar (View, Copy, Move…)")
-            .changed();
-        changed |= ui
-            .checkbox(&mut s.dual_at_start, "Start in dual pane")
-            .changed();
-        ui.separator();
-        let swap = ui.button("Swap panes  (Ctrl+U)").clicked();
-        let same = ui.button("Same folder in the other pane").clicked();
+        changed |= ctl::menu_check(ui, &mut s.sync_nav, "Synchronous browsing").changed();
+        changed |= ctl::menu_check(ui, &mut s.fkey_bar, "Button bar (View, Copy, Move…)").changed();
+        changed |= ctl::menu_check(ui, &mut s.dual_at_start, "Start in dual pane").changed();
+        ctl::line(ui);
+        let swap = menu_row(ui, None, "Swap panes", "Ctrl+U", true);
+        let same = menu_row(ui, None, "Same folder in the other pane", "", true);
         if changed {
             self.settings_dirty = true;
         }

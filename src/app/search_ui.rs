@@ -1,6 +1,7 @@
 //! Search box, filters and debounce.
 
-use super::App;
+use super::settings_ui::{row, segmented, switch_row};
+use super::{App, ctl};
 use crate::fs::search::{DateFilter, KindFilter, Query};
 use eframe::egui::{self, Key, Ui};
 use std::path::PathBuf;
@@ -84,90 +85,83 @@ impl App {
         let active =
             self.search_opts.active() || self.search_opts.whole_drive || self.search_opts.contents;
         let btn = super::icons::toggle_button(ui, Glyph::Group, active, "Search options");
-        egui::Popup::menu(&btn)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                super::theme::form_popup(ui, |ui| self.search_options_ui(ui));
-            });
+        ctl::panel(&btn, |ui| self.search_options_ui(ui));
     }
 
     fn search_options_ui(&mut self, ui: &mut Ui) {
         let mut changed = false;
         let o = &mut self.search_opts;
-        ui.set_min_width(240.0);
-        ui.label(egui::RichText::new("Search in").strong());
-        changed |= ui
-            .radio_value(&mut o.whole_drive, false, "Current folder and subfolders")
-            .changed();
-        changed |= ui
-            .radio_value(&mut o.whole_drive, true, "Whole drive")
-            .changed();
-        ui.separator();
-        changed |= ui
-            .checkbox(&mut o.contents, "Search file contents")
-            .changed();
-        changed |= ui
-            .checkbox(&mut self.settings.fuzzy_search, "Fuzzy matching")
-            .changed();
-        ui.separator();
-        egui::Grid::new("sfilters").num_columns(2).show(ui, |ui| {
-            ui.label("Type");
-            egui::ComboBox::from_id_salt("kind")
+        ui.set_width(340.0);
+        let pal = super::theme::pal(ui);
+        ctl::title(ui, "Search in", 0.0);
+        ui.add_space(2.0);
+        let places = [(false, "This folder"), (true, "Whole drive")];
+        changed |= segmented(ui, &mut o.whole_drive, &places);
+        ui.add_space(4.0);
+        switch_row(
+            ui,
+            &mut changed,
+            &mut o.contents,
+            "Inside files too",
+            Some("Looks through their text"),
+        );
+        switch_row(
+            ui,
+            &mut changed,
+            &mut self.settings.fuzzy_search,
+            "Fuzzy matching",
+            Some("Finds names with letters left out"),
+        );
+        ctl::line(ui);
+        const W: f32 = 170.0;
+        row(ui, "Type", None, |ui| {
+            ctl::combo("kind")
                 .selected_text(o.kind.label())
+                .width(W)
                 .show_ui(ui, |ui| {
                     for k in KindFilter::ALL {
-                        changed |= ui.selectable_value(&mut o.kind, k, k.label()).changed();
+                        changed |= ctl::option_value(ui, &mut o.kind, k, k.label());
                     }
                 });
-            ui.end_row();
-            ui.label("Modified");
-            egui::ComboBox::from_id_salt("date")
+        });
+        row(ui, "Modified", None, |ui| {
+            ctl::combo("date")
                 .selected_text(o.date.label())
+                .width(W)
                 .show_ui(ui, |ui| {
                     for d in DateFilter::ALL {
-                        changed |= ui.selectable_value(&mut o.date, d, d.label()).changed();
+                        changed |= ctl::option_value(ui, &mut o.date, d, d.label());
                     }
                 });
-            ui.end_row();
-            ui.label("Size (MB)");
-            ui.horizontal(|ui| {
-                changed |= ui
-                    .add(
-                        egui::TextEdit::singleline(&mut o.min_mb)
-                            .hint_text("min")
-                            .desired_width(50.0),
-                    )
-                    .changed();
-                ui.label("–");
-                changed |= ui
-                    .add(
-                        egui::TextEdit::singleline(&mut o.max_mb)
-                            .hint_text("max")
-                            .desired_width(50.0),
-                    )
-                    .changed();
-            });
-            ui.end_row();
         });
+        row(ui, "Size in MB", None, |ui| {
+            // From the right.
+            let w = (W - 20.0) / 2.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
+            changed |= ui.add(ctl::field(&mut o.max_mb, "max", w)).changed();
+            ui.label(egui::RichText::new("–").color(pal.text3));
+            changed |= ui.add(ctl::field(&mut o.min_mb, "min", w)).changed();
+        });
+        ui.add_space(4.0);
         ui.label(
             egui::RichText::new(
-                "Tips: *.pdf globs · several words match in any order\n\
-                 Type filters: ext:pdf,docx  type:image  size:>100MB  modified:week  modified:>2024-01-01",
+                "You can also type these into the box: *.pdf, ext:pdf,docx, type:image, \
+                 size:>100MB, modified:week, modified:>2024-01-01",
             )
             .small()
-            .weak(),
+            .color(pal.text3),
         );
-        ui.separator();
+        ctl::line(ui);
         let text = self.pane().search_text.trim().to_string();
         let folder = self.pane().path().map(|p| p.to_path_buf());
         let can_save = !text.is_empty() || self.search_opts.active();
         ui.add_enabled_ui(can_save && folder.is_some(), |ui| {
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.saved_search_name)
-                        .hint_text("Name")
-                        .desired_width(110.0),
-                );
+                ui.add(ctl::field(
+                    &mut self.saved_search_name,
+                    "Name for this search",
+                    200.0,
+                ));
                 if ui
                     .button("Save search")
                     .on_hover_text("Keep this search in the sidebar")
@@ -194,7 +188,8 @@ impl App {
             });
         });
         let o = &mut self.search_opts;
-        if ui.button("Clear filters").clicked() {
+        let some = o.active() || o.whole_drive || o.contents;
+        if some && ui.button("Clear filters").clicked() {
             *o = SearchOpts::default();
             changed = true;
         }

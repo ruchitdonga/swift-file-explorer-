@@ -89,13 +89,7 @@ fn left(v: &View) -> Option<(f64, String)> {
 }
 
 fn main_button(ui: &mut Ui, text: &str) -> bool {
-    let pal = theme::pal(ui);
-    ui.add(
-        egui::Button::new(RichText::new(text).color(pal.on_accent))
-            .fill(pal.accent)
-            .min_size(vec2(110.0, 30.0)),
-    )
-    .clicked()
+    super::ctl::primary(ui, text, true).clicked()
 }
 
 fn plain_button(ui: &mut Ui, text: &str) -> bool {
@@ -492,7 +486,7 @@ impl App {
                 if decide && !v.trusted {
                     let what = if v.phone { "phone" } else { "PC" };
                     let text = format!("Remember this {what} (no code next time)");
-                    ui.checkbox(&mut c.remember, text)
+                    super::ctl::check(ui, &mut c.remember, text)
                         .on_hover_text("Has to be ticked on both sides");
                     ui.add_space(4.0);
                 }

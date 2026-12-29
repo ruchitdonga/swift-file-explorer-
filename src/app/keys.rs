@@ -88,6 +88,9 @@ impl App {
         if self.ops.modal() || self.settings_ui.recording.is_some() {
             return; // the dialog handles its own keys
         }
+        if self.keys_elsewhere(ctx) {
+            return;
+        }
         let typing = ctx.egui_wants_keyboard_input() || self.ops.rename.is_some();
         let (events, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
         let cmd = |m: &Modifiers| m.command && !m.alt;
@@ -122,6 +125,63 @@ impl App {
                 _ => {}
             }
         }
+    }
+
+    /// True when the keys belong to something in front of the file list: a
+    /// menu, a dialog, or a window (until the list is clicked again). Delete
+    /// must not reach a file behind it. Escape closes the front window.
+    fn keys_elsewhere(&mut self, ctx: &egui::Context) -> bool {
+        let windows = [
+            ("settings", self.settings_ui.open),
+            ("rules", self.rules.open),
+            ("convert-tool", self.dial.tool_win.is_some()),
+            ("checksums", self.checksum.is_some()),
+            ("locks", self.locks.is_some()),
+            ("diff", self.diff.is_some()),
+            ("properties", self.props.is_some()),
+        ];
+        let n = windows.iter().filter(|w| w.1).count();
+        if n > self.windows_open {
+            self.window_keys = true;
+        }
+        self.windows_open = n;
+        if ctx.input(|i| i.pointer.any_pressed())
+            && let Some(at) = ctx.input(|i| i.pointer.interact_pos())
+            && let Some(l) = ctx.layer_id_at(at)
+        {
+            self.window_keys = l.order != egui::Order::Background;
+        }
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        if self.ops.menu.is_some() {
+            if escape {
+                self.escape();
+            }
+            return true;
+        }
+        let modal = ctx.memory(|m| m.top_modal_layer().is_some());
+        if modal || egui::Popup::is_any_open(ctx) || super::ctl::panel_open(ctx) {
+            return true;
+        }
+        if n == 0 || !self.window_keys || self.palette.open || self.ops.rename.is_some() {
+            return false;
+        }
+        if escape {
+            let layers: Vec<egui::Id> = ctx.memory(|m| m.layer_ids().map(|l| l.id).collect());
+            let front = windows
+                .iter()
+                .filter(|w| w.1)
+                .max_by_key(|w| layers.iter().position(|l| *l == egui::Id::unique(w.0)));
+            match front.map(|w| w.0) {
+                Some("settings") => self.settings_ui.open = false,
+                Some("rules") => self.rules.open = false,
+                Some("convert-tool") => self.dial.tool_win = None,
+                Some("checksums") => self.checksum = None,
+                Some("locks") => self.locks = None,
+                Some("diff") => self.diff = None,
+                _ => self.props = None,
+            }
+        }
+        true
     }
 
     fn on_key(&mut self, ctx: &egui::Context, key: Key, m: Modifiers, typing: bool) {

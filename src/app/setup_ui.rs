@@ -209,8 +209,8 @@ impl SetupApp {
                 });
         });
         ui.add_space(10.0);
-        ui.checkbox(&mut self.desktop, "Add a desktop shortcut");
-        ui.checkbox(&mut self.open_after, "Open Swift when done");
+        super::ctl::check(ui, &mut self.desktop, "Add a desktop shortcut");
+        super::ctl::check(ui, &mut self.open_after, "Open Swift when done");
         ui.add_space(6.0);
         let small = |t: &str, c: Color32| RichText::new(t).small().color(c);
         if self.info.as_ref().is_some_and(|i| i.1) {

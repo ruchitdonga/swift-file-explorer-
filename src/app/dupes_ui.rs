@@ -41,8 +41,8 @@ pub fn show(ui: &mut Ui, pane: &mut Pane, actions: &mut Vec<Action>) -> Option<V
                         "No duplicates found.".to_string()
                     } else {
                         format!(
-                            "{} sets of duplicates  ·  {} could be freed",
-                            sets.len(),
+                            "{} of duplicates  ·  {} could be freed",
+                            crate::util::count_of(sets.len(), "set"),
                             crate::util::fmt_size(wasted)
                         )
                     })
@@ -114,7 +114,7 @@ fn set_ui(
             for (i, (p, t)) in set.files.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let mut on = checked.contains(p);
-                    if ui.checkbox(&mut on, "").changed() {
+                    if super::ctl::check(ui, &mut on, "").changed() {
                         if on {
                             checked.insert(p.clone());
                         } else {

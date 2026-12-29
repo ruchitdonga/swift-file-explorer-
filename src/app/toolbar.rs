@@ -511,10 +511,7 @@ impl App {
             super::view::paint_text(ui.painter(), area, name, font, pal.text, false);
         }
         let resp = resp.on_hover_text("Workspaces: sets of tabs to switch between");
-        let shown = egui::Popup::menu(&resp)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| theme::form_popup(ui, |ui| self.workspace_menu(ui)));
-        if shown.is_none() {
+        if !super::ctl::panel(&resp, |ui| self.workspace_menu(ui)) {
             self.workspace_menu_closed();
         }
     }
@@ -714,11 +711,11 @@ impl App {
         let sort_btn = strip_button(ui, &pal, Glyph::Sort, "Sort", true, None, true);
         egui::Popup::menu(&sort_btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| self.view_menu(ui));
+            .show(|ui| super::ctl::tall(ui, |ui| self.view_menu(ui)));
         let view_btn = strip_button(ui, &pal, Glyph::Grid, "View", true, None, true);
         egui::Popup::menu(&view_btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| self.layout_menu(ui));
+            .show(|ui| super::ctl::tall(ui, |ui| self.layout_menu(ui)));
         if self.tab().panes.len() > 1 {
             let on = self.compare.is_some();
             if strip_button(
